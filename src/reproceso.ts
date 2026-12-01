@@ -257,6 +257,8 @@ export async function trabajarReproceso(db: Db): Promise<void> {
     let vuelta = 0
     for (;;) {
       if (ajuste(db, 'reproceso_activo') !== '1') { estado.paso = 'en pausa'; break }
+      // El panel de gasto: con lo de fondo en pausa no sigue (ni reintenta); vuelve solo cuando se reanuda.
+      if ((await import('./gasto.ts')).modoDe(db, 'fondo') === 'pausa') { estado.paso = 'en pausa (gasto)'; break }
       if (vuelta++ % 20 === 0) await encolarDeAPoco(db)
       // No espera al Takeout: los pasajes y los vectores siguen, y dos carriles ayudan a destilar lo importado
       // (lo importado primero: es lo que acabás de subir).

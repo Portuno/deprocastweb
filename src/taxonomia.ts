@@ -180,6 +180,8 @@ export const NO_SON_TAXONOMIA: Record<string, string> = {
   'src/apps.ts:PERMISOS': 'permisos de apps externas',
   'src/ayudantes.ts:CLASES_AYUDANTE': 'subconjunto de clases de agente, ya en agente.clase',
   'src/dispositivos.ts:TIPOS_DISPOSITIVO': 'aparatos del operador',
+  'src/gasto.ts:CATEGORIAS': 'categorías de gasto de IA (quién pide la llamada), no clasifican material',
+  'src/gasto.ts:MODOS': 'el modo de gasto de una categoría (pausa, normal, potente)',
   'src/discovery.ts:CATEGORIAS_KPI': 'categorías de un KPI de encargo',
   'src/estudio.ts:TIPOS_CAPA': 'capas del editor de video',
   'src/mapa.ts:CAPAS_MAPA': 'capas del mapa',

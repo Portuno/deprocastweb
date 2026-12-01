@@ -246,6 +246,8 @@ if (puerta) for (const s of ['SIGTERM', 'SIGINT'] as const) process.once(s, () =
   if (process.env.MASTRO_SUPERVISADO) { puerta.hub.dejar(); process.exit(0) }
   void puerta.hub.pararTodos().finally(() => process.exit(0))
 })
+// El panel de gasto: el Taller llama a NaN sin recibir la base; esta es la suya.
+void import('./gasto.ts').then((g) => g.usarBaseDeGasto(db))
 if (enUsuario()) {
   const tope = Number(process.env.MASTRO_TOPE_DIA) || 0
   if (tope) fijarTopeDuro(() => { const t = tokensHoy(db).total; return t >= tope ? `Llegaste al tope de hoy (${tope.toLocaleString('es-AR')} tokens). Mañana sigue; si necesitás más, pedíselo a quien te invitó.` : null })
@@ -2109,6 +2111,21 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
       return responder(200, { compras: (await import('./compras.ts')).marcarCompras(db, Array.isArray(b.ids) ? b.ids : [], estado) })
     }
     // Mobile 2.6: la plata (anotar, firmar lo que vino del banco) y la semana en números.
+    // El gasto de IA (Mobile 2.9): el registro y el control (pausar, reanudar, potenciar), el saldo del mes y la autopausa.
+    if (ruta === 'gasto' && req.method === 'GET') return responder(200, (await import('./gasto.ts')).panelDeGasto(db, { categoria: url.searchParams.get('categoria'), n: Number(url.searchParams.get('n')) || 40 }))
+    if (ruta === 'gasto/modo' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
+      const g = await import('./gasto.ts')
+      if (b.categoria !== 'todo' && !g.esCategoria(b.categoria)) return responder(400, { error: 'La categoría va chat, directo, liga, fondo, taller o todo' })
+      if (!g.MODOS.includes(b.modo)) return responder(400, { error: 'El modo va pausa, normal o potente' })
+      g.fijarModo(db, b.categoria, b.modo, { hasta: b.hasta == null ? null : Number(b.hasta) })
+      if (b.modo !== 'pausa') { void import('./reproceso.ts').then((r) => r.trabajarReproceso(db)).catch(() => {}) } // lo de fondo retoma enseguida
+      return responder(200, { categorias: g.panelDeGasto(db, { n: 0 }).categorias })
+    }
+    if (ruta === 'gasto/ajustes' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
+      try { return responder(200, (await import('./gasto.ts')).fijarAjustesGasto(db, b)) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
     if (ruta === 'plata' && req.method === 'GET') return responder(200, await (await import('./movil.ts')).plataParaTelefono(db))
     if (ruta === 'plata' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')

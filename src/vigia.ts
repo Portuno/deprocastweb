@@ -134,11 +134,13 @@ const REAVISO = 12 * HORA
  */
 export async function vigilar(db: Db, o: { commit?: string | null; arranco?: number; ahora?: number; decir?: (texto: string) => Promise<boolean> } = {}): Promise<{ avisados: Problema[]; mandado: boolean }> {
   const ahora = o.ahora ?? Date.now()
+  // El saldo del mes (panel de gasto): la autopausa corre siempre; sus avisos (50, 75, 90 %, el ritmo) van con los demás.
+  const saldo = (await import('./gasto.ts')).revisarSaldo(db, ahora)
   if (ajuste(db, 'vigia_whatsapp') === '0') return { avisados: [], mandado: false }
   const s = await estadoSistema(db, { ...o, ahora })
   const ya = json<Record<string, number>>(ajuste(db, 'vigia_avisados'), {}) ?? {}
   for (const [k, t] of Object.entries(ya)) if (ahora - t > 7 * 24 * HORA) delete ya[k]
-  const nuevos = s.piezas.flatMap((p) => p.problemas).filter((p) => !ya[p.clave] || ahora - ya[p.clave] > REAVISO)
+  const nuevos = [...saldo.avisos.map((texto, i) => ({ clave: `saldo:${ahora}:${i}`, texto })), ...s.piezas.flatMap((p) => p.problemas).filter((p) => !ya[p.clave] || ahora - ya[p.clave] > REAVISO)]
   if (!nuevos.length) return { avisados: [], mandado: false }
   const texto = `Ojo, algo en Deprocast no anda:\n${nuevos.map((p) => `- ${p.texto}`).join('\n')}\n\nEl detalle está en La máquina → Estado.`
   const decir = o.decir ?? (async (t: string) => (await import('./whatsapp.ts')).decirPorWhatsapp(db, t, ahora))

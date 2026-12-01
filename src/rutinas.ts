@@ -448,6 +448,8 @@ export async function correrRutinas(db: Db, ahora = Date.now(), acciones: Accion
   // Con un pedido suyo sin contestar (de los últimos 45 minutos), las rutinas esperan a la respuesta: un parte de la
   // mañana o un aviso en el medio parecía la respuesta a otro tema (Fragua #237). Salen en la próxima vuelta.
   if (pedidoSinContestar(db, ahora, 45 * 60_000)) return []
+  // El panel de gasto: con lo de fondo en pausa, las rutinas esperan (salen cuando se reanuda).
+  if ((await import('./gasto.ts')).modoDe(db, 'fondo', ahora) === 'pausa') return []
   const salida: { id: string; ok: boolean; mensaje: string | null }[] = []
   for (const r of pendientes(db, ahora)) {
     await new Promise((ok) => setImmediate(ok)) // entre rutina y rutina, el servidor atiende lo que esperaba (Fragua #151)

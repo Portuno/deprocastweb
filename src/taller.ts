@@ -65,8 +65,12 @@ const base = () => (process.env.NAN_BASE_URL ?? 'https://api.nan.builders/v1').r
 const cabeceras = () => ({ authorization: `Bearer ${process.env.NAN_API_KEY}`, 'content-type': 'application/json' })
 
 let imagenNaN = async (prompt: string, o: { modelo: string; tamano: string }): Promise<Buffer> => {
+  const g = await import('./gasto.ts')
+  if (g.baseDeGasto()) g.puerta(g.baseDeGasto()!, 'taller')
+  const t0 = Date.now()
   const r = await fetch(`${base()}/images/generations`, { method: 'POST', headers: cabeceras(), body: JSON.stringify({ model: o.modelo, prompt, size: o.tamano, n: 1 }), signal: AbortSignal.timeout(180_000) })
   const j: any = await r.json().catch(() => ({}))
+  g.anotarLlamada(g.baseDeGasto(), { motor: 'nan', modelo: o.modelo, agenteId: 'taller', ms: Date.now() - t0, status: r.status })
   if (!r.ok) throw new Error(`Imagen ${r.status}: ${JSON.stringify(j).slice(0, 160)}`)
   const d = j.data?.[0]
   if (d?.b64_json) return Buffer.from(d.b64_json, 'base64')
@@ -75,7 +79,11 @@ let imagenNaN = async (prompt: string, o: { modelo: string; tamano: string }): P
   return Buffer.from(await img.arrayBuffer())
 }
 let vozNaN = async (texto: string, voz: string): Promise<Buffer> => {
+  const g = await import('./gasto.ts')
+  if (g.baseDeGasto()) g.puerta(g.baseDeGasto()!, 'taller')
+  const t0 = Date.now()
   const r = await fetch(`${base()}/audio/speech`, { method: 'POST', headers: cabeceras(), body: JSON.stringify({ model: 'kokoro', input: texto.slice(0, 4000), voice: voz, response_format: 'mp3' }), signal: AbortSignal.timeout(120_000) })
+  g.anotarLlamada(g.baseDeGasto(), { motor: 'nan', modelo: 'kokoro', agenteId: 'taller', ms: Date.now() - t0, status: r.status })
   if (!r.ok) throw new Error(`Voz ${r.status}: ${(await r.text()).slice(0, 160)}`)
   return Buffer.from(await r.arrayBuffer())
 }

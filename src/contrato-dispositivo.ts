@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 10
+export const VERSION = 11
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -82,6 +82,9 @@ export const RUTAS: Ruta[] = [
   { ruta: 'gente', metodo: 'GET', para: 'Tu gente: a quién le toca (se pasó su «cada cuántos días») y las importantes con más silencio', da: '{ toca[Ficha], importantes[Ficha] }', desde: '2.8' },
   { ruta: 'gente/contacto', metodo: 'POST', para: '«Hablé hoy con …»: queda como último contacto', pide: '{ id }', da: '{ id, ultimoContacto }', desde: '2.8' },
   { ruta: 'respirar', metodo: 'GET', para: 'Los ejercicios de respiración (con sus fases) y cómo viene el mes', da: '{ ejercicios[{id, nombre, intencion, descripcion, fases[{tipo, seg}], ciclos, minutos, segundos}], resumen }', desde: '2.8' },
+  { ruta: 'gasto', metodo: 'GET', para: 'El gasto de IA: el saldo del mes y a qué ritmo, hoy, las últimas 24 h, cada categoría con su modo, los usos y modelos que más gastan, otros proveedores y las últimas llamadas', pide: '?categoria=chat|directo|liga|fondo|taller&n=40', da: '{ en, saldo{mes, gastado, limite, queda, pct, ritmoDia, seAcaba, alcanza}, autopausa, hoy{creditos, llamadas, tokens, cachePct}, categorias[{id, nombre, modo, hasta, auto, creditosHoy, creditosMes, llamadasHoy}], horas[{hora, creditos, llamadas}], dias[{fecha, creditos}], modelos[], usos[{uso, categoria, creditos, llamadas}], otros[{proveedor, usos, tokens}], ultimas[{en, uso, categoria, modelo, motor, entrada, cache, salida, creditos, ms, ok}] }', desde: '2.9' },
+  { ruta: 'gasto/modo', metodo: 'POST', para: 'Pausar, reanudar o potenciar una categoría (o todo menos el chat)', pide: '{ categoria: chat|directo|liga|fondo|taller|todo, modo: pausa|normal|potente, hasta?: ms (solo la pausa) }', da: '{ categorias } (como en gasto)', desde: '2.9' },
+  { ruta: 'gasto/ajustes', metodo: 'POST', para: 'El saldo del mes (créditos) y la autopausa', pide: '{ limite?: número|null, autopausa?: 80|90|95|null }', da: '{ limite, autopausa }', desde: '2.9' },
   { ruta: 'respirar', metodo: 'POST', para: 'Anotar una sesión', pide: '{ ejercicio, segundos, completa?, animo?: mejor|igual|peor, nota? }', da: '{ anotada, id? }', desde: '2.8' },
   { ruta: 'diario', metodo: 'GET', para: 'El Diario del día: todo lo capturado en una línea', pide: '?fecha=AAAA-MM-DD', da: 'DiarioDia { fecha, resumen, momentos, pasosPorHora, mapa }', desde: '2.2' },
 ]

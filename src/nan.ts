@@ -7,6 +7,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { ClaseId } from './clases.ts'
 import type { Db } from './db.ts'
+import { categoriaDe, modoDe, puerta } from './gasto.ts'
 
 /**
  * Lo que corre solo (las rutinas, la Fragua de noche) marca sus llamadas: cuentan para el tope diario igual que la
@@ -93,8 +94,14 @@ const PROFUNDOS = new Set(['autocritica', 'primarias', 'run', 'run-pedido', 'lec
  * La cadena de una llamada: la que trae (un turno breve elige la suya), la de su uso (profundo, interactivo o de
  * fondo) para lo que corre como Mastropiero, o la de su clase (los agentes de la liga).
  */
-export function cadenaPara(l: { clase: ClaseId | 'mastropiero'; agenteId?: string | null; modelos?: string[] }): string[] {
+export function cadenaPara(l: { clase: ClaseId | 'mastropiero'; agenteId?: string | null; modelos?: string[]; db?: Db }): string[] {
   if (l.modelos?.length) return l.modelos
+  const normal = cadenaBase(l)
+  // Potente (panel de gasto): el modelo más capaz primero, para esa categoría; los de siempre detrás.
+  if (l.db && normal.length && normal[0] !== M.embed && modoDe(l.db, categoriaDe({ clase: l.clase, agenteId: l.agenteId, fondo: fondo() })) === 'potente') return [M.pro, ...normal.filter((x) => x !== M.pro)]
+  return normal
+}
+function cadenaBase(l: { clase: ClaseId | 'mastropiero'; agenteId?: string | null }): string[] {
   if (l.clase === 'mastropiero' && l.agenteId) {
     if (CODIGO.has(l.agenteId)) return cadena('codigo')
     if (PROFUNDOS.has(l.agenteId)) return cadena('profundo')
@@ -311,6 +318,8 @@ function anotar(l: Llamada, modelo: string, r: Respuesta, ms: number) {
 
 async function recorrer(l: Llamada, modelos: string[], llamar: (modelo: string, razonarPoco: boolean, masLargo: boolean) => Promise<Respuesta>) {
   if (!modelos.length) throw new Error(`La clase ${l.clase} no tiene cadena NaN`)
+  // El panel de gasto: si su categoría está en pausa, el pedido no sale.
+  puerta(l.db, categoriaDe({ modelo: modelos[0], clase: l.clase, agenteId: l.agenteId, fondo: fondo() }))
   const motivos: string[] = []
   let saldo = 0 // las esperas por el servicio de saldo caído valen para toda la cadena, no por modelo
   for (const modelo of modelos) {
@@ -426,6 +435,7 @@ export async function nanChatHerramientasStream(
   alTexto: (parcial: string) => void,
 ): ReturnType<typeof nanChatHerramientas> {
   const modelo = (cadenaPara(l))[0]
+  puerta(l.db, categoriaDe({ modelo, clase: l.clase, agenteId: l.agenteId, fondo: fondo() }))
   const t0 = Date.now()
   // Se corta por silencio (90 s sin un byte), no por duración: una respuesta larga (un juego de 20K tokens) que
   // sigue llegando no se corta. Tope total de 15 minutos.
@@ -486,6 +496,7 @@ export async function nanTranscribir(db: Db, audio: Buffer, nombre: string, idio
 /** Whisper con el tiempo de cada palabra (para saber quién habló cuándo). Sin palabras si el servicio no las da. 429 y 5xx esperan y reintentan (hasta 3 veces). */
 export type SegmentoWhisper = { inicio: number; fin: number; texto: string; confianza: number | null; sinVoz: number | null }
 export async function nanTranscribirDetallado(db: Db, audio: Buffer, nombre: string, o: { palabras?: boolean; idioma?: string; segmentos?: boolean } = {}): Promise<{ texto: string; palabras: { start: number; end: number; word: string }[]; segmentos?: SegmentoWhisper[] }> {
+  puerta(db, 'directo') // transcribir es del Directo y la voz (el panel de gasto la puede pausar)
   const tipo = /\.(mp3)$/i.test(nombre) ? 'audio/mpeg' : /\.(wav)$/i.test(nombre) ? 'audio/wav' : /\.(ogg|opus)$/i.test(nombre) ? 'audio/ogg' : /\.webm$/i.test(nombre) ? 'audio/webm' : 'audio/mp4'
   const ESPERAS = [2000, 5000, 10_000]
   for (let intento = 0; intento <= ESPERAS.length; intento++) {

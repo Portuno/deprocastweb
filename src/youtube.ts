@@ -234,6 +234,8 @@ async function buscarModeloNuevo(db: Db, retirado: string, aviso = ''): Promise<
  * «transitorio»: no es del video, es de Google ahora; el video espera en la nube (estado «gemini») y vuelve solo.
  */
 async function videoPorGemini(db: Db, id: string): Promise<{ video: VideoLeido } | { motivo: string; transitorio?: boolean }> {
+  // El panel de gasto: con lo de fondo en pausa, el video espera (se retoma solo).
+  try { (await import('./gasto.ts')).puerta(db, 'fondo') } catch (e) { return { motivo: e instanceof Error ? e.message : String(e), transitorio: true } }
   if (!geminiDisponible(db)) return claveGemini() ? { motivo: `sin cupo por ahora (${ajuste(db, 'youtube_gemini_motivo') ?? 'descansa un rato'})`, transitorio: true } : { motivo: 'no está configurado' }
   let modelo = modeloGemini(db)
   let cambioDeModelo = false, usoAlterno = false
@@ -257,6 +259,8 @@ async function videoPorGemini(db: Db, id: string): Promise<{ video: VideoLeido }
         }),
       }).catch((e) => ({ ok: false, status: 0, json: async () => ({ error: { message: e instanceof Error ? e.message : String(e) } }) }) as unknown as Response)
       j = await r.json().catch(() => null)
+      const u = j?.usageMetadata
+      ;(await import('./gasto.ts')).anotarLlamada(db, { motor: 'gemini', modelo, agenteId: 'youtube', entrada: u?.promptTokenCount ?? null, cache: u?.cachedContentTokenCount ?? null, salida: u?.candidatesTokenCount ?? null, ms: 0, status: r.status || 0 })
       if (r.ok) break
       const motivo = `${r.status || 'sin respuesta'}: ${j?.error?.message ?? 'falló'}`.slice(0, 200)
       // El modelo ya no existe: se busca el nuevo una vez y se repite con él.

@@ -15,6 +15,7 @@ import { CLASES, type ClaseId } from './clases.ts'
 import { enEspera, reanudarIngesta } from './bus.ts'
 import { forjar, listar, alias, type Ficha } from './roster.ts'
 import { tokensHoy, topeAlcanzado, topeDiario } from './nan.ts'
+import { modoDe } from './gasto.ts'
 import { MASTROPIERO, tickEnCurso } from './mastropiero.ts'
 import { efectos } from './xp.ts'
 
@@ -183,6 +184,7 @@ const hayTrabajo = (db: Db) => !!db.prepare(`SELECT 1 FROM tareas WHERE estado I
 /** Por qué Auto no tickea ahora (null = tickea). */
 export function frenoDeAuto(db: Db, nube: boolean, ahora = Date.now()): string | null {
   if (!autoPrendido(db)) return 'Auto está apagado: nadie corre ticks solo.'
+  if (modoDe(db, 'liga', ahora) === 'pausa') return 'La liga está en pausa (desde Gasto, en la app).'
   if (!nube) return 'Auto corre solo en la nube (los ticks gastan tokens): acá los ticks son a mano.'
   const tope = topeAlcanzado(db, ahora)
   if (tope) return `Tope de tokens del día: ${tope}.`

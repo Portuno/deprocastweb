@@ -958,6 +958,8 @@ export function importadoPendiente(db: Db, ahora = Date.now()): { destilado: num
 /** Trabaja hasta vaciar todo, en varios carriles. Se puede llamar cuantas veces se quiera: si ya anda, no hace nada. */
 export async function trabajarTakeout(db: Db): Promise<void> {
   if (trabajando) return
+  // El panel de gasto: con lo de fondo en pausa, el Takeout espera (se retoma en la próxima vuelta).
+  if ((await import('../gasto.ts')).modoDe(db, 'fondo') === 'pausa') return
   trabajando = true
   try {
     // Una vuelta en varios carriles; si alguno hizo algo, puede haber destrabado más (el destilado espera a los medios).
