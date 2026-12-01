@@ -2068,6 +2068,8 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
       }
     }
     // Mobile 2.1: cuándo estuvo enchufado (para el sueño estimado), cómo venís (ánimo y energía) y lo que soñaste.
+    // Mobile 2.13: el tablero al abrir (la agenda, el correo sin leer y cómo están las conexiones).
+    if (ruta === 'tablero' && req.method === 'GET') return responder(200, await (await import('./tablero-telefono.ts')).tableroParaTelefono(db))
     if (ruta === 'diario' && req.method === 'GET') {
       const f = url.searchParams.get('fecha')
       return responder(200, await (await import('./diario-dia.ts')).diarioDelDia(db, f && /^\d{4}-\d{2}-\d{2}$/.test(f) ? f : undefined))

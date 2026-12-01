@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 13
+export const VERSION = 14
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -88,6 +88,7 @@ export const RUTAS: Ruta[] = [
   { ruta: 'gasto/modo', metodo: 'POST', para: 'Pausar, reanudar o potenciar una categoría (o todo menos el chat)', pide: '{ categoria: chat|directo|liga|fondo|taller|todo, modo: pausa|normal|potente, hasta?: ms (solo la pausa) }', da: '{ categorias } (como en gasto)', desde: '2.9' },
   { ruta: 'gasto/ajustes', metodo: 'POST', para: 'El saldo del mes (créditos) y la autopausa', pide: '{ limite?: número|null, autopausa?: 80|90|95|null }', da: '{ limite, autopausa }', desde: '2.9' },
   { ruta: 'respirar', metodo: 'POST', para: 'Anotar una sesión', pide: '{ ejercicio, segundos, completa?, animo?: mejor|igual|peor, nota? }', da: '{ anotada, id? }', desde: '2.8' },
+  { ruta: 'tablero', metodo: 'GET', para: 'El tablero al abrir: lo que queda de hoy y lo próximo de la agenda, los correos sin leer y cómo está cada conexión', da: '{ en, agenda{hoy[{titulo, fecha, hora, fin, lugar, capa, url}], proximo, aviso}, correo{noLeidos, conectado}, conexiones[{id, nombre, ok, detalle}] }', desde: '2.13' },
   { ruta: 'diario', metodo: 'GET', para: 'El Diario del día: todo lo capturado en una línea', pide: '?fecha=AAAA-MM-DD', da: 'DiarioDia { fecha, resumen, momentos, pasosPorHora, mapa }', desde: '2.2' },
 ]
 

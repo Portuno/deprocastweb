@@ -1,5 +1,5 @@
 {
-  "version": 13,
+  "version": 14,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -466,6 +466,13 @@
       "pide": "{ ejercicio, segundos, completa?, animo?: mejor|igual|peor, nota? }",
       "da": "{ anotada, id? }",
       "desde": "2.8"
+    },
+    {
+      "ruta": "tablero",
+      "metodo": "GET",
+      "para": "El tablero al abrir: lo que queda de hoy y lo próximo de la agenda, los correos sin leer y cómo está cada conexión",
+      "da": "{ en, agenda{hoy[{titulo, fecha, hora, fin, lugar, capa, url}], proximo, aviso}, correo{noLeidos, conectado}, conexiones[{id, nombre, ok, detalle}] }",
+      "desde": "2.13"
     },
     {
       "ruta": "diario",
