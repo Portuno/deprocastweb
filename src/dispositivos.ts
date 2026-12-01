@@ -14,7 +14,7 @@ import type { Db } from './db.ts'
 export type Dispositivo = { id: number; nombre: string; plataforma: string; tipo: string; estado: string; prefijo: string; creadoEn: number; ultimaVez: number | null; revocadoEn: number | null }
 export const TIPOS_DISPOSITIVO = ['telefono', 'tableta', 'reloj', 'compu', 'otro'] as const
 export type ModoVoz = 'dictado' | 'pasivo' | 'conversacion'
-export type MetaVoz = { modo: ModoVoz; inicio?: number; fin?: number; proximidad?: boolean; ruidoDb?: number; caminando?: boolean; lat?: number; lon?: number }
+export type MetaVoz = { modo: ModoVoz; inicio?: number; fin?: number; proximidad?: boolean; ruidoDb?: number; caminando?: boolean; lat?: number; lon?: number; nota?: boolean }
 
 const CODIGO_MS = 10 * 60_000
 const INTENTOS = 5
@@ -126,7 +126,10 @@ export async function recibirVoz(db: Db, d: Dispositivo, audio: Buffer, nombre: 
     // sepa desde dónde le hablan (y lo que se decida ahí quede ubicado).
     const cuando = new Date(meta.inicio ?? ahora).toTimeString().slice(0, 5)
     const lugar = meta.lat != null && meta.lon != null ? ` en ${meta.lat.toFixed(5)},${meta.lon.toFixed(5)}` : ''
-    const extra = `(Dictado desde ${d.nombre} a las ${cuando}${lugar}${meta.caminando ? ', caminando' : ''}. Es una charla en vivo mientras camina: contestá corto y para escuchar, de a una cosa; si pide una lista para pensar, dala de a un ítem por vez. Lo que decida, anotalo en el momento.)`
+    // Mobile 2.12: un audio de mantener apretado (como en WhatsApp) es un mensaje dicho, no la charla en vivo.
+    const extra = meta.nota
+      ? `(Audio desde ${d.nombre} a las ${cuando}${lugar}: lo dijo en vez de escribirlo. Contestá como a un mensaje escrito, con el formato que haga falta.)`
+      : `(Dictado desde ${d.nombre} a las ${cuando}${lugar}${meta.caminando ? ', caminando' : ''}. Es una charla en vivo mientras camina: contestá corto y para escuchar, de a una cosa; si pide una lista para pensar, dala de a un ítem por vez. Lo que decida, anotalo en el momento.)`
     void enviar(db, conversacionHoy(db).id, texto, { via: 'voz', extra }).catch((e) => console.error('  voz → chat:', e instanceof Error ? e.message : e))
     const seg = Number(db.prepare('INSERT INTO voz_segmentos (dispositivo_id, modo, texto, meta, destino, creado_en) VALUES (?, ?, ?, ?, ?, ?)').run(d.id, meta.modo, texto, datos, 'chat', ahora).lastInsertRowid)
     archivar(db, { colaId, nombre: nombre || 'voz.m4a', segmentoId: seg, texto, segmentos }, ahora)

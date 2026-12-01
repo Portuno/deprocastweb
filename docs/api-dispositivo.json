@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 13,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -38,7 +38,7 @@
       "ruta": "voz",
       "metodo": "POST",
       "para": "Un tramo de voz (WAV/M4A crudo); se transcribe",
-      "pide": "cuerpo: audio · ?modo=dictado|pasivo|conversacion&inicio&fin&caminando&id&lat&lon",
+      "pide": "cuerpo: audio · ?modo=dictado|pasivo|conversacion&inicio&fin&caminando&id&lat&lon&nota=1 (2.12: un audio de mantener apretado, se contesta como mensaje)",
       "da": "{ texto, destino: chat|nota|conversacion|nada, hablante? } (422: sin voz)",
       "desde": "1.0"
     },

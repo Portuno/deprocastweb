@@ -288,7 +288,7 @@ export async function crearBorrador(db: Db, d: { para?: string; asunto?: string;
     const cuerpo = [`--${limite}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify({ message: hilo ? { threadId: hilo } : {} }), `--${limite}`, 'Content-Type: message/rfc822', '', mime, `--${limite}--`, ''].join('\r\n')
     r = await llamarGoogle<any>(db, `https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=multipart`, { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${limite}` }, body: cuerpo })
   }
-  return { borrador: r.id, para, asunto, ...(adjuntos.length ? { adjuntos: adjuntos.map((a) => a.nombre) } : {}), link: 'https://mail.google.com/mail/u/0/#drafts', nota: `Quedó como borrador en tu Gmail${adjuntos.length ? ` con ${adjuntos.length === 1 ? 'el adjunto' : `${adjuntos.length} adjuntos`}` : ''}: revisalo y mandalo vos.` }
+  return { borrador: r.id, para, asunto, ...(adjuntos.length ? { adjuntos: adjuntos.map((a) => a.nombre) } : {}), link: r.message?.id ? `https://mail.google.com/mail/u/0/#drafts?compose=${r.message.id}` : 'https://mail.google.com/mail/u/0/#drafts', nota: `Quedó como borrador en tu Gmail${adjuntos.length ? ` con ${adjuntos.length === 1 ? 'el adjunto' : `${adjuntos.length} adjuntos`}` : ''}: revisalo y mandalo vos.` }
 }
 
 export function estadoGmail(db: Db) {

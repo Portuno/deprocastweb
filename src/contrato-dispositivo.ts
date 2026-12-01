@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 12
+export const VERSION = 13
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -32,7 +32,7 @@ export const RUTAS: Ruta[] = [
   { ruta: 'hoy', metodo: 'GET', para: 'El paquete de Hoy: mensajes, lo que espera tu ok, actividad y uso', da: '{ dispositivo, estado, conversacion, mensajes[{id, rol, texto, en}], paraValidar, servidorEn, marca, actividad, uso }', desde: '1.0' },
   { ruta: 'cambio', metodo: 'GET', para: 'La marca barata de «algo cambió en Hoy»', da: '{ marca, servidorEn }', desde: '1.0' },
   { ruta: 'mensaje', metodo: 'POST', para: 'Escribirle a Mastropiero', pide: '{ texto, id?, en? }', da: '{ ok, repetido? }', desde: '1.0' },
-  { ruta: 'voz', metodo: 'POST', para: 'Un tramo de voz (WAV/M4A crudo); se transcribe', pide: 'cuerpo: audio · ?modo=dictado|pasivo|conversacion&inicio&fin&caminando&id&lat&lon', da: '{ texto, destino: chat|nota|conversacion|nada, hablante? } (422: sin voz)', desde: '1.0' },
+  { ruta: 'voz', metodo: 'POST', para: 'Un tramo de voz (WAV/M4A crudo); se transcribe', pide: 'cuerpo: audio · ?modo=dictado|pasivo|conversacion&inicio&fin&caminando&id&lat&lon&nota=1 (2.12: un audio de mantener apretado, se contesta como mensaje)', da: '{ texto, destino: chat|nota|conversacion|nada, hablante? } (422: sin voz)', desde: '1.0' },
   { ruta: 'turnos', metodo: 'GET', para: 'Lo último que se dijo, con su hablante', pide: '?desde=<ms>', da: '{ turnos[{id, hablante, texto, inicio, fin, modo}], hablantes }', desde: '1.0' },
   { ruta: 'hablantes/:id', metodo: 'POST', para: 'Ponerle nombre a una voz', pide: '{ entidadId? , yo? }', da: 'Hablante', desde: '1.0' },
   { ruta: 'hablantes/:id/olvidar', metodo: 'POST', para: 'Olvidar una voz (borra su huella)', da: '{ ok }', desde: '1.0' },
