@@ -3873,3 +3873,38 @@ circle.jg-fig { fill: var(--acento); }
 .ddia-txt img { max-width: 260px; max-height: 200px; border-radius: var(--r-m); margin-top: var(--e-1); object-fit: cover; }
 .ddia-trayecto .ddia-txt b, .ddia-parada .ddia-txt b { color: var(--acento); }
 .ddia-pin { display: flex; align-items: center; justify-content: center; background: var(--acento); color: var(--sobre-acento); border-radius: 50%; font-weight: 700; border: 2px solid var(--fondo); }
+
+/* ─── Gasto (La máquina → Gasto) ─────────────────────────────────────────── */
+/* La grilla se acomoda al ancho que tiene (con el panel lateral abierto, una columna); las categorías, a todo el ancho. */
+.gs-grilla { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 14px; margin-bottom: 14px; }
+.gs-grilla .gs-saldo { order: 1; }
+.gs-grilla .gs-horas { order: 2; }
+.gs-grilla .gs-control { order: 3; grid-column: 1 / -1; }
+.gs-grilla .gs-usos { order: 4; grid-column: 1 / -1; }
+.gs-seg { flex-wrap: nowrap; }
+.gs-cats td:first-child { width: 100%; }
+.gs-caja { min-width: 0; padding: 14px 16px; border: 1px solid var(--linea); border-radius: var(--r-l); background: var(--panel); display: grid; gap: 8px; align-content: start; margin-bottom: 14px; }
+.gs-grilla .gs-caja { margin-bottom: 0; }
+.gs-grande { font-size: var(--t-8); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.gs-grande small { font-size: var(--t-5); color: var(--tenue); font-weight: 500; }
+.gs-pista { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
+.gs-pista i { display: block; height: 100%; background: var(--acento); border-radius: 4px; }
+.gs-pista i.mal { background: var(--mal); }
+.gs-linea { font-weight: 600; }
+.gs-ok { color: var(--ok); }
+.gs-mal { color: var(--mal); }
+.gs-tenue { color: var(--tenue); }
+.gs-pausar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 4px; }
+.gs-cats td { vertical-align: middle; }
+.gs-seg button.on.gs-pausa { background: var(--mal); color: var(--sobre-acento); }
+.gs-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.gs-sep { margin-top: 10px; }
+.gs-barras { display: flex; align-items: flex-end; gap: 3px; height: 96px; }
+.gs-barras i { flex: 1; min-width: 0; background: var(--acento); border-radius: 2px 2px 0 0; }
+.gs-barras i.vacia { background: var(--panel-2); }
+.gs-dias { height: 64px; }
+.gs-eje { display: flex; justify-content: space-between; }
+.gs-registro td { white-space: nowrap; }
+.gs-registro tr.gs-fallo td { color: var(--mal); }
+.gs-ajustes { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; }
+.gs-ajustes input { width: 8em; margin: 0; }

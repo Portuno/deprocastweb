@@ -1540,6 +1540,16 @@ const rutas: [string, RegExp, Ruta][] = [
   ['POST', /^\/api\/posicion\/preguntas$/, async (b) => (await import('./posicion.ts')).agregarPregunta(db, b.entidad, String(b.pregunta ?? ''))],
   ['POST', /^\/api\/posicion\/preguntas\/(\d+)\/quitar$/, async (_, [n]) => (await import('./posicion.ts')).quitarPregunta(db, id(n))],
   ['POST', /^\/api\/posicion\/medir$/, async (b) => { const p = await import('./posicion.ts'); return p.medirPosicion(db, { entidadId: b.entidad ? p.resolverEntidad(db, b.entidad).id : null }) }],
+  // El gasto de IA (La máquina → Gasto): el registro, el saldo del mes y el control (pausar, reanudar, potenciar).
+  ['GET', /^\/api\/gasto$/, async (_, __, q) => (await import('./gasto.ts')).panelDeGasto(db, { categoria: q.get('categoria'), n: Math.min(200, Number(q.get('n')) || 80) })],
+  ['POST', /^\/api\/gasto\/modo$/, async (b) => {
+    const g = await import('./gasto.ts')
+    if (b.categoria !== 'todo' && !g.esCategoria(b.categoria)) throw new Error('La categoría va chat, directo, liga, fondo, taller o todo')
+    g.fijarModo(db, b.categoria, b.modo, { hasta: b.hasta == null ? null : Number(b.hasta) })
+    if (b.modo !== 'pausa') void import('./reproceso.ts').then((r) => r.trabajarReproceso(db)).catch(() => {}) // lo de fondo retoma enseguida
+    return { categorias: g.panelDeGasto(db, { n: 0 }).categorias }
+  }],
+  ['POST', /^\/api\/gasto\/ajustes$/, async (b) => (await import('./gasto.ts')).fijarAjustesGasto(db, b)],
   // El vigía (La máquina → Estado): cada pieza con su estado, y el aviso por WhatsApp prendido o no.
   ['GET', /^\/api\/vigia$/, async () => (await import('./vigia.ts')).estadoSistema(db, { commit: process.env.MASTRO_COMMIT ?? null, arranco: Date.parse(ARRANCO) })],
   ['POST', /^\/api\/vigia\/avisos$/, async (b) => { fijarAjuste(db, 'vigia_whatsapp', b.prender === false ? '0' : '1'); return { avisos: b.prender !== false } }],
