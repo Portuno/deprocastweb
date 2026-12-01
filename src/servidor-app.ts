@@ -2206,11 +2206,21 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
       const q = url.searchParams
       return responder(200, (await import('./sombra.ts')).tandaFiltrada(db, { n: Number(q.get('n')) || 12, tipos: (q.get('tipos') ?? '').split(',').map((x) => x.trim()).filter(Boolean), orden: q.get('orden') ?? 'variado', anotar: true }))
     }
+    if (ruta === 'validar/comentario' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 64 * 1024)).toString('utf8') || '{}')
+      try { return responder(201, await (await import('./sombra.ts')).comentarTarjeta(db, { tipo: String(b.tipo ?? ''), ref: b.id ?? b.ref, texto: String(b.texto ?? ''), sobre: b.sobre ?? null, entidades: Array.isArray(b.entidades) ? b.entidades : [] })) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
+    if (ruta === 'entidades' && req.method === 'GET') {
+      const q = url.searchParams
+      return responder(200, { entidades: (await import('./segmento.ts')).buscarEntidades(db, { q: q.get('q') ?? '', tipo: q.get('tipo') || undefined, limite: 10 }) })
+    }
     if (ruta === 'validar/exportar' && req.method === 'GET') return responder(200, (await import('./sombra.ts')).exportarValidacion(db))
     if (ruta === 'validar' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 64 * 1024)).toString('utf8') || '{}')
       if (!['aceptar', 'descartar'].includes(String(b.accion))) return responder(400, { error: 'La acción va «aceptar» o «descartar»' })
-      const r = await (await import('./sombra.ts')).resolverLote(db, [{ tipo: String(b.tipo), id: typeof b.id === 'number' ? b.id : String(b.id), accion: String(b.accion), texto: b.texto ?? null, sub: b.sub ?? null, via: `teléfono:${disp.nombre}` }])
+      // Mobile 2.11: con las parecidas que viajaban con la tarjeta, la misma respuesta para todas.
+      const otras = (Array.isArray(b.parecidas) ? b.parecidas : []).slice(0, 50).map((id: unknown) => ({ tipo: String(b.tipo), id: typeof id === 'number' ? id : String(id), accion: String(b.accion), via: `teléfono:${disp.nombre} (parecida)` }))
+      const r = await (await import('./sombra.ts')).resolverLote(db, [{ tipo: String(b.tipo), id: typeof b.id === 'number' ? b.id : String(b.id), accion: String(b.accion), texto: b.texto ?? null, sub: b.sub ?? null, via: `teléfono:${disp.nombre}` }, ...otras])
       return responder(r.hechas ? 200 : 422, r.hechas ? { ok: true } : { error: r.errores[0] ?? 'No se pudo' })
     }
     if (ruta === 'mensaje' && req.method === 'POST') {

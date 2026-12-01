@@ -229,7 +229,7 @@ export async function resolverLote(db: Db, items: Pedido[], ahora = Date.now()) 
   return { hechas, errores }
 }
 
-export type Tarjeta = { tipo: string; id: number | string; grupo: string; texto: string; sub: string | null; si: string; no: string; en?: number | null }
+export type Tarjeta = { tipo: string; id: number | string; grupo: string; texto: string; sub: string | null; si: string; no: string; en?: number | null; parecidas?: { id: number | string; texto: string }[] }
 
 /**
  * Una tanda para validar en el teléfono (mobile, «Validar en 5 minutos»): lo que más pesa de la bandeja, de a una
@@ -373,6 +373,15 @@ export function elegirVariado<T extends { tipo: string; id: number | string; tex
 }
 
 /**
+ * Las casi iguales de cada elegida (Mobile 2.11): del mismo tipo, en todo el fondo (no solo la tanda), hasta 50. Viajan
+ * con la tarjeta («×N parecidas») y, si él quiere, se responden juntas: así hay algo que validar y no 40.000 variantes.
+ */
+export function parecidasDe<T extends { tipo: string; id: number | string; texto: string; sub?: string | null }>(elegida: T, fondo: T[], max = 50): T[] {
+  const f = palabrasDe(`${elegida.texto} ${elegida.sub ?? ''}`)
+  return fondo.filter((x) => x.tipo === elegida.tipo && x.id !== elegida.id && parecido(f, palabrasDe(`${x.texto} ${x.sub ?? ''}`)) >= CASI_IGUAL).slice(0, max)
+}
+
+/**
  * La tanda del teléfono con filtros: solo los tipos elegidos (vacío = todos) y en el orden pedido: lo que más pesa (como
  * siempre: hasta 4 por tipo, para que mezcle), lo más nuevo, lo más viejo o al azar. Devuelve también los tipos que hay
  * (con cuántos) para armar el menú de filtros.
@@ -390,8 +399,14 @@ export function tandaFiltrada(db: Db, o: { n?: number; tipos?: string[]; orden?:
   })
   let tarjetas: Tarjeta[]
   if (orden === 'variado') {
-    tarjetas = elegirVariado(elegidos.map((x) => x.g.items.map((i) => ({ tipo: x.g.tipo, id: i.id, texto: String(i.texto ?? ''), sub: i.sub ?? null, x, i }))), max, vistasRecientes(db, ahora), azar)
-      .map((y) => tarjeta(y.x, y.i))
+    const porTipo = elegidos.map((x) => x.g.items.map((i) => ({ tipo: x.g.tipo, id: i.id, texto: String(i.texto ?? ''), sub: i.sub ?? null, x, i })))
+    const fondo = porTipo.flat()
+    const elegidas = elegirVariado(porTipo, max, vistasRecientes(db, ahora), azar)
+    const enTanda = new Set(elegidas.map((y) => `${y.tipo}:${y.id}`))
+    tarjetas = elegidas.map((y) => {
+      const ps = parecidasDe(y, fondo.filter((z) => !enTanda.has(`${z.tipo}:${z.id}`)))
+      return { ...tarjeta(y.x, y.i), ...(ps.length ? { parecidas: ps.map((z) => ({ id: z.id, texto: z.texto.slice(0, 200) })) } : {}) }
+    })
   } else if (orden === 'peso') {
     tarjetas = []
     for (const x of elegidos) for (const i of x.g.items.slice(0, o.tipos?.length === 1 ? max : 4)) if (tarjetas.length < max) tarjetas.push(tarjeta(x, i))
@@ -433,4 +448,35 @@ export function exportarValidacion(db: Db, ahora = Date.now()) {
     if (c.deshechaEn) r.deshechas++
   }
   return { generado: ahora, fecha: fechaLocal(ahora), resumen, validadas, cribadas, pendientes }
+}
+
+// ─── comentar una tarjeta (Mobile 2.11) ──────────────────────────────────
+
+/**
+ * Un comentario sobre algo de Validar: queda en su tabla y como pieza propia del corpus, vinculada a las entidades que
+ * nombra (las que eligió al escribir @… o #…, y las que se reconocen por nombre después de una @ o un #). Así Mastropiero
+ * lo lee con su contexto. No resuelve la tarjeta: después se responde sí o no como siempre.
+ */
+export async function comentarTarjeta(db: Db, c: { tipo: string; ref: number | string; texto: string; sobre?: string | null; entidades?: number[] }, ahora = Date.now()) {
+  const texto = String(c.texto ?? '').trim().slice(0, 4000)
+  if (!texto) throw new Error('El comentario está vacío')
+  db.exec(`CREATE TABLE IF NOT EXISTS validar_comentarios (id INTEGER PRIMARY KEY AUTOINCREMENT, tipo TEXT NOT NULL, ref TEXT NOT NULL, texto TEXT NOT NULL, sobre TEXT, entidades TEXT NOT NULL DEFAULT '[]', pieza_id INTEGER, en INTEGER NOT NULL)`)
+  const ids = new Set((c.entidades ?? []).map(Number).filter((x) => Number.isInteger(x) && x > 0))
+  // @Nombre Apellido o #proyecto: lo que se reconoce sin dudas por nombre exacto (o alias) se vincula.
+  for (const m of texto.matchAll(/[@#]([\p{L}\p{N}][\p{L}\p{N}_.-]*(?: [\p{Lu}][\p{L}]+)?)/gu)) {
+    const nombre = m[1].replace(/_/g, ' ')
+    const r = db.prepare(`SELECT id FROM entidades WHERE lower(nombre) = lower(?) OR alias LIKE ? LIMIT 2`).all(nombre, `%"${nombre}"%`) as { id: number }[]
+    if (r.length === 1) ids.add(r[0].id)
+  }
+  const entidades = [...ids].filter((id) => db.prepare('SELECT 1 FROM entidades WHERE id = ?').get(id))
+  const { asegurarFuente, insertar } = await import('./corpus.ts')
+  asegurarFuente(db, { id: 'validar', nombre: 'Comentarios de Validar', nivel: 'propia', descripcion: 'Lo que comentaste al validar: tu voz sobre lo que propone el sistema.' })
+  const pieza = insertar(db, {
+    fuente: 'validar', nivel: 'propia', tipo: 'materia', estado: 'disponible', titulo: `Comentario · ${fechaLocal(ahora)} · ${texto.slice(0, 50)}`,
+    contenido: [texto, c.sobre ? `> Sobre: ${String(c.sobre).slice(0, 1000)}` : ''].filter(Boolean).join('\n\n'), fecha: fechaLocal(ahora),
+    etiquetas: ['comentario', 'validar'], origenId: `validar-comentario:${c.tipo}:${c.ref}:${ahora}`, entidades,
+  }, ahora)
+  const id = Number(db.prepare('INSERT INTO validar_comentarios (tipo, ref, texto, sobre, entidades, pieza_id, en) VALUES (?, ?, ?, ?, ?, ?, ?)').run(String(c.tipo).slice(0, 40), String(c.ref).slice(0, 80), texto, c.sobre ? String(c.sobre).slice(0, 2000) : null, JSON.stringify(entidades), pieza ?? null, ahora).lastInsertRowid)
+  const nombres = entidades.map((e) => db.prepare('SELECT id, nombre, tipo FROM entidades WHERE id = ?').get(e) as { id: number; nombre: string; tipo: string })
+  return { id, pieza, entidades: nombres }
 }

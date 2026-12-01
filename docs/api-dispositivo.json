@@ -1,5 +1,5 @@
 {
-  "version": 11,
+  "version": 12,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -198,6 +198,22 @@
       "desde": "1.6"
     },
     {
+      "ruta": "validar/comentario",
+      "metodo": "POST",
+      "para": "Comentar una tarjeta (con @persona o #proyecto, que quedan vinculados); no la resuelve",
+      "pide": "{ tipo, id, texto, sobre?, entidades?[] }",
+      "da": "{ id, pieza, entidades[{id, nombre, tipo}] }",
+      "desde": "2.11"
+    },
+    {
+      "ruta": "entidades",
+      "metodo": "GET",
+      "para": "Buscar entidades (personas, proyectos, empresas, lugares…) para nombrarlas en un comentario",
+      "pide": "?q=&tipo=",
+      "da": "{ entidades[{id, tipo, nombre, piezas}] }",
+      "desde": "2.11"
+    },
+    {
       "ruta": "validar/exportar",
       "metodo": "GET",
       "para": "Lo cribado (cada decisión) y lo que falta (todo lo pendiente, con fecha), con un resumen por tipo",
@@ -208,7 +224,7 @@
       "ruta": "validar",
       "metodo": "POST",
       "para": "Sí o no a una tarjeta",
-      "pide": "{ tipo, id, accion: aceptar|descartar, texto?, sub? (lo que se mostró, para el registro) }",
+      "pide": "{ tipo, id, accion: aceptar|descartar, texto?, sub? (lo que se mostró, para el registro), parecidas?[] (la misma respuesta para esas) }",
       "da": "{ ok }",
       "desde": "1.6"
     },

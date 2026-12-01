@@ -70,3 +70,33 @@ test('Mobile 2.10 · tandas de 12, variadas: mezcla tipos, no repite lo recién 
   assert.ok(parecido(palabrasDe('Corre los domingos por el río'), palabrasDe('corre los domingos por el rio')) === 1)
   assert.equal(elegirVariado([], 12, new Set(), Math.random).length, 0)
 })
+
+test('Mobile 2.11 · las casi iguales viajan con la tarjeta («×N parecidas») en vez de aparecer de a una', async () => {
+  const db = abrir(':memory:')
+  const ins = db.prepare(`INSERT INTO memoria (texto, tipo, fecha, estado, creada_por, creada_en, revisada) VALUES (?, 'hecho', '2026-11-20', 'vigente', 'escriba', ?, 0)`)
+  for (let i = 0; i < 8; i++) ins.run(`Lautaro trabaja como desarrollador en Valencia los martes ${i}`, 1_700_000_000_000 + i)
+  ins.run('Le gusta el café de especialidad', 1_600_000_000_000)
+  const t = tandaFiltrada(db, { tipos: ['recuerdo'] })
+  const grande = t.tarjetas.find((x) => x.texto.startsWith('Lautaro trabaja'))!
+  assert.equal(grande.parecidas?.length, 7, 'las otras 7 viajan con ella')
+  assert.equal(t.tarjetas.length, 2, 'una tarjeta por cosa distinta')
+  const { resolverLote } = await import('../src/sombra.ts')
+  const r = await resolverLote(db, [grande, ...grande.parecidas!].map((x) => ({ tipo: 'recuerdo', id: x.id, accion: 'descartar' })))
+  assert.equal(r.hechas, 8)
+  assert.equal(tandaFiltrada(db, { tipos: ['recuerdo'] }).tarjetas.length, 1, 'quedó solo el café')
+})
+
+test('Mobile 2.11 · comentar una tarjeta: queda como pieza propia vinculada a lo que nombra (@persona, #proyecto)', async () => {
+  const { comentarTarjeta } = await import('../src/sombra.ts')
+  const { asegurarEntidad } = await import('../src/entidades.ts')
+  const db = abrir(':memory:')
+  const ana = asegurarEntidad(db, { tipo: 'persona', nombre: 'Ana' })
+  const huerta = asegurarEntidad(db, { tipo: 'proyecto', nombre: 'Huerta' })
+  const c = await comentarTarjeta(db, { tipo: 'recuerdo', ref: 4, texto: 'Esto lo dijo @Ana, no yo; va para #Huerta', sobre: 'Le gusta sembrar tomates' })
+  assert.deepEqual(c.entidades.map((e) => e.id).sort(), [ana, huerta].sort())
+  const p = db.prepare('SELECT contenido FROM corpus WHERE id = ?').get(c.pieza) as { contenido: string }
+  assert.match(p.contenido, /> Sobre: Le gusta sembrar tomates/)
+  const ce = db.prepare('SELECT entidad_id FROM corpus_entidades WHERE pieza_id = ?').all(c.pieza) as { entidad_id: number }[]
+  assert.equal(ce.length, 2, 'la pieza queda vinculada')
+  await assert.rejects(comentarTarjeta(db, { tipo: 'recuerdo', ref: 4, texto: '  ' }))
+})
