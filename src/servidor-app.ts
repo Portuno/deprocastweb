@@ -2204,7 +2204,7 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
     // Mobile 2.7: la tanda con filtros (tipos=a,b) y orden (peso | nuevo | viejo | azar), y exportar lo cribado y lo que falta.
     if (ruta === 'validar' && req.method === 'GET') {
       const q = url.searchParams
-      return responder(200, (await import('./sombra.ts')).tandaFiltrada(db, { n: Number(q.get('n')) || 10, tipos: (q.get('tipos') ?? '').split(',').map((x) => x.trim()).filter(Boolean), orden: q.get('orden') ?? 'peso' }))
+      return responder(200, (await import('./sombra.ts')).tandaFiltrada(db, { n: Number(q.get('n')) || 12, tipos: (q.get('tipos') ?? '').split(',').map((x) => x.trim()).filter(Boolean), orden: q.get('orden') ?? 'variado', anotar: true }))
     }
     if (ruta === 'validar/exportar' && req.method === 'GET') return responder(200, (await import('./sombra.ts')).exportarValidacion(db))
     if (ruta === 'validar' && req.method === 'POST') {

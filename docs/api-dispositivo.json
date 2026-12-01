@@ -193,7 +193,7 @@
       "ruta": "validar",
       "metodo": "GET",
       "para": "Una tanda de tarjetas para validar (desde 2.7, filtrada por tipo y ordenada)",
-      "pide": "?n=10&tipos=recuerdo,sueno&orden=peso|nuevo|viejo|azar",
+      "pide": "?n=12&tipos=recuerdo,sueno&orden=variado|peso|nuevo|viejo|azar",
       "da": "{ total, filtrado, tipos[{tipo, nombre, n}], orden, tarjetas[Tarjeta + en] }",
       "desde": "1.6"
     },

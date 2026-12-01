@@ -30,7 +30,7 @@ test('Mobile 2.7 · validar con filtros: los tipos que hay (con cuántos), solo 
   const azar = tandaFiltrada(db, { n: 30, tipos: ['recuerdo'], orden: 'azar' }, Date.now(), () => (k++ % 7) / 7)
   assert.equal(azar.tarjetas.length, 12)
   assert.notDeepEqual(azar.tarjetas.map((t) => t.texto), viejo.tarjetas.map((t) => t.texto).concat())
-  assert.equal(tandaFiltrada(db, { orden: 'cualquiera' }).orden, 'peso', 'un orden raro vuelve al de siempre')
+  assert.equal(tandaFiltrada(db, { orden: 'cualquiera' }).orden, 'variado', 'un orden raro vuelve al de siempre (variado)')
 })
 
 test('Mobile 2.7 · exportar: lo cribado por un lado, lo que falta por el otro, y el resumen por tipo', async () => {
@@ -45,4 +45,28 @@ test('Mobile 2.7 · exportar: lo cribado por un lado, lo que falta por el otro, 
   assert.ok(Array.isArray(x.cribadas))
   assert.deepEqual(x.validadas.map((v: any) => [v.tipo, v.accion, v.texto, v.via]), [['recuerdo', 'descartar', 'Recuerdo 0', 'prueba']])
   assert.equal(x.resumen.recuerdo.rechazadas, 1)
+})
+
+test('Mobile 2.10 · tandas de 12, variadas: mezcla tipos, no repite lo recién visto y no junta dos casi iguales', async () => {
+  const { elegirVariado, parecido, palabrasDe } = await import('../src/sombra.ts')
+  const db = abrir(':memory:')
+  const ins = db.prepare(`INSERT INTO memoria (texto, tipo, fecha, estado, creada_por, creada_en, revisada) VALUES (?, 'hecho', '2026-11-20', 'vigente', 'escriba', ?, 0)`)
+  // 30 recuerdos casi iguales (como los de una pasada del escriba) y 10 distintos.
+  for (let i = 0; i < 30; i++) ins.run(`Lautaro trabaja como desarrollador en Valencia los martes ${i}`, 1_700_000_000_000 + i)
+  const temas = ['Le gusta el café de especialidad', 'Corre los domingos por el río', 'Estudia chino mandarín', 'Toca la guitarra eléctrica', 'Quiere mudarse a Lisboa', 'Lee novelas de ciencia ficción', 'Ahorra para una moto', 'Cocina pasta casera', 'Juega al ajedrez online', 'Medita antes de dormir']
+  for (const [i, t] of temas.entries()) ins.run(t, 1_600_000_000_000 + i)
+  for (let i = 0; i < 6; i++) sugerirMovimiento(db, { monto: -(i + 1), descripcion: `Gasto ${['súper', 'bus', 'cine', 'farmacia', 'libro', 'regalo'][i]}` })
+  let k = 0
+  const azar = () => ((k = (k * 9301 + 49297) % 233280) / 233280)
+  const t1 = tandaFiltrada(db, { anotar: true }, Date.now(), azar)
+  assert.equal(t1.orden, 'variado', 'el orden por defecto')
+  assert.equal(t1.tarjetas.length, 12, 'tandas de 12')
+  assert.ok(new Set(t1.tarjetas.map((t) => t.tipo)).size === 2, 'mezcla los tipos')
+  const casi = t1.tarjetas.filter((t) => t.texto.startsWith('Lautaro trabaja como desarrollador'))
+  assert.ok(casi.length <= 1, `no junta casi iguales: ${casi.length}`)
+  const t2 = tandaFiltrada(db, { anotar: true }, Date.now() + 60_000, azar)
+  const repetidas = t2.tarjetas.filter((t) => t1.tarjetas.some((x) => x.tipo === t.tipo && x.id === t.id))
+  assert.ok(repetidas.length <= 2, `lo recién visto no vuelve: ${repetidas.length}`)
+  assert.ok(parecido(palabrasDe('Corre los domingos por el río'), palabrasDe('corre los domingos por el rio')) === 1)
+  assert.equal(elegirVariado([], 12, new Set(), Math.random).length, 0)
 })

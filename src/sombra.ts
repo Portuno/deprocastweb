@@ -307,17 +307,79 @@ function fechaDeItem(db: Db, tipo: string, id: number | string): number | null {
   return null
 }
 
-export type OrdenTanda = 'peso' | 'nuevo' | 'viejo' | 'azar'
-const ORDENES: OrdenTanda[] = ['peso', 'nuevo', 'viejo', 'azar']
+export type OrdenTanda = 'variado' | 'peso' | 'nuevo' | 'viejo' | 'azar'
+const ORDENES: OrdenTanda[] = ['variado', 'peso', 'nuevo', 'viejo', 'azar']
+
+/** Tandas de 12 (Mobile 2.10). */
+export const TANDA = 12
+/** Lo que se mostró hace menos de esto no vuelve (salvo que no quede otra cosa). */
+const VISTA_RECIENTE = 12 * 3_600_000
+
+function asegurarVistas(db: Db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS validar_vistas (tipo TEXT NOT NULL, ref TEXT NOT NULL, en INTEGER NOT NULL, PRIMARY KEY (tipo, ref))`)
+}
+function vistasRecientes(db: Db, ahora: number): Set<string> {
+  asegurarVistas(db)
+  db.prepare('DELETE FROM validar_vistas WHERE en < ?').run(ahora - 7 * 86_400_000)
+  return new Set((db.prepare('SELECT tipo, ref FROM validar_vistas WHERE en >= ?').all(ahora - VISTA_RECIENTE) as { tipo: string; ref: string }[]).map((v) => `${v.tipo}:${v.ref}`))
+}
+function anotarVistas(db: Db, ts: { tipo: string; id: number | string }[], ahora: number) {
+  asegurarVistas(db)
+  const ins = db.prepare('INSERT OR REPLACE INTO validar_vistas (tipo, ref, en) VALUES (?, ?, ?)')
+  for (const t of ts) ins.run(t.tipo, String(t.id), ahora)
+}
+
+/** Las palabras que pesan de un texto (4 letras o más, sin tildes), para comparar si dos tarjetas dicen casi lo mismo. */
+export function palabrasDe(s: string): Set<string> {
+  return new Set(s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').split(/[^a-zñ0-9]+/).filter((w) => w.length >= 4))
+}
+/** Jaccard de dos conjuntos de palabras (0 nada en común, 1 iguales). */
+export function parecido(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0
+  let comun = 0
+  for (const w of a) if (b.has(w)) comun++
+  return comun / (a.size + b.size - comun)
+}
+export const CASI_IGUAL = 0.5
+
+/**
+ * La tanda variada (Mobile 2.10, el orden por defecto): de un fondo hondo (hasta 300 por tipo), sin lo que se mostró en
+ * las últimas 12 horas, mezclada por tipo en ronda (cada tipo en su propio orden al azar, así no salen siempre los
+ * últimos que generó el escriba de una pasada) y sin dos tarjetas que digan casi lo mismo.
+ */
+export function elegirVariado<T extends { tipo: string; id: number | string; texto: string; sub?: string | null }>(porTipo: T[][], max: number, vistas: Set<string>, azar: () => number): T[] {
+  const mezclar = <U,>(xs: U[]): U[] => { const ys = [...xs]; for (let i = ys.length - 1; i > 0; i--) { const j = Math.floor(azar() * (i + 1)); [ys[i], ys[j]] = [ys[j], ys[i]] } return ys }
+  const colas = mezclar(porTipo.filter((x) => x.length)).map((xs) => {
+    const frescas = xs.filter((x) => !vistas.has(`${x.tipo}:${x.id}`))
+    return mezclar(frescas.length ? frescas : xs)
+  })
+  const elegidas: T[] = []
+  const firmas: Set<string>[] = []
+  let quedan = true
+  while (elegidas.length < max && quedan) {
+    quedan = false
+    for (const cola of colas) {
+      if (elegidas.length >= max) break
+      while (cola.length) {
+        const x = cola.shift()!
+        const f = palabrasDe(`${x.texto} ${x.sub ?? ''}`)
+        if (firmas.some((g) => parecido(f, g) >= CASI_IGUAL)) continue
+        elegidas.push(x); firmas.push(f); quedan = true
+        break
+      }
+    }
+  }
+  return elegidas
+}
 
 /**
  * La tanda del teléfono con filtros: solo los tipos elegidos (vacío = todos) y en el orden pedido: lo que más pesa (como
  * siempre: hasta 4 por tipo, para que mezcle), lo más nuevo, lo más viejo o al azar. Devuelve también los tipos que hay
  * (con cuántos) para armar el menú de filtros.
  */
-export function tandaFiltrada(db: Db, o: { n?: number; tipos?: string[]; orden?: string } = {}, ahora = Date.now(), azar: () => number = Math.random) {
-  const orden: OrdenTanda = ORDENES.includes(o.orden as OrdenTanda) ? (o.orden as OrdenTanda) : 'peso'
-  const max = Math.max(1, Math.min(30, o.n ?? 10))
+export function tandaFiltrada(db: Db, o: { n?: number; tipos?: string[]; orden?: string; anotar?: boolean } = {}, ahora = Date.now(), azar: () => number = Math.random) {
+  const orden: OrdenTanda = ORDENES.includes(o.orden as OrdenTanda) ? (o.orden as OrdenTanda) : 'variado'
+  const max = Math.max(1, Math.min(30, o.n ?? TANDA))
   const b = bandeja(db, ahora, { limite: orden === 'peso' ? 8 : 300 })
   const conSiNo = b.grupos.map((g) => ({ g, si: g.acciones?.find(([a]) => a === 'aceptar'), no: g.acciones?.find(([a]) => a === 'descartar') })).filter((x) => x.si && x.no)
   const tipos = conSiNo.map(({ g }) => ({ tipo: g.tipo, nombre: g.nombre, n: g.n }))
@@ -327,7 +389,10 @@ export function tandaFiltrada(db: Db, o: { n?: number; tipos?: string[]; orden?:
     si: x.si![1].replace(/^✓\s*/, '') || 'Sí', no: x.no![1].replace(/^✕\s*/, '') || 'No', en: fechaDeItem(db, x.g.tipo, i.id),
   })
   let tarjetas: Tarjeta[]
-  if (orden === 'peso') {
+  if (orden === 'variado') {
+    tarjetas = elegirVariado(elegidos.map((x) => x.g.items.map((i) => ({ tipo: x.g.tipo, id: i.id, texto: String(i.texto ?? ''), sub: i.sub ?? null, x, i }))), max, vistasRecientes(db, ahora), azar)
+      .map((y) => tarjeta(y.x, y.i))
+  } else if (orden === 'peso') {
     tarjetas = []
     for (const x of elegidos) for (const i of x.g.items.slice(0, o.tipos?.length === 1 ? max : 4)) if (tarjetas.length < max) tarjetas.push(tarjeta(x, i))
   } else {
@@ -340,6 +405,8 @@ export function tandaFiltrada(db: Db, o: { n?: number; tipos?: string[]; orden?:
     }
     tarjetas = todas.slice(0, max)
   }
+  // Lo que se le muestra al teléfono queda anotado: en las próximas 12 horas no vuelve (si hay otra cosa).
+  if (o.anotar) anotarVistas(db, tarjetas, ahora)
   return { total: b.total, filtrado: elegidos.reduce((s, x) => s + x.g.n, 0), tipos, orden, tarjetas }
 }
 
