@@ -451,6 +451,9 @@ export async function correrRutinas(db: Db, ahora = Date.now(), acciones: Accion
   if (pedidoSinContestar(db, ahora, 45 * 60_000)) return []
   // El panel de gasto: con lo de fondo en pausa, las rutinas esperan (salen cuando se reanuda).
   if ((await import('./gasto.ts')).modoDe(db, 'fondo', ahora) === 'pausa') return []
+  // Fragua #359: sin saldo de modelos, esperan (salen cuando vuelve; cada 30 minutos una prueba).
+  const saldo = await import('./sin-saldo.ts')
+  if (saldo.enPausaPorSaldo(db, ahora)) return []
   const salida: { id: string; ok: boolean; mensaje: string | null }[] = []
   for (const r of pendientes(db, ahora)) {
     await new Promise((ok) => setImmediate(ok)) // entre rutina y rutina, el servidor atiende lo que esperaba (Fragua #151)
@@ -469,6 +472,12 @@ export async function correrRutinas(db: Db, ahora = Date.now(), acciones: Accion
       else if (mensaje) mensajeDeMastropiero(db, conversacionHoy(db).id, mensaje)
       salida.push({ id: r.id, ok: true, mensaje })
     } catch (e) {
+      // Frenada por falta de saldo: no se da por corrida (sale cuando vuelva) y no se avisa una por una.
+      if (e instanceof saldo.SinSaldo || /sin saldo \(402/.test(e instanceof Error ? e.message : '')) {
+        db.prepare('UPDATE rutinas SET ultima_fecha = ? WHERE id = ?').run(r.ultimaFecha ?? null, r.id)
+        salida.push({ id: r.id, ok: false, mensaje: null })
+        continue
+      }
       // «Falló «El radar sale a buscar oportunidades»: …» (antes salía «No pude el radar sale…», que no se entendía).
       const mensaje = `Falló «${r.nombre}»: ${e instanceof Error ? e.message : e}`
       mensajeDeMastropiero(db, conversacionHoy(db).id, mensaje)

@@ -10,6 +10,7 @@
  * Auto: la liga corre ticks sola en el servidor (ajuste liga_auto, prendido por defecto). Los ticks gastan tokens:
  * corren solo en la nube, con trabajo y sin tope. porQueNoAvanza() dice, en criollo, todo lo que la frena.
  */
+import { enPausaPorSaldo } from './sin-saldo.ts'
 import { ajuste, fijarAjuste, type Db } from './db.ts'
 import { CLASES, type ClaseId } from './clases.ts'
 import { enEspera, reanudarIngesta } from './bus.ts'
@@ -185,6 +186,9 @@ const hayTrabajo = (db: Db) => !!db.prepare(`SELECT 1 FROM tareas WHERE estado I
 export function frenoDeAuto(db: Db, nube: boolean, ahora = Date.now()): string | null {
   if (!autoPrendido(db)) return 'Auto está apagado: nadie corre ticks solo.'
   if (modoDe(db, 'liga', ahora) === 'pausa') return 'La liga está en pausa (desde Gasto, en la app).'
+  // Fragua #349: sin saldo de modelos, los ticks fallarían todos (Generativo: 30 de 30).
+  const saldo = enPausaPorSaldo(db, ahora)
+  if (saldo) return saldo
   if (!nube) return 'Auto corre solo en la nube (los ticks gastan tokens): acá los ticks son a mano.'
   const tope = topeAlcanzado(db, ahora)
   if (tope) return `Tope de tokens del día: ${tope}.`

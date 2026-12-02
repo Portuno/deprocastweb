@@ -4,6 +4,7 @@
  * DeepSeek con max_tokens ≥ 16384 y la palabra JSON, se lee `message.content` y nunca `reasoning_content`.
  * La API key no se loguea.
  */
+import { frenarSinSaldo, marcarSinSaldo, saldoVolvio } from './sin-saldo.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { ClaseId } from './clases.ts'
 import type { Db } from './db.ts'
@@ -319,8 +320,12 @@ function anotar(l: Llamada, modelo: string, r: Respuesta, ms: number) {
 async function recorrer(l: Llamada, modelos: string[], llamar: (modelo: string, razonarPoco: boolean, masLargo: boolean) => Promise<Respuesta>) {
   if (!modelos.length) throw new Error(`La clase ${l.clase} no tiene cadena NaN`)
   // El panel de gasto: si su categoría está en pausa, el pedido no sale.
-  puerta(l.db, categoriaDe({ modelo: modelos[0], clase: l.clase, agenteId: l.agenteId, fondo: fondo() }))
+  const categoria = categoriaDe({ modelo: modelos[0], clase: l.clase, agenteId: l.agenteId, fondo: fondo() })
+  puerta(l.db, categoria)
+  // Fragua #359: sin saldo, lo de fondo no sale (uno de prueba cada 30 minutos); el chat con él, sí.
+  if (l.db) frenarSinSaldo(l.db, categoria)
   const motivos: string[] = []
+  let sinSaldo = 0
   let saldo = 0 // las esperas por el servicio de saldo caído valen para toda la cadena, no por modelo
   for (const modelo of modelos) {
     const n = { server: 0, rate: 0, trunc: 0, largo: 0, saldo: 0 }
@@ -329,12 +334,16 @@ async function recorrer(l: Llamada, modelos: string[], llamar: (modelo: string, 
       const t0 = Date.now()
       const r = await llamar(modelo, razonarPoco, masLargo)
       anotar(l, modelo, r, Date.now() - t0)
-      if (r.status >= 200 && r.status < 300 && !truncada(r)) return { modelo, r }
+      if (r.status >= 200 && r.status < 300 && !truncada(r)) {
+        if (l.db) try { saldoVolvio(l.db) } catch { /* sin ajustes */ }
+        return { modelo, r }
+      }
       n.saldo = saldo
       const d = decidir(r, modelo, n)
       if (d.accion === 'cortar') throw new Error(d.motivo)
       if (d.accion === 'siguiente') {
         motivos.push(`${modelo}: ${motivoDe(r)}`)
+        if (r.status === 402 && !saldoCaido(r)) sinSaldo++
         void import('./fallos.ts').then((f) => f.registrarFallo(l.db, { origen: 'modelo', mensaje: `${modelo}: ${motivoDe(r)}`, donde: modelo, salida: r.body.slice(0, 300), recuperado: true }, Date.now())).catch(() => {})
         break
       }
@@ -346,6 +355,8 @@ async function recorrer(l: Llamada, modelos: string[], llamar: (modelo: string, 
       if (d.esperaMs) await dormir(d.esperaMs)
     }
   }
+  // Todos sin saldo (402): se anota una vez, se le avisa y lo de fondo queda en pausa hasta que vuelva.
+  if (l.db && sinSaldo === modelos.length) try { marcarSinSaldo(l.db, motivos[0] ?? 'sin saldo') } catch { /* sin ajustes */ }
   throw new Error(`Ningún modelo pudo contestar. ${motivos.join(' · ')}`)
 }
 

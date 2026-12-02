@@ -260,3 +260,33 @@ test('Fragua #314: el 402 «allowance service is not reachable» es transitorio:
   assert.deepEqual(esperas, [5000, 15_000, 45_000])
   assert.deepEqual(pedidos, [Ms.deepseek, Ms.deepseek, Ms.deepseek, Ms.deepseek, Ms.glm], 'el siguiente modelo se prueba una vez, sin volver a esperar')
 })
+
+test('Fragua #359: toda la cadena sin saldo (402) avisa una vez, frena lo de fondo y vuelve sola cuando algo contesta', async () => {
+  const db = abrir(':memory:')
+  const { nanChat } = await import('../src/nan.ts')
+  const { estadoSinSaldo, PRUEBA_CADA, enPausaPorSaldo } = await import('../src/sin-saldo.ts')
+  const sinSaldo = () => ({ status: 402, json: { error: { message: "You have used this period's credits" } } })
+  process.env.NAN_CADENA_AUDITOR = `${M.deepseek},${M.mimo}`
+  const llamada = { db, clase: 'auditor', agenteId: 'x' }
+  const pedido = { mensajes: [{ role: 'user', content: 'hola' }], temperatura: 0, maxTokens: 10, json: false }
+  falso([sinSaldo, sinSaldo])
+  await assert.rejects(nanChat(llamada, pedido), /sin saldo/)
+  assert.ok(estadoSinSaldo(db))
+  assert.ok(enPausaPorSaldo(db))
+  // Lo de fondo ni sale: no hay pedido.
+  const pedidos = falso([sinSaldo])
+  await assert.rejects(nanChat(llamada, pedido), /Sin saldo de modelos desde/)
+  assert.equal(pedidos.length, 0)
+  await new Promise((ok) => setTimeout(ok, 50))
+  const avisos = db.prepare(`SELECT texto FROM mensajes WHERE texto LIKE '⚠ Se acabó el saldo%'`).all()
+  assert.equal(avisos.length, 1, 'un solo aviso')
+  // Pasada la media hora, uno de prueba sale; si contesta, vuelve todo.
+  const e = estadoSinSaldo(db)!
+  db.prepare(`UPDATE ajustes SET valor = ? WHERE clave = 'modelos_sin_saldo'`).run(JSON.stringify({ ...e, prueba: Date.now() - PRUEBA_CADA - 1 }))
+  falso([() => ({ status: 200, json: { choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } } })])
+  assert.equal((await nanChat(llamada, pedido)).texto, 'ok')
+  assert.equal(estadoSinSaldo(db), null)
+  await new Promise((ok) => setTimeout(ok, 50))
+  assert.equal(db.prepare(`SELECT texto FROM mensajes WHERE texto LIKE '✓ Volvió el saldo%'`).all().length, 1)
+  delete process.env.NAN_CADENA_AUDITOR
+})
