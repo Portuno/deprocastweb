@@ -46,3 +46,15 @@ test('Fragua #365: un mercado sin cuotas nuevas en 4 días se cierra solo el dí
   assert.ok(ms.find((m) => m.id === viejo.id)!.cierra! < '2026-11-30')
   assert.equal(ms.find((m) => m.id === vivo.id)!.cierra, null)
 })
+
+test('Fragua #362: una side quest de un evento que ya pasó no se avisa', async () => {
+  const { anotarSideQuest, sideQuestsRelevantes, fechasDelTexto } = await import('../src/misiones.ts')
+  const db = abrir(':memory:')
+  const ahora = Date.parse('2026-12-02T12:00:00Z')
+  anotarSideQuest(db, { titulo: 'Ir a la Build Night del 19/11', disparador: { lugar: 'Barraca' } }, ahora)
+  anotarSideQuest(db, { titulo: 'Pasar por la ferretería', disparador: { lugar: 'Barraca' } }, ahora)
+  anotarSideQuest(db, { titulo: 'Charla en el auditorio', disparador: { lugar: 'Barraca' }, vence: '2026-11-30' }, ahora)
+  const xs = sideQuestsRelevantes(db, 'mañana paso por Barraca', ahora)
+  assert.deepEqual(xs.map((m) => m.titulo), ['Pasar por la ferretería'])
+  assert.deepEqual(fechasDelTexto('el 19 de noviembre y el 2026-12-13, o 5/1/2027', ahora), ['2026-12-13', '2027-01-05', '2026-11-19'])
+})

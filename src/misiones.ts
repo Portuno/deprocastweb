@@ -1308,11 +1308,35 @@ export function anotarSideQuest(db: Db, s: { titulo: string; detalle?: string | 
   }, ahora)
 }
 
-/** Las side quests cuyo disparador (lugar, zona, actividad) aparece en lo que cuenta o en su agenda. */
-export function sideQuestsRelevantes(db: Db, contexto: string): Mision[] {
+const MESES_SQ = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+/** Las fechas que nombra un texto (2026-11-19, 19/11, 19/11/2026, «19 de noviembre»), como AAAA-MM-DD. */
+export function fechasDelTexto(texto: string, ahora = Date.now()): string[] {
+  const anio = new Date(ahora).getFullYear()
+  const out: string[] = []
+  const poner = (a: number, m: number, d: number) => { if (m >= 1 && m <= 12 && d >= 1 && d <= 31) out.push(`${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`) }
+  for (const x of texto.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) poner(+x[1], +x[2], +x[3])
+  for (const x of texto.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/g)) poner(x[3] ? (x[3].length === 2 ? 2000 + +x[3] : +x[3]) : anio, +x[2], +x[1])
+  for (const x of norm(texto).matchAll(/\b(\d{1,2}) de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)(?: de (\d{4}))?/g)) poner(x[3] ? +x[3] : anio, MESES_SQ.indexOf(x[2]) + 1, +x[1])
+  return out
+}
+
+/**
+ * Una side quest de un evento que ya pasó (Fragua #362): vencida, o todas las fechas que nombra (título, detalle,
+ * disparador) quedaron atrás. Esa no se avisa más.
+ */
+export function sideQuestPasada(m: Mision, ahora = Date.now()): boolean {
+  const hoy = fechaLocal(ahora)
+  if (m.vence && m.vence < hoy) return true
+  const fechas = fechasDelTexto([m.titulo, m.detalle ?? '', ...Object.values(m.disparador ?? {}).filter((x) => typeof x === 'string')].join(' '), ahora)
+  return fechas.length > 0 && fechas.every((f) => f < hoy)
+}
+
+/** Las side quests cuyo disparador (lugar, zona, actividad) aparece en lo que cuenta o en su agenda (y que no pasaron). */
+export function sideQuestsRelevantes(db: Db, contexto: string, ahora = Date.now()): Mision[] {
   const t = ` ${norm(contexto)} `
   if (!t.trim()) return []
   return listarMisiones(db, { personaje: 'jugador', nivel: 'terciaria', estados: ['activa'] }).filter((m) => {
+    if (sideQuestPasada(m, ahora)) return false
     const claves = Object.values(m.disparador ?? {}).filter((x): x is string => typeof x === 'string').flatMap((x) => [norm(x), ...norm(x).split(' ').filter((w) => w.length >= 5)])
     return claves.some((k) => k.length >= 4 && t.includes(` ${k} `))
   })
