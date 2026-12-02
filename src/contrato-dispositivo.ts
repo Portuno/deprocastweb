@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 15
+export const VERSION = 16
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -97,6 +97,9 @@ export const RUTAS: Ruta[] = [
   { ruta: 'correo/:mail/borrador', metodo: 'POST', para: 'La respuesta como borrador en Gmail (nunca se manda sola); el mail sale de lo pendiente', pide: '{ texto }', da: '{ borrador, para, asunto, link, nota }', desde: '2.14' },
   { ruta: 'correo/:mail/atendido', metodo: 'POST', para: 'Sacar un mail de lo pendiente (o volverlo)', pide: '{ si? }', da: '{ ok }', desde: '2.14' },
   { ruta: 'musica', metodo: 'GET', para: 'Lo que sonó en 24 horas, la semana y el gusto', da: '{ hoy[{en, artista, tema, fuente}], semana{horas, escuchas, artistas[], temas[]}, gusto{desde, horas, artistas[], suben[]} | null }', desde: '2.14' },
+  { ruta: 'app/uso', metodo: 'POST', para: 'El uso de la app: cuándo se abrió y cuánto en cada módulo (no repite si reintenta)', pide: '{ aperturas[ms], tramos[{modulo, desde, hasta}] }', da: '{ aperturas, tramos }', desde: '2.16' },
+  { ruta: 'app/metricas', metodo: 'GET', para: 'Las métricas de la app: hoy, por día, módulos, racha', pide: '?dias=30', da: '{ hoy{fecha, aperturas, minutos}, dias[], racha, mejorRacha, promedio{aperturas, minutos}, modulos[{modulo, minutos, veces}] }', desde: '2.16' },
+  { ruta: 'exportar', metodo: 'POST', para: 'Exportar a su Drive (carpeta Mastropiero): métricas, Validar (cribado y pendiente, CSV) o el Diario de un día', pide: '{ que: metricas|validar|diario, fecha? }', da: '{ archivos[{titulo, link}] }', desde: '2.16' },
   { ruta: 'diario', metodo: 'GET', para: 'El Diario del día: todo lo capturado en una línea', pide: '?fecha=AAAA-MM-DD', da: 'DiarioDia { fecha, resumen, momentos, pasosPorHora, mapa }', desde: '2.2' },
 ]
 

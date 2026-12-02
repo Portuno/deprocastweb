@@ -2070,6 +2070,16 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
     // Mobile 2.1: cuándo estuvo enchufado (para el sueño estimado), cómo venís (ánimo y energía) y lo que soñaste.
     // Mobile 2.13: el tablero al abrir (la agenda, el correo sin leer y cómo están las conexiones).
     if (ruta === 'tablero' && req.method === 'GET') return responder(200, await (await import('./tablero-telefono.ts')).tableroParaTelefono(db))
+    // Mobile 2.16: el uso de la app (aperturas y tramos por módulo), sus métricas y exportar a su Drive.
+    if (ruta === 'app/uso' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 1024 * 1024)).toString('utf8') || '{}')
+      return responder(200, (await import('./app-uso.ts')).recibirUsoApp(db, disp.id, b))
+    }
+    if (ruta === 'app/metricas' && req.method === 'GET') return responder(200, (await import('./app-uso.ts')).metricasApp(db, Date.now(), Math.min(90, Number(url.searchParams.get('dias')) || 30)))
+    if (ruta === 'exportar' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
+      try { return responder(201, await (await import('./app-uso.ts')).exportarADrive(db, String(b.que ?? ''), { fecha: b.fecha ? String(b.fecha) : undefined })) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
     // Mobile 2.14: Calendario, Correo y Música en el teléfono.
     if (ruta === 'calendario' || ruta === 'musica' || ruta === 'correo' || ruta.startsWith('correo/')) {
       const mt = await import('./modulos-telefono.ts')
