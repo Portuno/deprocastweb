@@ -72,6 +72,7 @@ function pintarMastropiero() {
     <div class="ms-grilla">
       ${msMovimiento(0, 'Cómo habla', `
         <p class="ms-lema">Trata de <b>usted</b> · cálido y filoso · lo útil primero</p>
+        <div class="ms-largos" title="Largo de sus respuestas según por dónde le escribe">${(f.voz.largos ?? []).map((c) => `<div class="ms-largo"><span>${esc(c.nombre)}</span><div class="tl-seg">${['corto', 'medio', 'libre'].map((l) => `<button class="${c.largo === l ? 'on' : ''}" data-ms-largo="${c.id}" data-l="${l}">${l}</button>`).join('')}</div></div>`).join('')}</div>
         <ul class="ms-lista">${f.voz.reglas.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
         ${f.voz.ejemplo.pregunta ? `<div class="ms-tono">
           <p class="ms-tono-preg">«${esc(f.voz.ejemplo.pregunta)}»</p>
@@ -134,6 +135,16 @@ function pintarMastropiero() {
   $$('[data-ancho]', cont).forEach((el) => { el.style.width = `${Math.max(0, Math.min(100, Number(el.dataset.ancho)))}%` })
   $$('[data-alto]', cont).forEach((el) => { el.style.height = `${Math.max(4, Math.min(100, Number(el.dataset.alto)))}%` })
   $$('[data-ms-fragua]', cont).forEach((b) => (b.onclick = () => irA('fragua/mastropiero')))
+  // El largo por canal (Fragua #350): se guarda al tocar y vale desde el próximo mensaje.
+  $$('[data-ms-largo]', cont).forEach((b) => (b.onclick = async () => {
+    try {
+      await api('/mastropiero/largo', { canal: b.dataset.msLargo, largo: b.dataset.l })
+      const c = f.voz.largos.find((x) => x.id === b.dataset.msLargo)
+      if (c) c.largo = b.dataset.l
+      $$(`[data-ms-largo="${b.dataset.msLargo}"]`, cont).forEach((x) => x.classList.toggle('on', x === b))
+      toast(`${esc(c?.nombre ?? '')}: ${b.dataset.l}`, 'suave')
+    } catch (e) { error(e) }
+  }))
   $('[data-ms-hablar]', cont).onclick = () => irA('chat')
   $('[data-ms-gasto]', cont).onclick = () => irA('gasto')
   $('[data-ms-prompt]', cont).onclick = () => abrirModal(`<button class="btn btn-chico cerrar" data-cerrar>✕</button><h2>El prompt de Mastropiero</h2>

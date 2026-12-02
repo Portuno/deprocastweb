@@ -12,6 +12,7 @@ import { cadena, cadenaPara, M } from './nan.ts'
 import { modoDe, panelDeGasto } from './gasto.ts'
 import { registroTurnos } from './registro-turnos.ts'
 import { destinoDeFila, porQueNoSeForjaDestino } from './fragua-destinos.ts'
+import { largosParaPagina } from './largo-canal.ts'
 
 const DIA = 86_400_000
 /** Los tokens, a ojo: unos cuatro caracteres por token en castellano. */
@@ -106,7 +107,7 @@ export function fichaDeMastropiero(db: Db, ahora = Date.now()) {
     nombre: 'Mastropiero',
     retrato,
     trato: 'usted',
-    voz: { reglas: vinetas(voz.split('Ejemplo de tono')[0]), ejemplo: ejemploDeTono(voz) },
+    voz: { reglas: vinetas(voz.split('Ejemplo de tono')[0]), ejemplo: ejemploDeTono(voz), largos: largosParaPagina(db) },
     personalidad: { secciones: seccionesDe(p), dosis: Object.entries(DOSIS).map(([superficie, dosis]) => ({ superficie, dosis })), documento: 'docs/personalidad/mastropiero.md' },
     reglas: reglas(todo.fijo, base.fijo),
     contexto: {

@@ -206,7 +206,8 @@ async function bajarMedio(db: Db, id: string): Promise<{ datos: Buffer; nombre: 
 }
 
 /** El canal de WhatsApp para el cerebro de Telegram: todo lo que diga mientras atiende este mensaje, va acá. */
-export const ESTILO_WHATSAPP = 'Estás contestando por WhatsApp, en el teléfono: escribí corto (de 2 a 6 líneas), una idea por párrafo, listas con guiones y nunca tablas ni títulos. Si da para largo, decí lo esencial y ofrecé el detalle. Si te escribió varios mensajes seguidos, contestá todo junto y en orden.'
+// El largo de la respuesta ya no va acá: es un ajuste por canal (Fragua #350, largo-canal.ts) que se suma al turno.
+export const ESTILO_WHATSAPP = 'Estás contestando por WhatsApp, en el teléfono: una idea por párrafo, listas con guiones y nunca tablas ni títulos. Si te escribió varios mensajes seguidos, contestá todo junto y en orden.'
 
 type Ganchos = { citar?: () => string | undefined; alDecir?: () => void; entregado?: () => void }
 function canal(db: Db, para: string, mensajeId: string, g: Ganchos = {}): Canal {

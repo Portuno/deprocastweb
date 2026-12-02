@@ -601,7 +601,9 @@ async function conversar(db: Db, texto: string, o: { porVoz?: boolean } = {}) {
   const c = conversacionHoy(db)
   const canal = canalActual.getStore()
   // Lo que llegó por voz queda marcado como dictado (Fragua #218): el chat lo lee como fragmentos, no como texto pulido.
-  const opc = { canal: canal?.estilo ?? null, via: o.porVoz ? ('voz' as const) : null }
+  // El largo según el canal (Fragua #350): sin canal propio es Telegram; WhatsApp, por su nombre.
+  const largo = (await import('./largo-canal.ts')).reglaDeLargo(db, !canal ? 'telegram' : /whatsapp/i.test(canal.nombre) ? 'whatsapp' : 'movil', texto)
+  const opc = { canal: [canal?.estilo, largo].filter(Boolean).join('\n') || null, via: o.porVoz ? ('voz' as const) : null }
   // Si ya está contestando, esto se suma a ese turno: la respuesta de todo junto la manda el mensaje que lo empezó. Lo
   // que resuelve el carril rápido («ya la hice») se contesta en el acto, sin esperar ese turno.
   const enviarAca = () => (otroCanal() ? enviar(db, c.id, texto, opc) : turnoTelegram.run(true, () => enviar(db, c.id, texto, opc)))

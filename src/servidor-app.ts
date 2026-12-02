@@ -512,7 +512,8 @@ const rutas: [string, RegExp, Ruta][] = [
     if (!String(b.texto ?? '').trim()) throw new Error('Mensaje vacío')
     // El turno corre en segundo plano; la pantalla sigue el avance leyendo los mensajes. Si ya está contestando, no se
     // frena: el mensaje entra a ese turno o al que sigue (ver enviar en chat/index.ts).
-    void enviar(db, cid, String(b.texto), { hud: typeof b.hud === 'string' ? b.hud : null })
+    // El largo de la pantalla (Fragua #350): libre de fábrica; él lo cambia en la página de Mastropiero.
+    void import('./largo-canal.ts').then((l) => enviar(db, cid, String(b.texto), { hud: typeof b.hud === 'string' ? b.hud : null, canal: l.reglaDeLargo(db, 'pantalla', String(b.texto)) || null })).catch((e) => console.error('  chat:', e instanceof Error ? e.message : e))
     return { ok: true }
   }],
   // 💡 Un consejo para este momento (solo cuando lo pide): entra como su pedido y contesta con lo que ve en vivo.
@@ -1410,6 +1411,8 @@ const rutas: [string, RegExp, Ruta][] = [
   ['POST', /^\/api\/propuestas$/, async (b) => (await import('./fragua-destinos.ts')).proponerAMano(db, b)],
   // La página de Mastropiero: quién es, cómo habla, cómo trabaja, qué ve, con qué herramientas y modelos, y su sección de La Fragua.
   ['GET', /^\/api\/mastropiero$/, async () => (await import('./mastropiero-ficha.ts')).fichaDeMastropiero(db)],
+  // El largo de sus respuestas por canal (Fragua #350): corto, medio o libre.
+  ['POST', /^\/api\/mastropiero\/largo$/, async (b) => (await import('./largo-canal.ts')).fijarLargo(db, b.canal, b.largo)],
   ['GET', /^\/api\/fragua\/(\d+)$/, (_, [f]) => leerForja(db, id(f)) ?? (() => { throw new Error(`No existe la forja ${f}`) })()],
   ['POST', /^\/api\/fragua$/, async (b) => {
     const motivo = porQueNoSePuedeForjar()
@@ -2300,7 +2303,8 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
       // Idempotente (Mobile 1.0): el mismo mensaje reintentado con su id no se manda dos veces.
       if (b.id) { const r = d.reservarEnvio(db, disp.id, `mensaje:${b.id}`); if (!r.nuevo) return responder(200, { ok: true, repetido: true }); d.cerrarEnvio(db, disp.id, `mensaje:${b.id}`, { ok: true }) }
       if (disp.estado === 'rescate') { await (await import('./rescate.ts')).guardarDuranteRescate(db, disp, 'mensaje', 'mensaje.txt', Buffer.from(texto), {}); return responder(202, { ok: true, rescate: true }) }
-      void enviar(db, conversacionHoy(db).id, texto)
+      // Desde la app del teléfono: con el largo de ese canal (Fragua #350).
+      void import('./largo-canal.ts').then((l) => enviar(db, conversacionHoy(db).id, texto, { canal: l.reglaDeLargo(db, 'movil', texto) || null })).catch((e) => console.error('  chat:', e instanceof Error ? e.message : e))
       return responder(202, { ok: true })
     }
     if (ruta === 'voz' && req.method === 'POST') {

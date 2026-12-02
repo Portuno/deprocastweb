@@ -4015,6 +4015,9 @@ i.ms-destructiva { background: var(--mal); }
 .ms-fragua { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 .ms-fragua li { display: flex; align-items: baseline; gap: 8px; font-size: var(--t-3); }
 .ms-fragua .num { font: 500 var(--t-2) var(--mono); color: var(--tenue); }
+.ms-largos { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 12px; border-radius: var(--r-m); background: var(--panel-2); }
+.ms-largo { display: flex; align-items: center; gap: 8px; font-size: var(--t-3); }
+.ms-largo .tl-seg { background: var(--panel); }
 .ms-prompt { white-space: pre-wrap; font: var(--t-2) / 1.55 var(--mono); max-height: 55vh; overflow: auto; padding: 12px; border-radius: var(--r-m); background: var(--panel-2); }
 @media (max-width: 1280px) {
   .ms-hero { grid-template-columns: auto minmax(0, 1fr); }
