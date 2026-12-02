@@ -125,6 +125,8 @@ function pintarMastropiero() {
       ${msMovimiento(7, 'Cómo viene', r && r.turnos ? `
         <div class="ms-columnas" title="Turnos por día (14 días)">${r.dias.map((d) => `<div title="${esc(d.fecha)}: ${d.turnos} turnos${d.tasa != null ? ` · ${Math.round(d.tasa * 100)} % acierto` : ''}"><i data-alto="${(d.turnos / maxDia) * 100}" class="${d.tasa != null && d.tasa < 0.6 ? 'flojo' : ''}"></i><small>${esc(d.fecha.slice(8, 10))}</small></div>`).join('')}</div>
         <div class="ms-turnos">${r.porTipo.map((t) => `<div><b>${esc(MS_TURNO[t.tipo] ?? t.tipo)} · ${t.n}</b><small>${t.msMediana != null ? `${msNum(t.msMediana / 1000)} s de mediana` : ''}</small></div>`).join('')}</div>
+        ${(r.tokensPorResultado ?? []).length ? `<p class="ms-sub">Tokens por turno según cómo salió</p>
+        <div class="ms-turnos">${r.tokensPorResultado.map((t) => `<div><b>${esc({ acierto: '👍 Acierto', desvio: '👎 Desvío', error: 'Error' }[t.resultado] ?? 'Sin marcar')} · ${t.turnos}</b><small>${t.tokensMediana != null ? `${msMil(t.tokensMediana)} tokens de mediana` : ''}</small></div>`).join('')}</div>` : ''}
         ${r.causas.length ? `<p class="ms-sub">Lo que más falla</p><ul class="ms-lista">${r.causas.map((c) => `<li>${esc(c.causa)} <small class="tenue">×${c.veces}</small></li>`).join('')}</ul>` : ''}` : '<p class="vacio">Sin turnos en dos semanas.</p>')}
 
       ${msMovimiento(8, 'En La Fragua', `

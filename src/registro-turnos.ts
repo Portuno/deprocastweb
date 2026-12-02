@@ -56,7 +56,12 @@ export function registroTurnos(db: Db, dias = 14, ahora = Date.now()) {
     x.veces++
     causas.set(k, x)
   }
-  return { dias, total: ts.length, tasa: tasa(ts), porDia: dia, porTipo, causas: [...causas.values()].sort((a, b) => b.veces - a.veces).slice(0, 10), ultimos: ts.slice(0, 60) }
+  // Fragua #342: cuánto se lleva un turno según cómo salió (si los desvíos gastan más, el gasto se va en lo que sale mal).
+  const tokensPorResultado = (['acierto', 'desvio', 'error', null] as Resultado[]).map((r) => {
+    const xs = ts.filter((t) => t.resultado === r && t.tokens != null)
+    return { resultado: r ?? 'sin marcar', turnos: xs.length, tokensMediana: mediana(xs.map((t) => t.tokens!)) }
+  }).filter((x) => x.turnos)
+  return { dias, total: ts.length, tasa: tasa(ts), porDia: dia, porTipo, tokensPorResultado, causas: [...causas.values()].sort((a, b) => b.veces - a.veces).slice(0, 10), ultimos: ts.slice(0, 60) }
 }
 
 /** «error» (o «error: no era eso») en el chat: la respuesta anterior queda marcada como desvío, con su causa. null si no es eso. */

@@ -130,6 +130,7 @@ export function fichaDeMastropiero(db: Db, ahora = Date.now()) {
       turnos: rendimiento.total, tasa: rendimiento.tasa, porTipo: rendimiento.porTipo,
       dias: rendimiento.porDia.map((d) => ({ fecha: d.fecha, turnos: d.turnos, tasa: d.tasa, ms: d.msMediana, tokens: d.tokensMediana })),
       causas: rendimiento.causas.slice(0, 5),
+      tokensPorResultado: rendimiento.tokensPorResultado,
     } : null,
     actividad: { hoy: (mensajes.get(MASTROPIERO, ahora - DIA) as { n: number }).n, semana: (mensajes.get(MASTROPIERO, ahora - 7 * DIA) as { n: number }).n },
     fragua: {

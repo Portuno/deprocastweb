@@ -44,6 +44,7 @@ import { alias, leer, nivel, type Ficha } from '../roster.ts'
 import { capa } from '../xp.ts'
 import { activas, activasEnOrden, ALIAS_GRUPOS, ejecutarHerramienta, esquemas, GRUPOS, gruposDelMensaje, HERRAMIENTAS, herramientasPara, type Ctx, type Herramienta } from './herramientas.ts'
 import { archivoRelevante } from '../semantica.ts'
+import { recibidosParaPrompt, temaDelTurno } from './tema.ts'
 import { vozPara } from '../personalidad.ts'
 
 export const MASTROPIERO = 'mastropiero'
@@ -425,6 +426,7 @@ ${reglaDe('misiones', `- Sus primarias pueden tener ayudantes de la liga (un gen
 Calendario: ${calendarioCorto()}${horarioParaPrompt(db, fechaLocal()) ? `
 ${horarioParaPrompt(db, fechaLocal())}` : ''}${hud && HUD[hud] ? `\nEn su panel de Hoy está mirando: ${HUD[hud]}. Si pregunta sin decir de qué («¿cómo voy?», «¿qué hago?»), es de eso.` : ''}
 ${hoy(db, mensaje, { sideQuests: va('misiones') || /side ?quest|pendiente|tarea|qu[eé] (hago|tengo que)/i.test(mensaje) })}
+${recibidosParaPrompt(db, mensaje)}
 ${vivoParaPrompt(db) || directoParaPrompt(db)}
 ${ubicacionParaPrompt(db)}
 ${bloqueParaPrompt(db)}
@@ -762,7 +764,8 @@ async function turno(db: Db, cid: number, c: Conversacion, texto: string, o: Opc
     const necesidad = conMastro && tipo === 'completo' ? necesidadDeArchivo(comoTexto(texto)) : 'no'
     const tArch = Date.now()
     const vacio = { texto: '', vec: null as Float32Array | null }
-    const buscando = necesidad === 'no' ? null : archivoRelevante(db, comoTexto(texto)).catch(() => vacio)
+    // Fragua #342: se busca con el tema de la charla (un «¿y eso?» solo, por parecido de palabras, trae cualquier cosa).
+    const buscando = necesidad === 'no' ? null : archivoRelevante(db, temaDelTurno(db, cid, comoTexto(texto))).catch(() => vacio)
     let llegoArchivo = false
     buscando?.then(() => { llegoArchivo = true; etapas.archivo = Date.now() - tArch }, () => {})
     const archivoP: Promise<{ texto: string; vec: Float32Array | null }> = !buscando ? Promise.resolve(vacio)
