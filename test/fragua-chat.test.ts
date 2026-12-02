@@ -45,3 +45,24 @@ test('Fragua #351: aplicar y descartar forjas existen como herramientas y entran
   const p = HERRAMIENTAS.find((h) => h.nombre === 'proponer_mejora')!
   assert.ok(JSON.stringify(p.parametros).includes('"forjar"'))
 })
+
+test('Fragua #369: el mismo aviso no sale dos veces en 10 minutos (por clave o por texto) y la forja fallida dice por qué', async () => {
+  const { mensajeDeMastropiero, crearConversacion, alDecirSolo } = await import('../src/chat/index.ts')
+  const { motivoDe } = await import('../src/fragua-chat.ts')
+  const db = abrir(':memory:')
+  const cid = crearConversacion(db).id
+  const salidas: string[] = []
+  alDecirSolo((t: string) => salidas.push(t))
+  const t0 = Date.now()
+  assert.equal(mensajeDeMastropiero(db, cid, 'La forja #38 no salió.', {}, t0), true)
+  assert.equal(mensajeDeMastropiero(db, cid, 'La forja #38 no salió.', {}, t0 + 60_000), false, 'mismo texto: no se repite')
+  assert.equal(mensajeDeMastropiero(db, cid, 'Texto A', { clave: 'forja:40:fallo' }, t0), true)
+  assert.equal(mensajeDeMastropiero(db, cid, 'Texto B', { clave: 'forja:40:fallo' }, t0 + 1000), false, 'misma clave: no se repite')
+  db.prepare('UPDATE mensajes SET en = en - 11 * 60000').run()
+  assert.equal(mensajeDeMastropiero(db, cid, 'La forja #38 no salió.', {}, t0 + 11 * 60_000), true, 'pasados los 10 minutos, sí')
+  assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM mensajes WHERE conversacion_id = ?`).get(cid) as any).n, 3)
+  assert.equal(salidas.filter((x) => x === 'La forja #38 no salió.').length, 2)
+  assert.equal(motivoDe('\n----\nno hay cambio escrito\nmás'), 'no hay cambio escrito')
+  const f = Number(db.prepare(`INSERT INTO fragua (pedido, rama, estado, salida, creada_en) VALUES ('Algo', 'fragua/9', 'fallo', 'el modelo no devolvió diff', 1)`).run().lastInsertRowid)
+  assert.match(avisoDeForja(leerForja(db, f)!).texto, /no salió: el modelo no devolvió diff/)
+})

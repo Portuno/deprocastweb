@@ -35,11 +35,17 @@ function cambios(diff: string | null): string {
   return [...por].slice(0, 6).map(([a, x]) => `${a} (+${x.mas} −${x.menos})`).join(', ')
 }
 
+/** Una línea de por qué (Fragua #369): la primera línea con algo de la salida, sin rutas largas. */
+export function motivoDe(salida: string | null): string {
+  const l = (salida ?? '').split('\n').map((x) => x.trim()).find((x) => x && !/^[-=─]+$/.test(x)) ?? ''
+  return l.replace(/[A-Za-z]:\\\S*\\|\/\S*\//g, '').slice(0, 160)
+}
+
 /** El aviso de una forja terminada: qué pasó, qué cambió y, si está lista, los botones para decidir ahí mismo. */
 export function avisoDeForja(f: Forja): { texto: string; botones?: Botones } {
   const titulo = f.pedido.split('\n')[0].slice(0, 120)
   if (f.estado !== 'lista') {
-    const que = f.estado === 'rota' ? 'quedó hecha pero no pasa los tests' : `no salió${f.salida ? ` (${f.salida.slice(0, 160)})` : ''}`
+    const que = f.estado === 'rota' ? `quedó hecha pero no pasa los tests${motivoDe(f.salida) ? `: ${motivoDe(f.salida)}` : ''}` : `no salió: ${motivoDe(f.salida) || 'sin motivo anotado'}`
     return { texto: `⚒ La forja #${f.id} («${titulo}») ${que}. Está en La Fragua.` }
   }
   const resumen = (f.resumen ?? '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3).join(' ').slice(0, 400)
@@ -55,7 +61,7 @@ export function forjarYAvisar(db: Db, p: { propuestaId?: number | null; pedido?:
   void forjarMejora(db, p).then(async (f) => {
     const { mensajeDeMastropiero, conversacionHoy } = await import('./chat/index.ts')
     const a = avisoDeForja(f)
-    mensajeDeMastropiero(db, conversacionHoy(db).id, a.texto, { botones: a.botones })
+    mensajeDeMastropiero(db, conversacionHoy(db).id, a.texto, { botones: a.botones, clave: `forja:${f.id}:${f.estado}` })
   }).catch((e) => console.error('  fragua:', e instanceof Error ? e.message : e))
 }
 

@@ -122,12 +122,28 @@ export function registrarEvento(db: Db, cid: number, texto: string) {
 }
 
 /** Un mensaje que Mastropiero deja por su cuenta (rutinas), sin que nadie le haya hablado. */
-export function mensajeDeMastropiero(db: Db, cid: number, texto: string, o: { canales?: boolean; botones?: { texto: string; dato: string }[][] } = {}) {
+/** Las claves de los avisos ya mandados (Fragua #369): tipo, id y estado, con cuándo salió. */
+const avisosMandados = new Map<string, number>()
+export const VENTANA_AVISOS = 10 * 60_000
+
+/**
+ * Un aviso automático de Mastropiero (en la charla y en sus canales). El mismo aviso no sale dos veces en 10 minutos
+ * (Fragua #369): ni con la misma clave (tipo + id + estado, si viene) ni con el mismo texto en esa charla. Así, un
+ * evento que llega por dos caminos (el trabajo que termina y el recolector que lo ve terminado) avisa una sola vez.
+ * Devuelve false si no se mandó por repetido.
+ */
+export function mensajeDeMastropiero(db: Db, cid: number, texto: string, o: { canales?: boolean; botones?: { texto: string; dato: string }[][]; clave?: string } = {}, ahora = Date.now()): boolean {
+  for (const [k, en] of avisosMandados) if (ahora - en > VENTANA_AVISOS) avisosMandados.delete(k)
+  if (o.clave && avisosMandados.has(o.clave)) return false
+  const igual = db.prepare(`SELECT 1 FROM mensajes WHERE conversacion_id = ? AND rol = 'asistente' AND modelo = 'rutina' AND texto = ? AND en >= ? LIMIT 1`).get(cid, texto, ahora - VENTANA_AVISOS)
+  if (igual) return false
+  if (o.clave) avisosMandados.set(o.clave, ahora)
   guardar(db, cid, { rol: 'asistente', texto, modelo: 'rutina' })
-  if (o.canales === false) return // ya salió por su cuenta (el audio de la mañana)
+  if (o.canales === false) return true // ya salió por su cuenta (el audio de la mañana)
   for (const f of oyentes) {
     try { f(texto, o.botones) } catch { /* un canal caído no frena nada */ }
   }
+  return true
 }
 
 /** Manda a sus canales (Telegram, WhatsApp) algo que ya quedó guardado en la charla, sin guardarlo otra vez. */
