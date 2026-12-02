@@ -1747,6 +1747,24 @@ ${a.detalle ?? ''}`)
     resumen: () => 'actualizó tu perfil',
   },
   {
+    nombre: 'anular_movimiento', familia: 'accion',
+    descripcion: 'Anula un movimiento del libro por su id (ver_finanzas los lista con id): sale de los totales y del mes, y queda en el rastro con motivo, quién y cuándo (no se borra). Para un asiento irreal o repetido, cuando él lo pide. Con restaurar=true lo devuelve tal cual. Sin id, muestra el rastro (anulados y corregidos).',
+    parametros: S({ id: int('id del movimiento'), motivo: str('Por qué (queda en el rastro)'), restaurar: bool('true: devolver uno anulado') }),
+    ejecutar: async (a, { db }) => {
+      const l = await import('../libro-correcciones.ts')
+      if (!a.id) return l.rastroDelLibro(db)
+      return a.restaurar ? l.restaurarMovimiento(db, Number(a.id)) : l.anularMovimiento(db, Number(a.id), String(a.motivo ?? ''), 'operador')
+    },
+    resumen: (a, r) => (r?.restaurado ? `devolvió el movimiento #${a.id}` : r?.anulado ? `anuló el movimiento #${a.id}: ${recorte(a.motivo, 50)}` : 'miró el rastro del libro'),
+  },
+  {
+    nombre: 'corregir_movimiento', familia: 'accion',
+    descripcion: 'Corrige un movimiento del libro por su id: fecha, monto, categoría o descripción. Lo de antes queda en el rastro con el motivo.',
+    parametros: S({ id: int('id del movimiento'), motivo: str('Por qué'), fecha: str('AAAA-MM-DD'), monto: { type: 'number', description: 'Negativo si es gasto' }, categoria: str('Categoría', { enum: [...CATEGORIAS] }), descripcion: str('En qué') }, ['id', 'motivo']),
+    ejecutar: async (a, { db }) => (await import('../libro-correcciones.ts')).corregirMovimiento(db, Number(a.id), { fecha: a.fecha, monto: a.monto, categoria: a.categoria, descripcion: a.descripcion }, String(a.motivo ?? ''), 'operador'),
+    resumen: (a) => `corrigió el movimiento #${a.id}`,
+  },
+  {
     nombre: 'registrar_movimiento', familia: 'accion',
     descripcion: 'Registra un gasto (monto negativo) o un ingreso (positivo) que él cuenta («gasté 20 en el súper», «me pagaron 800 del freelance»). Euros salvo que diga otra moneda. Si es de un proyecto o una persona suya, ponelo en proyecto.',
     parametros: S({ monto: { type: 'number', description: 'Negativo si es gasto, positivo si es ingreso' }, descripcion: str('En qué'), categoria: str('Categoría', { enum: [...CATEGORIAS] }), fecha: str('YYYY-MM-DD; vacío = hoy'), moneda: str('EUR por defecto'), proyecto: str('El proyecto o la persona al que pertenece, si lo dice («para la Huerta»)') }, ['monto', 'descripcion']),
@@ -2784,11 +2802,13 @@ ${a.detalle ?? ''}`)
   },
   {
     nombre: 'ver_finanzas', familia: 'lectura',
-    descripcion: 'Sus números de un mes: ingresos, gastos, por categoría, por proyecto (cuánto deja o cuesta cada uno), avance y ritmo hacia su meta, y los últimos movimientos.',
+    descripcion: 'Sus números de un mes: ingresos, gastos, por categoría, por proyecto (cuánto deja o cuesta cada uno), avance y ritmo hacia su meta, los últimos movimientos y los más grandes (con id, para anular_movimiento o corregir_movimiento).',
     parametros: S({ mes: str('YYYY-MM; vacío = este mes') }),
     ejecutar: (a, { db }) => {
       const mes = a.mes || fechaLocal().slice(0, 7)
-      return { ...resumenMes(db, mes), ritmo: ritmoMeta(db), porProyecto: resumenPorProyecto(db, mes), ultimos: listarMovimientos(db, { mes, limite: 15 }).map((m) => ({ fecha: m.fecha, monto: m.monto, categoria: m.categoria, descripcion: m.descripcion, proyecto: m.entidad ?? undefined })) }
+      return { ...resumenMes(db, mes), ritmo: ritmoMeta(db), porProyecto: resumenPorProyecto(db, mes), ultimos: listarMovimientos(db, { mes, limite: 15 }).map((m) => ({ id: m.id, fecha: m.fecha, monto: m.monto, categoria: m.categoria, descripcion: m.descripcion, proyecto: m.entidad ?? undefined })),
+        // Fragua #340: los más grandes del mes, con id, para ver (y anular) un asiento que no cierra.
+        mayores: db.prepare(`SELECT id, fecha, monto, categoria, descripcion FROM movimientos WHERE substr(fecha, 1, 7) = ? ORDER BY ABS(monto) DESC LIMIT 5`).all(mes) }
     },
   },
   {
@@ -3255,7 +3275,7 @@ export const GRUPOS: Record<string, string[]> = {
   misiones: ['ver_criterios', 'fijar_criterio', 'ver_reportes', 'ver_informe', 'sugerir_misiones', 'proponer_primarias', 'asignar_mision', 'rehacer_run', 'arrancar_run', 'cerrar_run', 'reporte_semanal', 'procesar_jugador', 'fijar_principal', 'sumar_ayudante', 'quitar_ayudante', 'pedir_aportes', 'ver_aportes', 'ver_personaje', 'escribir_historia', 'inventario_agregar', 'inventario_editar'],
   // Lo que era «vida» (93 herramientas, unos 15.500 tokens), en grupos chicos: cada mensaje trae solo lo suyo.
   salud: ['crear_meditacion', 'ver_meditacion', 'ver_salud', 'corregir_registro_salud', 'borrar_registro_salud', 'fijar_metas_salud', 'ver_actividad', 'ver_uso_telefono', 'estimar_sueno', 'marcar_distracciones'],
-  plata: ['ver_finanzas', 'fijar_meta_mes', 'ver_compras', 'marcar_compras', 'ver_monedero', 'asentar_en_monedero', 'atribuir_ingreso', 'ajustar_monedero', 'ver_mercados', 'anotar_cuotas', 'anotar_encuestas'],
+  plata: ['anular_movimiento', 'corregir_movimiento', 'ver_finanzas', 'fijar_meta_mes', 'ver_compras', 'marcar_compras', 'ver_monedero', 'asentar_en_monedero', 'atribuir_ingreso', 'ajustar_monedero', 'ver_mercados', 'anotar_cuotas', 'anotar_encuestas'],
   agenda: ['ver_errores_telefono', 'ver_calendario', 'crear_evento_calendario', 'editar_evento_calendario', 'borrar_evento_calendario', 'agendar_en_calendario', 'reservar', 'ver_reservas', 'actualizar_reserva', 'recordar_en_telefono', 'ver_diario_dia', 'ver_recorrido', 'buscar_por_lugar', 'guardar_lugar', 'privacidad_recorrido', 'recorrido_rango', 'ver_escala'],
   gente: ['ver_comunicaciones', 'buscar_contacto', 'ver_relaciones', 'editar_persona', 'nueva_persona', 'ver_persona', 'editar_yo', 'ver_personas', 'ficha_empresa', 'ver_ficha', 'editar_ficha', 'investigar_ficha'],
   aprender: ['crear_aprendizaje', 'crear_dominio', 'sugerir_aprendizajes', 'buscar_fuentes_dominio', 'sumar_material_dominio', 'fijar_meta_dominio', 'entregar_proyecto', 'ver_revision', 'ver_huecos', 'preparar_sesion_tutor', 'registrar_practica', 'ver_aprendizajes', 'ver_idiomas', 'crear_idioma'],

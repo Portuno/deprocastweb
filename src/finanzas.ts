@@ -71,6 +71,9 @@ export function registrarMovimiento(db: Db, m: { fecha?: string; monto: number; 
   const fecha = m.fecha && /^\d{4}-\d{2}-\d{2}$/.test(m.fecha) ? m.fecha : fechaLocal(ahora)
   const descripcion = String(m.descripcion ?? '').trim().slice(0, 200) || (monto > 0 ? 'Ingreso' : 'Gasto')
   const categoria = m.categoria && CATEGORIAS.includes(m.categoria as any) ? m.categoria : categorizar(descripcion, monto)
+  // Fragua #340: uno que él anuló no vuelve por un import que lo traiga otra vez.
+  const h = huella({ fecha, monto, descripcion })
+  if (db.prepare('SELECT 1 FROM movimientos_anulados WHERE huella = ? AND restaurado_en IS NULL').get(h)) return null
   const entidad = m.entidadId ?? (m.proyecto ? entidadPorNombre(db, m.proyecto) : null) ?? entidadDeMovimiento(db, `${descripcion} ${m.nota ?? ''}`)
   const r = db.prepare('INSERT OR IGNORE INTO movimientos (fecha, monto, moneda, categoria, descripcion, cuenta, origen, huella, creado_en, entidad_id, mision_id, foto, nota) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(fecha, monto, m.moneda ?? 'EUR', categoria, descripcion, m.cuenta ?? null, m.origen ?? 'manual', huella({ fecha, monto, descripcion }), ahora, entidad, m.misionId ?? null, m.foto ?? null, m.nota?.trim().slice(0, 400) || null)

@@ -815,6 +815,27 @@ CREATE TABLE IF NOT EXISTS movimientos (
   creado_en INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS movimientos_fecha ON movimientos (fecha);
+-- Fragua #340: lo anulado sale del libro y queda acá entero (con motivo, quién y cuándo); lo corregido, con lo de antes.
+CREATE TABLE IF NOT EXISTS movimientos_anulados (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  movimiento_id INTEGER NOT NULL,
+  huella TEXT NOT NULL,
+  fila TEXT NOT NULL,
+  motivo TEXT NOT NULL,
+  quien TEXT NOT NULL,
+  anulado_en INTEGER NOT NULL,
+  restaurado_en INTEGER
+);
+CREATE INDEX IF NOT EXISTS movimientos_anulados_huella ON movimientos_anulados (huella);
+CREATE TABLE IF NOT EXISTS movimientos_correcciones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  movimiento_id INTEGER NOT NULL,
+  antes TEXT NOT NULL,
+  despues TEXT NOT NULL,
+  motivo TEXT NOT NULL,
+  quien TEXT NOT NULL,
+  en INTEGER NOT NULL
+);
 
 -- El reproceso: cada pieza en pasajes de ~1500 caracteres con su vector (la búsqueda por sentido ve todo el texto,
 -- no solo el principio). 512 dimensiones (qwen3-embedding es matrioska), normalizado.
