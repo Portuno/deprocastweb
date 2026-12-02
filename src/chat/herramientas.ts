@@ -1207,8 +1207,8 @@ export const HERRAMIENTAS: Herramienta[] = [
   },
   {
     nombre: 'pedir_herramientas', familia: 'lectura',
-    descripcion: 'Suma herramientas para este turno. Tenés a mano lo de todos los días; para lo demás pedí el grupo: liga (agentes, encargos, ticks, propuestas, La Fragua), corpus (fuentes, cargas, quántomos, entidades, ingerir), misiones (primarias, runs, reportes, ayudantes, personajes, inventario), salud (comidas, sueño, actividad, meditación), plata (finanzas, monedero, compras, mercados), agenda (calendario, reservas, recorrido, lo que hiciste), gente (personas, contactos, empresas), aprender (Academia, dominios, idiomas), mente (bucles, evidencia, sueños, modelos, gemelo, brújula, preguntas, criba, páginas), clientes (encargos, discovery, extracciones); vida trae los siete juntos, programados (encargos que hacés solo cada tanto, con informe), correo (su Gmail: leer, buscar, borradores), drive (buscar y leer en su Drive, guardar documentos en su carpeta Mastropiero; leer, escribir y crear planillas), web (buscar en internet, leer y guardar links, radar), crear (cuadernos, librería, taller, cuentas, Directo).',
-    parametros: S({ grupos: { type: 'array', items: { type: 'string', enum: ['liga', 'corpus', 'misiones', 'salud', 'plata', 'agenda', 'gente', 'aprender', 'mente', 'clientes', 'vida', 'correo', 'drive', 'programados', 'web', 'crear', 'grafo', 'observatorio'] }, description: 'Uno o varios grupos' } }, ['grupos']),
+    descripcion: 'Suma herramientas para este turno. Tenés a mano lo de todos los días; para lo demás pedí el grupo: liga (agentes, encargos, ticks, propuestas, La Fragua), corpus (fuentes, cargas, quántomos, entidades, ingerir), misiones (primarias, runs, reportes, ayudantes, personajes, inventario), salud (comidas, sueño, actividad, meditación), plata (finanzas, monedero, compras, mercados), agenda (calendario, reservas, recorrido, lo que hiciste), gente (personas, contactos, empresas), aprender (Academia, dominios, idiomas), mente (bucles, evidencia, sueños, modelos, gemelo, brújula, preguntas, criba, páginas), clientes (encargos, discovery, extracciones); vida trae los siete juntos, programados (encargos que hacés solo cada tanto, con informe), correo (su Gmail: leer, buscar, borradores), drive (buscar y leer en su Drive, guardar documentos en su carpeta Mastropiero; leer, escribir y crear planillas), web (buscar en internet, leer y guardar links, radar), crear (cuadernos, librería, taller, cuentas, Directo). Y mcp: los servidores MCP de sus otras apps (ver_servidores_mcp, usar_mcp).',
+    parametros: S({ grupos: { type: 'array', items: { type: 'string', enum: ['liga', 'corpus', 'misiones', 'salud', 'plata', 'agenda', 'gente', 'aprender', 'mente', 'clientes', 'vida', 'correo', 'drive', 'programados', 'web', 'crear', 'grafo', 'observatorio', 'mcp'] }, description: 'Uno o varios grupos' } }, ['grupos']),
     ejecutar: (a, ctx) => ({ activadas: ctx.activar?.(Array.isArray(a.grupos) ? a.grupos.map(String) : []) ?? [] }),
     resumen: (a) => `sumó herramientas de ${Array.isArray(a.grupos) ? a.grupos.join(', ') : '…'}`,
   },
@@ -2556,6 +2556,19 @@ ${a.detalle ?? ''}`)
     resumen: (a, r) => r?.resultado ?? `descartó la forja #${a.forja}`,
   },
   {
+    nombre: 'ver_servidores_mcp', familia: 'lectura',
+    descripcion: 'Los servidores MCP de sus otras apps que conectó (arriba primero): estado, alcance, tope de llamadas por turno y sus herramientas. Con servidor, las herramientas de ese con sus parámetros (para llamarlas bien con usar_mcp).',
+    parametros: S({ servidor: str('Nombre del servidor; vacío: todos') }),
+    ejecutar: async (a, ctx) => (await import('../mcp-clientes.ts')).verServidores(ctx.db, a.servidor ? String(a.servidor) : null, ctx),
+  },
+  {
+    nombre: 'usar_mcp', familia: 'accion',
+    descripcion: 'Llama una herramienta de un servidor MCP conectado (mirá antes ver_servidores_mcp con ese servidor para los parámetros). Sin servidor, o si el nombrado no responde, usa el próximo que esté arriba y la tenga. Cada servidor tiene su tope de llamadas por turno. Lo que escribe en otra app, solo si él lo pidió.',
+    parametros: S({ servidor: str('Nombre del servidor (vacío: el que la tenga y esté arriba)'), herramienta: str('Nombre exacto de la herramienta'), argumentos: { type: 'object', description: 'Sus parámetros, como los pide su esquema' } }, ['herramienta']),
+    ejecutar: async (a, ctx) => (await import('../mcp-clientes.ts')).usarMcp(ctx.db, { servidor: a.servidor ?? null, herramienta: String(a.herramienta ?? ''), argumentos: a.argumentos && typeof a.argumentos === 'object' ? a.argumentos : {} }, ctx),
+    resumen: (a, r) => (r?.error ? `MCP ${a.herramienta}: no salió` : `usó ${a.herramienta} en ${r?.servidor ?? 'MCP'}`),
+  },
+  {
     nombre: 'ver_brujula', familia: 'lectura',
     descripcion: 'La brújula de hoy (tridente Cuerpo · Mente · Alma y el foco) y cómo rinde según sus runs (franjas, largo de bandas). Si te pregunta por dónde arrancar o cuándo rinde más.',
     parametros: S({ rehacer: bool('true para armarla de nuevo con lo último') }),
@@ -3248,6 +3261,8 @@ export const GRUPOS: Record<string, string[]> = {
   // Sus proyectos, sin traer la liga entera (Fragua #339): «mi proyecto X» es de todos los días.
   proyectos: ['ver_proyecto', 'crear_proyecto', 'armar_sandbox'],
   observatorio: ['seguir_tema', 'ver_observatorio', 'crear_campana', 'armar_campana', 'ver_posicion_ias', 'pregunta_posicion_ias', 'medir_posicion_ias'],
+  // Los servidores MCP de afuera (Fragua #357): cada uno con su tope por turno; se usan con el nombre del servidor.
+  mcp: ['ver_servidores_mcp', 'usar_mcp'],
   crear: ['armar_pdf', 'armar_presentacion', 'buscar_generados', 'reenviar_generado', 'difundir_idea', 'ver_cuadernos', 'crear_cuaderno', 'preguntar_cuaderno', 'ver_libreria', 'agregar_obra', 'recomendar_lectura', 'proponer_puentes', 'crear_en_taller', 'iterar_en_taller', 'editar_en_estudio', 'ver_taller', 'ver_cuentas', 'cuenta_de_agente', 'registro_de_publicaciones', 'verificar_cuentas', 'redactar_publicaciones', 'ver_directo'],
 }
 
@@ -3277,6 +3292,7 @@ export function gruposDelMensaje(mensaje: string): string[] {
   if (/mapamundi|hex[aá]gono|disputa|grande de la historia|\bzama\b|sagunto/.test(t)) g.push('mapamundi')
   if (/m[uú]sica|spotify|youtube music|youtube premium|escuch[eéoa] |canci[oó]n|artista|playlist|lista de reproducci|banda sonora|\bdisco\b|[aá]lbum/.test(t)) g.push('musica')
   if (/grafo|mis temas|de qu[eé] hablo|qu[eé] conecta|me repito|mis zonas|zonas de mi|bisagra|hueco/.test(t)) g.push('grafo')
+  if (/\bmcp\b/.test(t)) g.push('mcp')
   if (/observatorio|qu[eé] se dice|narrativa|hashtag|tendencia|segu[ií] (el|al|a la) tema|segu[ií]me|campa[ñn]a/.test(t)) g.push('observatorio')
   return g
 }

@@ -184,6 +184,8 @@ export const NO_SON_TAXONOMIA: Record<string, string> = {
   'src/gasto.ts:MODOS': 'el modo de gasto de una categoría (pausa, normal, potente)',
   'src/largo-canal.ts:CANALES_LARGO': 'por dónde le escribe (para el largo de la respuesta), no clasifica material',
   'src/largo-canal.ts:LARGOS': 'el largo de una respuesta por canal (corto, medio, libre)',
+  'src/mcp-clientes.ts:TRANSPORTES_MCP': 'cómo se habla con un servidor MCP de afuera',
+  'src/mcp-clientes.ts:ALCANCES_MCP': 'qué herramientas de un servidor MCP puede usar (lectura o todo)',
   'src/fragua-destinos.ts:DESTINOS': 'las tres secciones de La Fragua (web, móvil, Mastropiero): a qué repo va un cambio de código',
   'src/discovery.ts:CATEGORIAS_KPI': 'categorías de un KPI de encargo',
   'src/estudio.ts:TIPOS_CAPA': 'capas del editor de video',

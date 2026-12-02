@@ -36,9 +36,14 @@ export const BLOQUES: Bloque[] = [
       { id: 'uso.herramientas', nombre: 'Herramientas distintas que usó Mastropiero', mejor: 'mas', calcular: (db, r) => num(db, `SELECT COUNT(DISTINCT herramienta) FROM mensajes WHERE rol = 'herramienta' AND en >= ? AND en < ?`, r.desde, r.hasta) },
       { id: 'uso.llamadas', nombre: 'Llamadas a herramientas', mejor: null, calcular: (db, r) => num(db, `SELECT COUNT(*) FROM mensajes WHERE rol = 'herramienta' AND en >= ? AND en < ?`, r.desde, r.hasta) },
       { id: 'uso.vistas', nombre: 'Pantallas distintas que abriste', mejor: 'mas', calcular: (db, r) => num(db, `SELECT COUNT(DISTINCT nombre) FROM uso WHERE tipo = 'vista' AND en >= ? AND en < ?`, r.desde, r.hasta) },
+      { id: 'uso.mcp_tokens', nombre: 'Tokens que trajeron los servidores MCP', mejor: null, calcular: (db, r) => num(db, `SELECT SUM(tokens) FROM mcp_usos WHERE en >= ? AND en < ?`, r.desde, r.hasta) },
       { id: 'uso.mensajes', nombre: 'Mensajes tuyos', mejor: null, calcular: (db, r) => num(db, `SELECT COUNT(*) FROM mensajes WHERE rol = 'operador' AND en >= ? AND en < ?`, r.desde, r.hasta) },
     ],
-    listas: [{ id: 'uso.sin_tocar', nombre: 'Grupos de herramientas que no se tocaron', calcular: (db, r) => gruposSinUso(db, r) }],
+    listas: [
+      { id: 'uso.sin_tocar', nombre: 'Grupos de herramientas que no se tocaron', calcular: (db, r) => gruposSinUso(db, r) },
+      // Fragua #357: cuánto trae cada servidor MCP al turno, para saber cuál vale la pena.
+      { id: 'uso.mcp', nombre: 'Servidores MCP: llamadas y tokens que trajeron', calcular: (db, r) => filas<{ nombre: string; usos: number; tokens: number; fallos: number }>(db, `SELECT s.nombre, COUNT(u.id) AS usos, COALESCE(SUM(u.tokens), 0) AS tokens, COALESCE(SUM(1 - u.ok), 0) AS fallos FROM mcp_usos u JOIN mcp_servidores s ON s.id = u.servidor_id WHERE u.en >= ? AND u.en < ? GROUP BY s.id ORDER BY tokens DESC`, r.desde, r.hasta).map((x) => `${x.nombre}: ${x.usos} llamadas, ${x.tokens} tokens${x.fallos ? `, ${x.fallos} fallaron` : ''}`) },
+    ],
   },
   {
     id: 'velocidad', titulo: '2. Velocidad del chat', metricas: [

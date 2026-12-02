@@ -1791,6 +1791,35 @@ CREATE TABLE IF NOT EXISTS mcp_llamadas (
   ms INTEGER NOT NULL,
   en INTEGER NOT NULL
 );
+-- La otra punta (Fragua #357): los servidores MCP de afuera que usa Mastropiero, y cada uso con los tokens que trajo.
+-- El token lo escribe él en la pantalla y no vuelve nunca a ella.
+CREATE TABLE IF NOT EXISTS mcp_servidores (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nombre TEXT NOT NULL,
+  url TEXT NOT NULL,
+  transporte TEXT NOT NULL DEFAULT 'http',
+  alcance TEXT NOT NULL DEFAULT 'lectura',  -- lectura | todo
+  token TEXT,
+  tope_turno INTEGER NOT NULL DEFAULT 4,
+  activo INTEGER NOT NULL DEFAULT 1,
+  estado TEXT NOT NULL DEFAULT 'sin_probar', -- sin_probar | arriba | abajo
+  herramientas TEXT,                         -- JSON: las de su tools/list
+  error TEXT,
+  probado_en INTEGER,
+  creado_en INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mcp_usos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  servidor_id INTEGER NOT NULL,
+  herramienta TEXT NOT NULL,
+  conversacion_id INTEGER,
+  ok INTEGER NOT NULL,
+  ms INTEGER NOT NULL,
+  tokens INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  en INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mcp_usos_en ON mcp_usos(en);
 -- Discovery para clientes (transformación con IA): un encargo por cliente y área, sus áreas puntuadas, los logs
 -- analizados (solo el análisis: el CSV no se guarda), los procesos (as-is, to-be, KPIs) y los casos en sombra.
 CREATE TABLE IF NOT EXISTS encargos_ia (

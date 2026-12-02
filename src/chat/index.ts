@@ -46,6 +46,7 @@ import { activas, activasEnOrden, ALIAS_GRUPOS, ejecutarHerramienta, esquemas, G
 import { archivoRelevante } from '../semantica.ts'
 import { recibidosParaPrompt, temaDelTurno } from './tema.ts'
 import { AVISO_SUGERENCIA, pareceSugerencia } from '../fragua-chat.ts'
+import { mcpNombrado } from '../mcp-clientes.ts'
 import { vozPara } from '../personalidad.ts'
 
 export const MASTROPIERO = 'mastropiero'
@@ -806,6 +807,8 @@ async function turno(db: Db, cid: number, c: Conversacion, texto: string, o: Opc
       // Un «dale» trae las herramientas de lo que se venía hablando (para poder hacer lo que se le confirma).
       const anterior = [...historial].reverse().find((m) => m.rol === 'operador' && m.texto && m.texto !== texto)?.texto ?? ''
       const grupos = new Set([...gruposDelMensaje(texto), ...(tipo === 'confirmacion' ? gruposDelMensaje(anterior) : [])])
+      // Si nombra uno de sus servidores MCP, viene el grupo sin pedirlo (Fragua #357).
+      if (mcpNombrado(db, texto)) grupos.add('mcp')
       if (tipo === 'breve') {
         // Un saludo, un gracias, la hora: lo mínimo, sin herramientas, el modelo rápido y los últimos mensajes.
         const tPrompt = Date.now()

@@ -1413,6 +1413,11 @@ const rutas: [string, RegExp, Ruta][] = [
   ['GET', /^\/api\/mastropiero$/, async () => (await import('./mastropiero-ficha.ts')).fichaDeMastropiero(db)],
   // El largo de sus respuestas por canal (Fragua #350): corto, medio o libre.
   ['POST', /^\/api\/mastropiero\/largo$/, async (b) => (await import('./largo-canal.ts')).fijarLargo(db, b.canal, b.largo)],
+  // Los servidores MCP de afuera (Fragua #357): Conectar guarda y prueba; Probar vuelve a traer sus herramientas.
+  ['GET', /^\/api\/mcp-servidores$/, async () => ({ servidores: (await import('./mcp-clientes.ts')).listarServidores(db) })],
+  ['POST', /^\/api\/mcp-servidores$/, async (b) => { const m = await import('./mcp-clientes.ts'); const id = m.guardarServidor(db, b); const prueba = b.activo === false ? null : await m.probarServidor(db, id); return { id, prueba, servidores: m.listarServidores(db) } }],
+  ['POST', /^\/api\/mcp-servidores\/probar$/, async (b) => { const m = await import('./mcp-clientes.ts'); const prueba = await m.probarServidor(db, Number(b.id)); return { prueba, servidores: m.listarServidores(db) } }],
+  ['POST', /^\/api\/mcp-servidores\/quitar$/, async (b) => { const m = await import('./mcp-clientes.ts'); m.quitarServidor(db, Number(b.id)); return { servidores: m.listarServidores(db) } }],
   ['GET', /^\/api\/fragua\/(\d+)$/, (_, [f]) => leerForja(db, id(f)) ?? (() => { throw new Error(`No existe la forja ${f}`) })()],
   ['POST', /^\/api\/fragua$/, async (b) => {
     const motivo = porQueNoSePuedeForjar()

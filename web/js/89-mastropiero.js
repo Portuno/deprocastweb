@@ -1,11 +1,12 @@
 'use strict'
 // La máquina → Mastropiero: el cerebro de Deprocast, en una página. Como el programa de un concierto: el retrato y los
-// números arriba, y nueve movimientos (cómo habla, su personaje, cómo trabaja, qué ve en cada turno, sus herramientas,
-// sus modelos, su memoria, cómo viene y lo que se le propone en La Fragua). Todo sale del código y del documento de
+// números arriba, y diez movimientos (cómo habla, su personaje, cómo trabaja, qué ve en cada turno, sus herramientas,
+// sus modelos, su memoria, cómo viene, lo que se le propone en La Fragua y los servidores MCP de afuera que usa). Todo sale del código y del documento de
 // personalidad que corren de verdad (GET /api/mastropiero): si cambian, cambia la página.
 
 let mastroFicha = null
-const MS_ROMANOS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX']
+const MS_ROMANOS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
+const MS_MCP_ESTADO = { arriba: ['ok', 'arriba'], abajo: ['mal', 'abajo'], sin_probar: ['', 'sin probar'] }
 const MS_MODELO = { 'deepseek-v4-flash': 'DeepSeek Flash', 'deepseek-v4-pro': 'DeepSeek Pro', 'mimo-v2.6-flash': 'MiMo', 'qwen3.8-flash': 'Qwen', 'glm5.3-flash': 'GLM', hy4: 'Hy4' }
 const MS_SUPERFICIE = { ceremonia: 'Ceremonias', chat: 'Chat', intima: 'Lo íntimo', tecnica: 'Lo técnico', voz_del_operador: 'En su voz' }
 const MS_DOSIS = { plena: 'plena', minima: 'mínima', ninguna: 'sin personaje' }
@@ -132,6 +133,23 @@ function pintarMastropiero() {
       ${msMovimiento(8, 'En La Fragua', `
         ${f.fragua.abiertas.length ? `<ul class="ms-fragua">${f.fragua.abiertas.slice(0, 8).map((p) => `<li><span class="num">#${p.id}</span>${esc(p.titulo)}${p.prioridad === 'alta' ? ' <span class="estado-chip vivo">alta</span>' : ''}</li>`).join('')}</ul>` : '<p class="vacio">Nada abierto para él.</p>'}
         <p class="tenue chico">${f.fragua.cerradas} cerradas en 30 días · <button class="btn btn-chico" data-ms-fragua>Su sección →</button></p>`)}
+
+      ${msMovimiento(9, 'Servidores MCP', `
+        ${(f.mcp ?? []).length ? `<div class="ms-mcp">${f.mcp.map((s) => { const [cl, et] = MS_MCP_ESTADO[s.estado] ?? MS_MCP_ESTADO.sin_probar; return `<div class="ms-mcp-fila${s.activo ? '' : ' apagado'}">
+          <span class="estado-chip ${s.activo ? cl : ''}" title="${esc(s.error ?? '')}">${s.activo ? et : 'desconectado'}</span>
+          <b title="${esc(s.url)}">${esc(s.nombre)}</b>
+          <small>${esc(s.transporte.toUpperCase())} · ${s.alcance === 'todo' ? 'todo' : 'lectura'} · ${s.usables}/${s.herramientas} herramientas · tope ${s.tope}/turno</small>
+          <small class="tenue" title="Últimos 30 días">${msMil(s.tokens30)} tokens · ${msNum(s.usos30)} usos${s.fallos30 ? ` · ${msNum(s.fallos30)} fallas` : ''}</small>
+          <span class="ms-mcp-acc"><button class="btn btn-chico" data-mcp-probar="${s.id}">Probar</button><button class="btn btn-chico" data-mcp-activo="${s.id}" data-v="${s.activo ? 0 : 1}">${s.activo ? 'Desconectar' : 'Conectar'}</button><button class="btn btn-chico" data-mcp-quitar="${s.id}" title="Quitar">✕</button></span>
+        </div>` }).join('')}</div>` : '<p class="vacio">Ninguno conectado.</p>'}
+        <form class="ms-mcp-form" data-mcp-form>
+          <input class="campo-suelto" name="nombre" placeholder="Nombre" required maxlength="60">
+          <input class="campo-suelto" name="url" type="url" placeholder="https://…/mcp" required>
+          <input class="campo-suelto" name="token" type="password" placeholder="Token" autocomplete="off">
+          <select class="campo-suelto" name="alcance" title="Qué herramientas puede usar"><option value="lectura">Lectura</option><option value="todo">Todo</option></select>
+          <input class="campo-suelto" name="tope" type="number" min="1" max="20" value="4" title="Llamadas por turno">
+          <button class="btn btn-primario">Conectar</button>
+        </form>`, 'ms-ancho')}
     </div>`
 
   $$('[data-ancho]', cont).forEach((el) => { el.style.width = `${Math.max(0, Math.min(100, Number(el.dataset.ancho)))}%` })
@@ -147,6 +165,29 @@ function pintarMastropiero() {
       toast(`${esc(c?.nombre ?? '')}: ${b.dataset.l}`, 'suave')
     } catch (e) { error(e) }
   }))
+  // Los servidores MCP (Fragua #357): conectar guarda y prueba; cada acción vuelve con la lista al día.
+  const msMcp = async (ruta, cuerpo, ok) => {
+    try {
+      const r = await api(ruta, cuerpo)
+      f.mcp = r.servidores
+      pintarMastropiero()
+      if (r.prueba?.estado === 'abajo') toast(`Abajo: ${esc(r.prueba.error ?? '')}`, 'error')
+      else if (ok) toast(ok(r), 'suave')
+    } catch (e) { error(e) }
+  }
+  $$('[data-mcp-probar]', cont).forEach((b) => (b.onclick = () => { b.disabled = true; msMcp('/mcp-servidores/probar', { id: Number(b.dataset.mcpProbar) }, (r) => `Arriba · ${r.prueba.herramientas} herramientas`) }))
+  $$('[data-mcp-activo]', cont).forEach((b) => (b.onclick = () => { b.disabled = true; msMcp('/mcp-servidores', { id: Number(b.dataset.mcpActivo), activo: b.dataset.v === '1' }) }))
+  $$('[data-mcp-quitar]', cont).forEach((b) => (b.onclick = async () => {
+    const s = f.mcp.find((x) => x.id === Number(b.dataset.mcpQuitar))
+    if (await confirmar(`¿Quitar ${s?.nombre ?? 'el servidor'}?`, { si: 'Quitar', peligro: true })) msMcp('/mcp-servidores/quitar', { id: Number(b.dataset.mcpQuitar) })
+  }))
+  const form = $('[data-mcp-form]', cont)
+  if (form) form.onsubmit = (e) => {
+    e.preventDefault()
+    const d = Object.fromEntries(new FormData(form))
+    form.querySelector('button').disabled = true
+    msMcp('/mcp-servidores', { nombre: d.nombre, url: d.url, token: d.token || undefined, alcance: d.alcance, tope: Number(d.tope) }, (r) => `${esc(d.nombre)}: arriba · ${r.prueba?.herramientas ?? 0} herramientas`)
+  }
   $('[data-ms-hablar]', cont).onclick = () => irA('chat')
   $('[data-ms-gasto]', cont).onclick = () => irA('gasto')
   $('[data-ms-prompt]', cont).onclick = () => abrirModal(`<button class="btn btn-chico cerrar" data-cerrar>✕</button><h2>El prompt de Mastropiero</h2>

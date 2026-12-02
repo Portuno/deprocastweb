@@ -13,6 +13,7 @@ import { modoDe, panelDeGasto } from './gasto.ts'
 import { registroTurnos } from './registro-turnos.ts'
 import { destinoDeFila, porQueNoSeForjaDestino } from './fragua-destinos.ts'
 import { largosParaPagina } from './largo-canal.ts'
+import { listarServidores } from './mcp-clientes.ts'
 
 const DIA = 86_400_000
 /** Los tokens, a ojo: unos cuatro caracteres por token en castellano. */
@@ -138,6 +139,7 @@ export function fichaDeMastropiero(db: Db, ahora = Date.now()) {
       cerradas: suyas.filter((f) => f.estado !== 'abierta').length,
       seForja: !porQueNoSeForjaDestino('mastropiero'),
     },
+    mcp: listarServidores(db, ahora),
     prompt: { fijo: todo.fijo, momento: todo.momento },
   }
 }
