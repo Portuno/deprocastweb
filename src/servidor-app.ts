@@ -947,6 +947,9 @@ const rutas: [string, RegExp, Ruta][] = [
   ['GET', /^\/api\/bandeja$/, async () => (await import('./sombra.ts')).bandeja(db)],
   ['POST', /^\/api\/bandeja\/(\w+)\/(\d+)$/, async (b, [t, i]) => { await (await import('./sombra.ts')).resolverBandeja(db, t, id(i), b.accion); return { ok: true } }],
   // Varias de una («aceptar todas las tareas», «todo»): cada una por su camino; lo que falle se informa sin frenar el resto.
+  // Cuánto se validó y el historial, de a páginas (Fragua #368).
+  ['GET', /^\/api\/bandeja\/cuenta$/, async () => (await import('./sombra.ts')).cuentaValidacion(db)],
+  ['GET', /^\/api\/bandeja\/historial$/, async (_, __, q) => (await import('./sombra.ts')).historialValidacion(db, { tipo: q.get('tipo'), desde: q.get('desde'), hasta: q.get('hasta'), pagina: Number(q.get('pagina')) || 1, por: Number(q.get('por')) || 50 })],
   ['POST', /^\/api\/bandeja\/lote$/, async (b) => (await import('./sombra.ts')).resolverLote(db, Array.isArray(b.items) ? b.items : [])],
   // El Directo en vivo, para Hoy: qué está haciendo, el bloque, la run, los últimos momentos y lo pendiente.
   ['GET', /^\/api\/directo\/vivo$/, async () => ({ vivo: (await import('./vivo.ts')).estadoVivo(db), bloque: (await import('./bloques.ts')).bloqueParaVivo(db) })],
@@ -2583,6 +2586,12 @@ const servidor = http.createServer(async (req, res) => {
     if (!g?.texto) return void res.writeHead(404).end('No encontrado')
     const { nombre, datos } = a.markdownDe(g)
     return void res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'content-length': String(datos.length), 'content-disposition': `attachment; filename="${nombre}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(datos)
+  }
+  // El registro de validaciones para bajar, CSV o JSON, con filtro por grupo y fechas (Fragua #368).
+  if (req.method === 'GET' && url.pathname === '/api/bandeja/registro') {
+    const q = url.searchParams
+    const x = (await import('./sombra.ts')).exportarRegistroValidacion(db, { tipo: q.get('tipo'), desde: q.get('desde'), hasta: q.get('hasta'), formato: q.get('formato') || 'csv' })
+    return void res.writeHead(200, { 'content-type': x.tipo, 'content-disposition': `attachment; filename="${x.nombre}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(x.datos)
   }
   // La Librería en CSV.
   if (req.method === 'GET' && url.pathname === '/api/libreria.csv') {

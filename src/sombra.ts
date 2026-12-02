@@ -169,6 +169,8 @@ const SORPRESAS_MANO: [string, string, [string, string][]][] = [
  */
 function asegurarRegistro(db: Db) {
   db.exec(`CREATE TABLE IF NOT EXISTS validaciones (id INTEGER PRIMARY KEY AUTOINCREMENT, tipo TEXT NOT NULL, ref TEXT NOT NULL, accion TEXT NOT NULL, texto TEXT, sub TEXT, via TEXT, en INTEGER NOT NULL)`)
+  // Fragua #368: contar y paginar decenas de miles sin recorrer la tabla.
+  db.exec(`CREATE INDEX IF NOT EXISTS validaciones_en ON validaciones(en); CREATE INDEX IF NOT EXISTS validaciones_tipo ON validaciones(tipo, en)`)
 }
 export function anotarValidacion(db: Db, v: { tipo: string; ref: number | string; accion: string; texto?: string | null; sub?: string | null; via?: string | null }, ahora = Date.now()) {
   asegurarRegistro(db)
@@ -450,6 +452,97 @@ export function exportarValidacion(db: Db, ahora = Date.now()) {
     if (c.deshechaEn) r.deshechas++
   }
   return { generado: ahora, fecha: fechaLocal(ahora), resumen, validadas, cribadas, pendientes }
+}
+
+// ─── cuánto se validó y el registro (Fragua #368) ─────────────────────────
+
+/** aceptar → validada; descartar → descartada; lo demás (las respuestas de La Mano) → otra. */
+const claseDeAccion = (a: string) => (a === 'aceptar' ? 'validada' : a === 'descartar' ? 'descartada' : 'otra')
+const inicioDia = (f: string) => new Date(`${f}T00:00:00`).getTime()
+
+type FiltroRegistro = { tipo?: string | null; desde?: string | null; hasta?: string | null }
+function dondeRegistro(f: FiltroRegistro): { sql: string; args: (string | number)[] } {
+  const c: string[] = []
+  const args: (string | number)[] = []
+  if (f.tipo) { c.push('tipo = ?'); args.push(String(f.tipo)) }
+  if (f.desde && /^\d{4}-\d{2}-\d{2}$/.test(f.desde)) { c.push('en >= ?'); args.push(inicioDia(f.desde)) }
+  if (f.hasta && /^\d{4}-\d{2}-\d{2}$/.test(f.hasta)) { c.push('en < ?'); args.push(inicioDia(f.hasta) + 86_400_000) }
+  return { sql: c.length ? `WHERE ${c.join(' AND ')}` : '', args }
+}
+
+/** El nombre de cada grupo, como lo muestra la bandeja (lo que no está hoy en la bandeja va por su tipo). */
+function nombresDeGrupo(db: Db, ahora: number) {
+  const b = bandeja(db, ahora)
+  return { b, nombre: new Map(b.grupos.map((g) => [g.tipo, g.nombre])) }
+}
+
+/**
+ * Cuánto se validó: por grupo y en total, lo validado, lo descartado y lo pendiente, hoy y acumulado. Se cuenta en la
+ * base (un GROUP BY sobre el índice), no trayendo filas: aguanta las decenas de miles.
+ */
+export function cuentaValidacion(db: Db, ahora = Date.now()) {
+  asegurarRegistro(db)
+  const { b, nombre } = nombresDeGrupo(db, ahora)
+  const hoy = inicioDia(fechaLocal(ahora))
+  const filas = db.prepare('SELECT tipo, accion, COUNT(*) AS n, SUM(en >= ?) AS hoy FROM validaciones GROUP BY tipo, accion').all(hoy) as { tipo: string; accion: string; n: number; hoy: number }[]
+  type Cuenta = { tipo: string; grupo: string; pendientes: number; validadas: number; descartadas: number; otras: number; hoy: { validadas: number; descartadas: number; otras: number } }
+  const por = new Map<string, Cuenta>()
+  const de = (t: string) => {
+    let c = por.get(t)
+    if (!c) por.set(t, (c = { tipo: t, grupo: nombre.get(t) ?? t, pendientes: 0, validadas: 0, descartadas: 0, otras: 0, hoy: { validadas: 0, descartadas: 0, otras: 0 } }))
+    return c
+  }
+  for (const g of b.grupos) if (g.n) de(g.tipo).pendientes += g.n
+  for (const f of filas) {
+    const c = de(f.tipo)
+    const k = `${claseDeAccion(f.accion)}s` as 'validadas' | 'descartadas' | 'otras'
+    c[k] += f.n
+    c.hoy[k] += f.hoy ?? 0
+  }
+  const grupos = [...por.values()].sort((a, z) => (z.validadas + z.descartadas + z.otras + z.pendientes) - (a.validadas + a.descartadas + a.otras + a.pendientes))
+  const suma = (k: 'pendientes' | 'validadas' | 'descartadas' | 'otras') => grupos.reduce((s, g) => s + g[k], 0)
+  const sumaHoy = (k: 'validadas' | 'descartadas' | 'otras') => grupos.reduce((s, g) => s + g.hoy[k], 0)
+  return {
+    total: { pendientes: suma('pendientes'), validadas: suma('validadas'), descartadas: suma('descartadas'), otras: suma('otras'), hoy: { validadas: sumaHoy('validadas'), descartadas: sumaHoy('descartadas'), otras: sumaHoy('otras') } },
+    grupos,
+  }
+}
+
+/** El historial: fecha, qué, grupo y acción; filtrado por grupo y fechas, de a páginas. */
+export function historialValidacion(db: Db, f: FiltroRegistro & { pagina?: number; por?: number } = {}, ahora = Date.now()) {
+  asegurarRegistro(db)
+  const { sql, args } = dondeRegistro(f)
+  const por = Math.max(10, Math.min(200, Math.floor(Number(f.por) || 50)))
+  const total = (db.prepare(`SELECT COUNT(*) AS n FROM validaciones ${sql}`).get(...args) as { n: number }).n
+  const paginas = Math.max(1, Math.ceil(total / por))
+  const pagina = Math.max(1, Math.min(paginas, Math.floor(Number(f.pagina) || 1)))
+  const { nombre } = nombresDeGrupo(db, ahora)
+  const filas = (db.prepare(`SELECT id, tipo, ref, accion, texto, via, en FROM validaciones ${sql} ORDER BY en DESC, id DESC LIMIT ? OFFSET ?`).all(...args, por, (pagina - 1) * por) as any[])
+    .map((r) => ({ id: r.id, en: r.en, fecha: fechaLocal(r.en), tipo: r.tipo, grupo: nombre.get(r.tipo) ?? r.tipo, ref: r.ref, accion: r.accion, clase: claseDeAccion(r.accion), texto: r.texto ? String(r.texto).slice(0, 300) : null, via: r.via }))
+  return { total, pagina, paginas, por, filas }
+}
+
+const celdaCsv = (v: unknown) => {
+  const s = v == null ? '' : String(v)
+  return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+/** El registro entero (con el filtro) para bajar: CSV o JSON, fila por fila. */
+export function exportarRegistroValidacion(db: Db, f: FiltroRegistro & { formato?: string } = {}, ahora = Date.now()) {
+  asegurarRegistro(db)
+  const { sql, args } = dondeRegistro(f)
+  const { nombre } = nombresDeGrupo(db, ahora)
+  const filas = db.prepare(`SELECT id, tipo, ref, accion, texto, sub, via, en FROM validaciones ${sql} ORDER BY en, id`).iterate(...args) as Iterable<any>
+  const cola = [f.tipo, f.desde, f.hasta].filter(Boolean).join('_').replace(/[^\w-]+/g, '-')
+  const base = `validaciones${cola ? `-${cola}` : ''}`
+  if (f.formato === 'json') {
+    const xs: unknown[] = []
+    for (const r of filas) xs.push({ id: r.id, fecha: new Date(r.en).toISOString(), tipo: r.tipo, grupo: nombre.get(r.tipo) ?? r.tipo, ref: r.ref, accion: r.accion, clase: claseDeAccion(r.accion), texto: r.texto, sub: r.sub, via: r.via })
+    return { nombre: `${base}.json`, tipo: 'application/json; charset=utf-8', datos: JSON.stringify(xs) }
+  }
+  const lineas = ['fecha,tipo,grupo,ref,accion,clase,texto,via']
+  for (const r of filas) lineas.push([new Date(r.en).toISOString(), r.tipo, nombre.get(r.tipo) ?? r.tipo, r.ref, r.accion, claseDeAccion(r.accion), r.texto, r.via].map(celdaCsv).join(','))
+  return { nombre: `${base}.csv`, tipo: 'text/csv; charset=utf-8', datos: '\uFEFF' + lineas.join('\r\n') }
 }
 
 // ─── comentar una tarjeta (Mobile 2.11) ──────────────────────────────────

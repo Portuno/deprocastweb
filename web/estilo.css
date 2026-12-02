@@ -2447,6 +2447,10 @@ span.ej-chip { cursor: default; }
 .bj-acierto table { width: 100%; border-collapse: collapse; font-size: var(--t-3); margin-top: 8px; }
 .bj-acierto td, .bj-acierto th { text-align: left; padding: 5px 6px; border-top: 1px solid var(--linea); }
 .bj-acierto select { margin: 0; padding: 3px 6px; }
+.bj-registro .n { text-align: right; }
+.bj-reg-total td { font-weight: 600; }
+.bj-reg-filtro, .bj-reg-pag { gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.bj-reg-filtro select, .bj-reg-filtro input { margin: 0; padding: 3px 6px; width: auto; }
 @media (max-width: 720px) { .bj-item { flex-wrap: wrap; } .bj-acierto td:nth-child(3), .bj-acierto th:nth-child(3) { display: none; } }
 
 /* ─── Discovery ──────────────────────────────────────────────────────── */

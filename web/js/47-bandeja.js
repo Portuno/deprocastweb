@@ -23,7 +23,7 @@ const QUE_HACE = {
   agente_cliente: 'Entró un ingreso del proyecto después de mandarle algo a esa pista. Si es de ahí, la pista pasa a cliente (y el agente cobra).',
 }
 const DESHACER_MS = 5000
-const bj = { datos: null, sombra: null, sel: 0, estado: new Map(), marcadas: new Set(), timer: null, cola: [], ultimo: null }
+const bj = { datos: null, sombra: null, sel: 0, estado: new Map(), marcadas: new Set(), timer: null, cola: [], ultimo: null, reg: { abierto: false, tipo: '', desde: '', hasta: '', pagina: 1, cuenta: null, hist: null } }
 const claveBj = (tipo, id) => `${tipo}:${id}`
 const angosto = () => matchMedia('(max-width: 720px)').matches
 
@@ -73,7 +73,7 @@ const dichoBj = (accion, nombre, n = 1) => (accion === 'aceptar' ? (n > 1 ? `${n
 function resolverBj(xs, accion, nombre) {
   if (!xs.length) return
   for (const x of xs) bj.estado.set(x.k, { accion, nombre: dichoBj(accion, nombre) })
-  bj.cola.push(...xs.map((x) => ({ tipo: x.g.tipo, id: x.i.id, accion, k: x.k })))
+  bj.cola.push(...xs.map((x) => ({ tipo: x.g.tipo, id: x.i.id, accion, k: x.k, texto: x.i.texto ?? null, sub: x.i.sub ?? null })))
   bj.ultimo = xs.map((x) => x.k)
   clearTimeout(bj.timer)
   bj.timer = setTimeout(() => mandarBj(), DESHACER_MS)
@@ -98,7 +98,7 @@ async function mandarBj(yaMismo = false) {
   const items = bj.cola.splice(0)
   if (!items.length) return
   try {
-    const r = await api('/bandeja/lote', { items: items.map(({ tipo, id, accion }) => ({ tipo, id, accion })) })
+    const r = await api('/bandeja/lote', { items: items.map(({ tipo, id, accion, texto, sub }) => ({ tipo, id, accion, texto, sub, via: 'web' })) })
     if (r.errores.length) toast(`${r.errores.length} no se pudieron<small>${esc(r.errores[0])}</small>`, 'error')
     if (!yaMismo && $('#bj')) {
       // Lo mandado sale de la lista (y de la cuenta de 📥 en el próximo latido).
@@ -166,8 +166,48 @@ function pintarBj() {
       </tbody></table>
       <p class="tenue chico">El acierto es sobre las últimas 100: aceptado tal cual (o hecho solo y no deshecho) cuenta a favor; editado, rechazado o deshecho, en contra. Entre paréntesis, el piso con 95 % de confianza: te ofrezco hacerlo solo cuando ese piso llega a 95 % (unos 80 aciertos casi seguidos).</p>
     </details>`
+  raiz.insertAdjacentHTML('beforeend', `<details class="bj-acierto bj-registro" ${bj.reg.abierto ? 'open' : ''}><summary>Lo validado</summary><div id="bj-reg">${registroBj()}</div></details>`)
   engancharBj(raiz)
   raiz.querySelector('.bj-item.sel')?.scrollIntoView({ block: 'nearest' })
+}
+
+// ─── Lo validado: cuántas, el historial y bajarlo (Fragua #368) ──────────
+const CLASE_BJ = { validada: '✓', descartada: '✕', otra: '·' }
+function registroBj() {
+  const r = bj.reg
+  if (!r.cuenta) return '<p class="tenue chico">Cargando…</p>'
+  const t = r.cuenta.total
+  const fila = (g) => `<tr><td>${esc(g.grupo)}</td><td class="n">${g.validadas}<small class="tenue"> +${g.hoy.validadas}</small></td><td class="n">${g.descartadas}<small class="tenue"> +${g.hoy.descartadas}</small></td><td class="n">${g.pendientes}</td></tr>`
+  const h = r.hist
+  const qs = new URLSearchParams(Object.entries({ tipo: r.tipo, desde: r.desde, hasta: r.hasta }).filter(([, v]) => v))
+  const con = (q, formato) => { const x = new URLSearchParams(q); x.set('formato', formato); return x }
+  return `<table class="tabla"><thead><tr><th>Grupo</th><th class="n">✓ <small class="tenue">hoy</small></th><th class="n">✕ <small class="tenue">hoy</small></th><th class="n">Pendientes</th></tr></thead><tbody>
+      <tr class="bj-reg-total"><td>Total</td><td class="n">${t.validadas}<small class="tenue"> +${t.hoy.validadas}</small></td><td class="n">${t.descartadas}<small class="tenue"> +${t.hoy.descartadas}</small></td><td class="n">${t.pendientes}</td></tr>
+      ${r.cuenta.grupos.map(fila).join('')}</tbody></table>
+    <div class="fila bj-reg-filtro">
+      <select class="campo-suelto" data-bj-reg="tipo" aria-label="Grupo"><option value="">Todos</option>${r.cuenta.grupos.map((g) => `<option value="${esc(g.tipo)}" ${r.tipo === g.tipo ? 'selected' : ''}>${esc(g.grupo)}</option>`).join('')}</select>
+      <input type="date" class="campo-suelto" data-bj-reg="desde" value="${esc(r.desde)}" aria-label="Desde">
+      <input type="date" class="campo-suelto" data-bj-reg="hasta" value="${esc(r.hasta)}" aria-label="Hasta">
+      <a class="btn btn-chico" href="/api/bandeja/registro?${con(qs, 'csv')}" download>CSV</a>
+      <a class="btn btn-chico" href="/api/bandeja/registro?${con(qs, 'json')}" download>JSON</a>
+    </div>
+    ${h ? `<table class="tabla"><tbody>${h.filas.map((x) => `<tr><td class="tenue">${esc(x.fecha)}</td><td>${CLASE_BJ[x.clase] ?? '·'}</td><td>${esc(x.texto || `#${x.ref}`)}</td><td class="tenue">${esc(x.grupo)}</td></tr>`).join('') || '<tr><td class="tenue">Nada</td></tr>'}</tbody></table>
+    ${h.paginas > 1 ? `<div class="fila bj-reg-pag"><button class="btn btn-chico" data-bj-pag="-1" ${h.pagina <= 1 ? 'disabled' : ''}>←</button><span class="tenue chico">${h.pagina} / ${h.paginas} · ${h.total}</span><button class="btn btn-chico" data-bj-pag="1" ${h.pagina >= h.paginas ? 'disabled' : ''}>→</button></div>` : ''}` : ''}`
+}
+async function traerRegistroBj(conCuenta = false) {
+  const r = bj.reg
+  const qs = new URLSearchParams(Object.entries({ tipo: r.tipo, desde: r.desde, hasta: r.hasta, pagina: String(r.pagina) }).filter(([, v]) => v))
+  try {
+    const [c, h] = await Promise.all([conCuenta || !r.cuenta ? api('/bandeja/cuenta') : r.cuenta, api(`/bandeja/historial?${qs}`)])
+    r.cuenta = c
+    r.hist = h
+  } catch (e) { error(e); return }
+  const caja = $('#bj-reg')
+  if (caja) { caja.innerHTML = registroBj(); engancharRegistroBj(caja) }
+}
+function engancharRegistroBj(caja) {
+  $$('[data-bj-reg]', caja).forEach((c) => (c.onchange = () => { bj.reg[c.dataset.bjReg] = c.value; bj.reg.pagina = 1; traerRegistroBj() }))
+  $$('[data-bj-pag]', caja).forEach((b) => (b.onclick = () => { bj.reg.pagina += Number(b.dataset.bjPag); traerRegistroBj() }))
 }
 
 function engancharBj(raiz) {
@@ -195,6 +235,11 @@ function engancharBj(raiz) {
   $$('[data-bj-todas]', raiz).forEach((b) => (b.onclick = () => todasBj(b.closest('[data-bj-grupo]').dataset.bjGrupo, b.dataset.bjTodas)))
   $$('[data-bj-deshacer-k]', raiz).forEach((b) => (b.onclick = () => deshacerBj([b.dataset.bjDeshacerK])))
   $$('[data-bj-recargar]', raiz).forEach((b) => (b.onclick = () => recargarBj()))
+  const reg = raiz.querySelector('.bj-registro')
+  if (reg) {
+    reg.ontoggle = () => { const antes = bj.reg.abierto; bj.reg.abierto = reg.open; if (reg.open && !antes) traerRegistroBj(true) }
+    engancharRegistroBj(reg)
+  }
   $$('[data-bj-deshacer]', raiz).forEach((btn) => (btn.onclick = async () => { try { await api(`/decisiones/${btn.dataset.bjDeshacer}/deshacer`, {}); toast('↩ Deshecho', 'suave'); recargar() } catch (e) { error(e) } }))
   $$('[data-bj-auto]', raiz).forEach((btn) => (btn.onclick = async () => { try { await api('/sombra', { tipo: btn.dataset.bjAuto, modo: 'auto' }); toast('🤖 De ahora en más lo hago solo', 'suave'); recargar() } catch (e) { error(e) } }))
   $$('[data-bj-modo]', raiz).forEach((sel) => (sel.onchange = async () => { try { await api('/sombra', { tipo: sel.dataset.bjModo, modo: sel.value }); toast('Guardado', 'suave') } catch (e) { error(e) } }))
