@@ -63,7 +63,7 @@ async function refrescarLinea() {
       <span class="lin-g" title="${esc(t)}">${g}</span>
       <span class="lin-f">${esc(e.precision === 'mes' ? mesLargo(e.fecha) : new Date(`${e.fecha}T12:00:00`).toLocaleDateString('es-AR', { weekday: 'short', day: 'numeric', month: 'short' }))}${e.hora ? ` · ${esc(e.hora)}${e.fin ? `–${esc(e.fin)}` : ''}` : ''}</span>
       <span class="lin-t"><b>${esc(e.titulo)}</b><small>${e.lugar ? `⌖ ${esc(e.lugar)} · ` : ''}${e.personas.map((p) => p.id ? `<a href="#" class="ref" data-ref-ent="${p.id}">${esc(p.nombre)}</a>` : esc(p.nombre)).join(', ')}${e.personas.length ? ' · ' : ''}<a href="#" class="ref" data-pieza="${e.piezaId}">de «${esc(e.pieza.slice(0, 60))}»</a></small></span>
-      ${futuro ? `<span class="fila"><button class="btn btn-chico btn-primario" data-agendar title="Que quede como side quest con su fecha">¿Lo agendo?</button><button class="btn btn-chico" data-descartar-ev title="Ya no va">✕</button></span>` : e.estado === 'agendado' ? '<span class="tipo-chip">agendado</span>' : ''}
+      ${futuro ? `<span class="fila"><button class="btn btn-chico btn-primario" data-agendar title="Que quede como side quest con su fecha">¿Lo agendo?</button><button class="btn btn-chico" data-descartar-ev title="Archivar (con motivo)">✕</button></span>` : `<span class="fila">${e.estado === 'agendado' ? '<span class="tipo-chip">agendado</span>' : ''}${e.antes?.length ? `<span class="tipo-chip" title="Antes decía ${esc(e.antes.join(', '))}">movido</span>` : ''}${e.menciones > 1 ? `<span class="tenue chico" title="Las veces que aparece">×${e.menciones}</span>` : ''}<button class="btn btn-chico" data-descartar-ev title="Archivar (con motivo)">✕</button></span>`}
     </div>`
   }
   cont.innerHTML = `
@@ -81,5 +81,10 @@ async function refrescarLinea() {
   $$('[data-pieza]', cont).forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); modalPieza(Number(a.dataset.pieza)) }))
   $$('[data-ref-ent]', cont).forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); Object.assign(lin, { entidad: Number(a.dataset.refEnt), entidadNombre: a.textContent }); montarLinea() }))
   $$('[data-agendar]', cont).forEach((b) => (b.onclick = async () => { try { await api(`/linea/${b.closest('[data-ev]').dataset.ev}`, { accion: 'agendar' }); toast('Agendado<small>Quedó como side quest con su fecha.</small>', 'suave'); refrescarLinea() } catch (e) { error(e) } }))
-  $$('[data-descartar-ev]', cont).forEach((b) => (b.onclick = async () => { try { await api(`/linea/${b.closest('[data-ev]').dataset.ev}`, { accion: 'descartar' }); refrescarLinea() } catch (e) { error(e) } }))
+  // Archivar con motivo (Fragua #363): se va con todas sus variantes del mismo hecho.
+  $$('[data-descartar-ev]', cont).forEach((b) => (b.onclick = async () => {
+    const motivo = await preguntar('¿Por qué se archiva?', '', { ok: 'Archivar', placeholder: 'Se cayó, no es mío, fecha vieja…' })
+    if (motivo === null) return
+    try { await api(`/linea/${b.closest('[data-ev]').dataset.ev}`, { accion: 'descartar', motivo }); refrescarLinea() } catch (e) { error(e) }
+  }))
 }

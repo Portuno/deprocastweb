@@ -1667,7 +1667,7 @@ const rutas: [string, RegExp, Ruta][] = [
   }],
   ['POST', /^\/api\/reproceso$/, (b) => { reprocesoReciente = null; return controlarReproceso(db, String(b.accion ?? '')) }],
   ['GET', /^\/api\/linea$/, (_, __, q) => lineaTemporal(db, { desde: q.get('desde') || undefined, hasta: q.get('hasta') || undefined, entidad: num(q.get('entidad')) ?? undefined, tema: q.get('tema') || undefined, tipo: q.get('tipo') || undefined })],
-  ['POST', /^\/api\/linea\/(\d+)$/, (b, [e]) => resolverEvento(db, id(e), b.accion === 'agendar' ? 'agendar' : 'descartar') ?? { ok: true }],
+  ['POST', /^\/api\/linea\/(\d+)$/, (b, [e]) => resolverEvento(db, id(e), b.accion === 'agendar' ? 'agendar' : 'descartar', Date.now(), b.motivo ? String(b.motivo) : null) ?? { ok: true }],
   ['POST', /^\/api\/personas\/(\d+)$/, (b, [p]) => guardarRelacion(db, id(p), b)],
   ['POST', /^\/api\/personas\/(\d+)\/proyectos$/, (b, [p]) => (b.quitar ? desvincularDeProyecto(db, id(p), Number(b.proyecto)) : vincularAProyecto(db, id(p), Number(b.proyecto), { rol: b.rol ?? null, importancia: b.importancia ?? null }))],
   ['GET', /^\/api\/yo$/, () => leerYo(db)],

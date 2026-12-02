@@ -15,7 +15,7 @@ import { fechaLocal, fijarAjuste, type Db } from '../db.ts'
 import { borrarSalud, editarSalud, fijarMetasSalud, leerSalud, listarSalud, registrarSalud, resumenDia, resumenSemana, TIPOS_SALUD } from '../salud.ts'
 import { deshacerAcciones, separarInversa, ultimasDeshacibles, type Inversa } from './deshacer.ts'
 import { resolverPropuesta } from './index.ts'
-import { lineaParaHerramienta } from '../linea.ts'
+import { lineaParaHerramienta, resolverEvento } from '../linea.ts'
 import { agenteDeCapas } from '../estudio.ts'
 import { procesarAnotaciones } from '../anotaciones.ts'
 import { crearAprendizaje, listarAprendizajes, prepararRepaso, recursosDe, registrarPractica } from '../aprender.ts'
@@ -567,6 +567,13 @@ export const HERRAMIENTAS: Herramienta[] = [
     parametros: S({ titulo: str('El nombre de la planilla'), filas: { type: 'array', items: { type: 'array', items: { type: ['string', 'number', 'boolean'] } }, description: 'Encabezados y filas, opcional' } }, ['titulo']),
     ejecutar: async (a, { db }) => (await import('../google/sheets.ts')).crearHoja(db, a.titulo, a.filas ?? []),
     resumen: (_, r) => `creó la planilla «${r?.titulo ?? ''}»`,
+  },
+  {
+    nombre: 'archivar_evento', familia: 'accion',
+    descripcion: 'Archiva un evento de su Línea (por id, de ver_linea) con su motivo: un plan que se cayó, algo que no es suyo (el estreno de otro), una variante vieja. Sale con todas sus variantes del mismo hecho.',
+    parametros: S({ id: int('id del evento'), motivo: str('Por qué') }, ['id', 'motivo']),
+    ejecutar: (a, { db }) => { resolverEvento(db, Number(a.id), 'descartar', Date.now(), String(a.motivo ?? '')); return { archivado: Number(a.id) } },
+    resumen: (a) => `archivó el evento #${a.id} de la Línea: ${recorte(a.motivo, 50)}`,
   },
   {
     nombre: 'ver_linea', familia: 'lectura',
@@ -3265,7 +3272,7 @@ ${a.detalle ?? ''}`)
  * (pedir_herramientas) o cuando el mensaje ya lo anuncia. Así cada respuesta no carga las 110 herramientas.
  */
 export const NUCLEO = [
-  'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_dia', 'ver_agenda', 'ver_linea', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
+  'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_dia', 'ver_agenda', 'ver_linea', 'archivar_evento', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
   'corregir_memoria', 'listar_entidades', 'ver_entidad', 'ver_misiones', 'crear_mision', 'actualizar_mision', 'anotar_side_quest', 'ver_run', 'traer_banda', 'preparar_run',
   'marcar_mision', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'silenciar_aviso', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
 ]

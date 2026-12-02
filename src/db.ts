@@ -2591,6 +2591,7 @@ const COLUMNAS_NUEVAS: Record<string, [string, string][]> = {
   // La Fragua en la nube (plan v38, fase 2): pull request, el commit que quedó en main y si ya se vigiló.
   fragua: [['modo', "TEXT NOT NULL DEFAULT 'git'"], ['pr_numero', 'INTEGER'], ['pr_url', 'TEXT'], ['merge_sha', 'TEXT'], ['vigilada', 'INTEGER NOT NULL DEFAULT 0'], ['cubre', 'TEXT']],
   // WhatsApp (plan v37): el mensaje crudo y si ya se atendió, para retomar lo que un reinicio cortó.
+  eventos: [['motivo', 'TEXT']], // Fragua #363: por qué se archivó
   whatsapp_vistos: [
     ['crudo', 'TEXT'],
     ['hecho', 'INTEGER NOT NULL DEFAULT 0'],

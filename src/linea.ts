@@ -92,34 +92,81 @@ export function guardarRelaciones(db: Db, relaciones: unknown[], buscar: Buscar,
 
 // ─── la línea ───────────────────────────────────────────────────────────
 
-export type EventoLinea = { id: number; piezaId: number; pieza: string; titulo: string; fecha: string; precision: string; hora: string | null; fin: string | null; tipo: string; lugar: string | null; personas: { nombre: string; id: number | null }[]; estado: string }
+export type EventoLinea = { id: number; piezaId: number; pieza: string; titulo: string; fecha: string; precision: string; hora: string | null; fin: string | null; tipo: string; lugar: string | null; personas: { nombre: string; id: number | null }[]; estado: string; creadoEn: number }
 
-const deFila = (r: any): EventoLinea => ({ id: r.id, piezaId: r.pieza_id, pieza: r.pieza, titulo: r.titulo, fecha: r.fecha, precision: r.precision, hora: r.hora, fin: r.fin, tipo: r.tipo, lugar: r.lugar, personas: json(r.personas, []) ?? [], estado: r.estado })
+const deFila = (r: any): EventoLinea => ({ id: r.id, piezaId: r.pieza_id, pieza: r.pieza, titulo: r.titulo, fecha: r.fecha, precision: r.precision, hora: r.hora, fin: r.fin, tipo: r.tipo, lugar: r.lugar, personas: json(r.personas, []) ?? [], estado: r.estado, creadoEn: r.creado_en ?? 0 })
+
+/** Las palabras que dicen de qué es un evento (sin las de relleno): «Estreno de El Fotógrapher en cines» → estreno, fotographer, cines. */
+const VACIAS = new Set(['para', 'por', 'con', 'una', 'unos', 'unas', 'los', 'las', 'del', 'que', 'sus', 'este', 'esta', 'como', 'sobre', 'entre', 'desde', 'hasta', 'pelicula', 'evento', 'dia'])
+export function nucleo(titulo: string): Set<string> {
+  return new Set(clave(titulo).split(' ').filter((w) => w.length >= 4 && !VACIAS.has(w)))
+}
+/** El mismo hecho dicho de otra forma: comparten la mayor parte de sus palabras. */
+export function mismoHecho(a: Set<string>, b: Set<string>): boolean {
+  if (!a.size || !b.size) return false
+  let n = 0
+  for (const w of a) if (b.has(w)) n++
+  return n >= Math.min(2, Math.min(a.size, b.size)) && n / Math.min(a.size, b.size) >= 0.6
+}
+/** Hasta cuántos días puede moverse un hecho y seguir siendo el mismo (el estreno del 12 que pasó al 13). */
+const CORRIMIENTO_DIAS = 21
+const diasEntre = (a: string, b: string) => Math.abs(Date.parse(`${a.slice(0, 10).padEnd(10, '-01').slice(0, 10)}T12:00:00`) - Date.parse(`${b.slice(0, 10).padEnd(10, '-01').slice(0, 10)}T12:00:00`)) / 86_400_000
+
+type Agrupable = { id: number; fecha: string; titulo: string; hora?: string | null; lugar?: string | null; piezaId?: number; pieza_id?: number; estado?: string; creadoEn?: number; creado_en?: number }
 
 /**
- * Los eventos repetidos, juntos (Fragua #280): el mismo tema el mismo día salía nueve veces («Construcción de la técnica
- * de medición…» el 13/11) y se comía el día. Queda uno por tema y fecha, con cuántas menciones tuvo y las piezas que lo
- * sostienen. Se queda el primero (el más completo: con hora o lugar si alguno los tiene).
+ * Los eventos repetidos, juntos (Fragua #280 y #363): el mismo hecho salía decenas de veces con variantes del título
+ * (más de 90 el 12/12) y se comía el día.
+ * - Un grupo por hecho y fecha: títulos que comparten la mayor parte de sus palabras son el mismo hecho.
+ * - Si el mismo hecho aparece en otra fecha cercana, vale la última mención (la corrección: el estreno pasó del 12 al
+ *   13): la fecha vieja deja de mostrarse y el grupo dice de qué fecha se movió.
+ * - Un grupo con algo archivado (descartado) se va entero: archivar un plan descartado lo saca con todas sus variantes.
  */
-export function agruparEventos<T extends { id: number; fecha: string; titulo: string; hora?: string | null; lugar?: string | null; piezaId?: number; pieza_id?: number }>(xs: T[]): (T & { menciones: number; piezas: number[]; ids: number[] })[] {
-  const grupos = new Map<string, (T & { menciones: number; piezas: number[]; ids: number[] })>()
+export function agruparEventos<T extends Agrupable>(xs: T[]): (T & { menciones: number; piezas: number[]; ids: number[]; antes?: string[] })[] {
+  type G = T & { menciones: number; piezas: number[]; ids: number[]; antes?: string[]; _n: Set<string>; _ultimo: number; _archivado: boolean }
+  const grupos: G[] = []
   for (const e of xs) {
-    const k = `${e.fecha}|${clave(e.titulo)}`
     const pieza = e.piezaId ?? e.pieza_id ?? null
-    const g = grupos.get(k)
-    if (!g) { grupos.set(k, { ...e, menciones: 1, piezas: pieza != null ? [pieza] : [], ids: [e.id] }); continue }
+    const n = nucleo(e.titulo)
+    const k = clave(e.titulo)
+    const creado = e.creadoEn ?? e.creado_en ?? 0
+    const g = grupos.find((x) => x.fecha === e.fecha && (clave(x.titulo) === k || mismoHecho(x._n, n)))
+    if (!g) {
+      grupos.push({ ...e, menciones: 1, piezas: pieza != null ? [pieza] : [], ids: [e.id], _n: n, _ultimo: creado, _archivado: e.estado === 'descartado' })
+      continue
+    }
     g.menciones++
     g.ids.push(e.id)
     if (pieza != null && !g.piezas.includes(pieza)) g.piezas.push(pieza)
     if (!g.hora && e.hora) g.hora = e.hora
     if (!g.lugar && e.lugar) g.lugar = e.lugar
+    if (e.estado === 'descartado') g._archivado = true
+    g._ultimo = Math.max(g._ultimo, creado)
+    for (const w of n) g._n.add(w)
   }
-  return [...grupos.values()]
+  // El mismo hecho en fechas cercanas: queda el de la mención más nueva; los otros se suman a él.
+  const fuera = new Set<G>()
+  for (const g of grupos) {
+    if (fuera.has(g)) continue
+    for (const o of grupos) {
+      if (o === g || fuera.has(o) || o.fecha === g.fecha || diasEntre(o.fecha, g.fecha) > CORRIMIENTO_DIAS || !mismoHecho(o._n, g._n)) continue
+      const [queda, va] = o._ultimo > g._ultimo ? [o, g] : [g, o]
+      queda.menciones += va.menciones
+      queda.ids.push(...va.ids)
+      for (const p of va.piezas) if (!queda.piezas.includes(p)) queda.piezas.push(p)
+      queda.antes = [...new Set([...(queda.antes ?? []), ...(va.antes ?? []), va.fecha])]
+      if (va._archivado) queda._archivado = true
+      fuera.add(va)
+      if (va === g) break
+    }
+  }
+  return grupos.filter((g) => !fuera.has(g) && !g._archivado).map(({ _n, _ultimo, _archivado, ...g }) => g as unknown as T & { menciones: number; piezas: number[]; ids: number[]; antes?: string[] })
 }
 
 /** Eventos por rango, persona, proyecto o lugar (una entidad), o tema; y las crónicas de los meses que tocan. */
 export function lineaTemporal(db: Db, f: { desde?: string; hasta?: string; entidad?: number; tema?: string; tipo?: string; limite?: number } = {}, ahora = Date.now()) {
-  const cond = [`e.estado != 'descartado'`]
+  // Los archivados viajan para que su grupo entero (todas las variantes) se vaya (Fragua #363).
+  const cond = ['1 = 1']
   const args: (string | number)[] = []
   if (f.desde) cond.push('e.fecha >= ?'), args.push(f.desde)
   if (f.hasta) cond.push('e.fecha <= ?'), args.push(`${f.hasta}~`)
@@ -132,19 +179,20 @@ export function lineaTemporal(db: Db, f: { desde?: string; hasta?: string; entid
   const eventos = (db.prepare(`SELECT e.*, c.titulo AS pieza FROM eventos e JOIN corpus c ON c.id = e.pieza_id WHERE ${cond.join(' AND ')} ORDER BY e.fecha DESC, e.hora DESC LIMIT ?`).all(...args, (f.limite ?? 400) * 3) as any[]).map(deFila)
   const eventosJuntos = agruparEventos(eventos).slice(0, f.limite ?? 400)
   const hoy = fechaLocal(ahora)
-  const futuros = (db.prepare(`SELECT e.*, c.titulo AS pieza FROM eventos e JOIN corpus c ON c.id = e.pieza_id WHERE e.tipo = 'futuro' AND e.estado = 'visto' AND e.fecha >= ? ORDER BY e.fecha LIMIT 30`).all(hoy.slice(0, 7)) as any[])
+  const futuros = (db.prepare(`SELECT e.*, c.titulo AS pieza FROM eventos e JOIN corpus c ON c.id = e.pieza_id WHERE e.tipo = 'futuro' AND e.estado IN ('visto', 'descartado') AND e.fecha >= ? ORDER BY e.fecha LIMIT 90`).all(hoy.slice(0, 7)) as any[])
     .map(deFila).filter((e) => e.fecha >= (e.precision === 'mes' ? hoy.slice(0, 7) : hoy))
   const meses = [...new Set(eventosJuntos.map((e) => e.fecha.slice(0, 7)))]
   const cronicas = meses.length ? (db.prepare(`SELECT id, titulo, contenido, origen_id FROM corpus WHERE origen_id IN (${meses.map(() => '?').join(',')})`).all(...meses.map((m) => `linea:mes:${m}`)) as any[])
     .map((c) => ({ mes: String(c.origen_id).slice(-7), id: c.id, titulo: c.titulo, extracto: String(c.contenido).slice(0, 600) })) : []
-  return { eventos: eventosJuntos, futuros: agruparEventos(futuros), cronicas }
+  return { eventos: eventosJuntos, futuros: agruparEventos(futuros).slice(0, 30), cronicas }
 }
 
 /** Un evento futuro que encontró en el archivo pasa a ser una side quest con fecha; o se descarta. */
-export function resolverEvento(db: Db, id: number, accion: 'agendar' | 'descartar', ahora = Date.now()) {
+export function resolverEvento(db: Db, id: number, accion: 'agendar' | 'descartar', ahora = Date.now(), motivo: string | null = null) {
   const e = db.prepare('SELECT e.*, c.titulo AS pieza FROM eventos e JOIN corpus c ON c.id = e.pieza_id WHERE e.id = ?').get(id) as any
   if (!e) throw new Error(`No existe el evento ${id}`)
-  if (accion === 'descartar') return void db.prepare(`UPDATE eventos SET estado = 'descartado' WHERE id = ?`).run(id)
+  // Archivar (Fragua #363): con su motivo; el grupo entero (sus variantes) deja de mostrarse.
+  if (accion === 'descartar') return void db.prepare(`UPDATE eventos SET estado = 'descartado', motivo = ? WHERE id = ?`).run(motivo?.trim().slice(0, 300) || null, id)
   const m = anotarSideQuest(db, { titulo: e.titulo, detalle: `Salió de «${e.pieza}» [#${e.pieza_id}]${e.hora ? ` · ${e.hora}` : ''}${e.lugar ? ` · ${e.lugar}` : ''}`, vence: e.precision === 'dia' ? e.fecha : null, creadaPor: 'linea' }, ahora)
   db.prepare(`UPDATE eventos SET estado = 'agendado' WHERE id = ?`).run(id)
   // Si su Google Calendar está conectado, también va allá (con día exacto).
@@ -240,7 +288,7 @@ export async function cronicaDelMes(db: Db, mes: string, ahora = Date.now()): Pr
 export function lineaParaHerramienta(db: Db, f: Parameters<typeof lineaTemporal>[1]) {
   const l = lineaTemporal(db, { ...f, limite: Math.min(f?.limite ?? 60, 150) })
   return {
-    eventos: l.eventos.map((e) => ({ id: e.id, fecha: e.fecha, hora: e.hora ?? undefined, tipo: e.tipo, titulo: e.titulo, lugar: e.lugar ?? undefined, personas: e.personas.length ? e.personas.map((p) => p.nombre) : undefined, pieza: e.piezaId, menciones: e.menciones > 1 ? e.menciones : undefined, piezas: e.piezas.length > 1 ? e.piezas : undefined })),
+    eventos: l.eventos.map((e) => ({ id: e.id, fecha: e.fecha, hora: e.hora ?? undefined, tipo: e.tipo, titulo: e.titulo, lugar: e.lugar ?? undefined, personas: e.personas.length ? e.personas.map((p) => p.nombre) : undefined, pieza: e.piezaId, menciones: e.menciones > 1 ? e.menciones : undefined, piezas: e.piezas.length > 1 ? e.piezas : undefined, movido_de: e.antes })),
     cronicas: l.cronicas.map((c) => ({ mes: c.mes, pieza: c.id, titulo: c.titulo })),
     por_venir: l.futuros.map((e) => ({ id: e.id, fecha: e.fecha, titulo: e.titulo, pieza: e.piezaId })),
   }
