@@ -65,7 +65,7 @@ test('#211: un commit cierra la propuesta con link, fecha y autor; a medias qued
   assert.equal(JSON.parse(leer(db, a).cierre).sha, 'ddd4444')
   assert.equal(JSON.parse(leer(db, a).cierres).length, 2)
   // Visible como cerrada por commit, y reabrible: ese commit no vuelve a cerrarla.
-  assert.equal(cerradasRecientes(db).find((x) => x.id === a)?.cerradaPor, 'commit')
+  assert.equal(cerradasRecientes(db, Date.parse('2026-11-11T00:00:00Z')).find((x) => x.id === a)?.cerradaPor, 'commit')
   reabrirPropuesta(db, a)
   assert.equal(leer(db, a).estado, 'abierta')
   aplicarCommits(db, [commit('ddd4444', `Fragua #${a}: retoque`, '2026-11-10T13:00:00Z')])
