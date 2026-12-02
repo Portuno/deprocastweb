@@ -138,6 +138,23 @@ export async function commitsDesde(desde: string): Promise<CommitRef[]> {
   return out
 }
 
+/**
+ * Los commits de otro repo (el del móvil) desde una fecha: con el token si le alcanza, y si no (un token fine-grained
+ * de un solo repo), sin token, que para un repo público basta.
+ */
+export async function commitsDeOtroRepo(repo: string, desde: string): Promise<CommitRef[]> {
+  const pedir = async (conToken: boolean) => {
+    const r = await red(`https://api.github.com/repos/${repo}/commits?since=${encodeURIComponent(desde)}&per_page=100`, {
+      headers: { ...(conToken && tokenDe() ? { authorization: `Bearer ${tokenDe()}` } : {}), accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'deprocast-fragua' },
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (!r.ok) throw Object.assign(new Error(`GitHub ${r.status} en ${repo}`), { status: r.status })
+    return await r.json() as any[]
+  }
+  const xs = await pedir(true).catch((e) => ([401, 403, 404].includes(e.status) ? pedir(false) : Promise.reject(e)))
+  return xs.map((c) => ({ sha: String(c.sha), url: c.html_url ?? null, autor: c.author?.login ?? c.commit?.author?.name ?? '?', fecha: c.commit?.committer?.date ?? c.commit?.author?.date ?? new Date().toISOString(), mensaje: String(c.commit?.message ?? '') }))
+}
+
 /** Los pull requests mergeados desde una fecha (su título y su descripción también pueden nombrar propuestas). */
 export async function prsMergeadosDesde(desde: string): Promise<CommitRef[]> {
   const xs = await gh<any[]>('GET', '/pulls?state=closed&sort=updated&direction=desc&per_page=50')

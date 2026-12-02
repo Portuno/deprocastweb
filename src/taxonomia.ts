@@ -182,6 +182,7 @@ export const NO_SON_TAXONOMIA: Record<string, string> = {
   'src/dispositivos.ts:TIPOS_DISPOSITIVO': 'aparatos del operador',
   'src/gasto.ts:CATEGORIAS': 'categorías de gasto de IA (quién pide la llamada), no clasifican material',
   'src/gasto.ts:MODOS': 'el modo de gasto de una categoría (pausa, normal, potente)',
+  'src/fragua-destinos.ts:DESTINOS': 'las tres secciones de La Fragua (web, móvil, Mastropiero): a qué repo va un cambio de código',
   'src/discovery.ts:CATEGORIAS_KPI': 'categorías de un KPI de encargo',
   'src/estudio.ts:TIPOS_CAPA': 'capas del editor de video',
   'src/mapa.ts:CAPAS_MAPA': 'capas del mapa',

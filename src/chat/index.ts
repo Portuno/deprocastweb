@@ -54,7 +54,7 @@ export const MASTROPIERO = 'mastropiero'
  * por tercera vez.
  */
 const TOKENS_TURNO = 2_000_000
-const tokensDelTurno = (db: Db) => Math.max(50_000, Number(ajuste(db, 'chat_tokens_turno')) || TOKENS_TURNO)
+export const tokensDelTurno = (db: Db) => Math.max(50_000, Number(ajuste(db, 'chat_tokens_turno')) || TOKENS_TURNO)
 /** Lo que ya leyó en una vuelta anterior del mismo turno viaja recortado a esto. */
 export const RECORTE_YA_LEIDO = 1500
 
@@ -265,7 +265,7 @@ Bien: «Ana aparece sobre todo alrededor del Proyecto X: en tus audios de septie
  * La voz de Mastropiero: la misma, pero tratando al operador de usted (como en las cartas del compositor). Los agentes de
  * la liga conservan el voseo de VOZ.
  */
-const VOZ_USTED = VOZ
+export const VOZ_USTED = VOZ
   .replace('castellano rioplatense con voseo. Cálido y filoso a la vez.', 'castellano argentino, tratándolo siempre de usted («usted», «señor»; nunca «vos»). Cálido y filoso a la vez.')
   .replace('Hablá del mundo: «en tus audios», «en tu cuaderno», «en tuits que guardaste», «en lo que investigaste», «en tu respaldo de la 0.7».', 'Hablá del mundo: «en sus audios», «en su cuaderno», «en tuits que guardó», «en lo que investigó», «en su respaldo de la 0.7».')
   .replace('(«te escuché decir…», «anotaste…»), lo que dicen otros («en lo que guardaste de otros…»)', '(«le escuché decir…», «anotó…»), lo que dicen otros («en lo que guardó de otros…»)')

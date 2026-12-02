@@ -13,7 +13,8 @@ import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { ajuste, fijarAjuste, type Db } from './db.ts'
-import { commitsDesde, githubDisponible, prsMergeadosDesde, type CommitRef } from './fragua-nube.ts'
+import { commitsDeOtroRepo, commitsDesde, githubDisponible, prsMergeadosDesde, type CommitRef } from './fragua-nube.ts'
+import { destinoDeFila, repoMovil } from './fragua-destinos.ts'
 
 const DIA = 86_400_000
 
@@ -112,10 +113,9 @@ export function aplicarCommits(db: Db, commits: CommitRef[]) {
 
 /** Los commits de su compu (cuando no hay GitHub): git log de la rama actual, sin esperar sentado (npm run medir vio que
  * el git log sincrónico trababa el servidor medio segundo). */
-async function gitLog(desde: string, repo = process.cwd()): Promise<CommitRef[]> {
+async function gitLog(desde: string, repo = process.cwd(), repoGh = process.env.MASTRO_REPO?.trim()): Promise<CommitRef[]> {
   if (!fs.existsSync(path.join(repo, '.git'))) return []
   const { stdout: salida } = await promisify(execFile)('git', ['log', `--since=${desde}`, '--format=%H%x1f%an%x1f%cI%x1f%B%x1e', '-n', '500'], { cwd: repo, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 })
-  const repoGh = process.env.MASTRO_REPO?.trim()
   return salida.split('\x1e').map((b) => b.trim()).filter(Boolean).map((b) => {
     const [sha, autor, fecha, mensaje] = b.split('\x1f')
     return { sha, autor, fecha, mensaje: mensaje ?? '', url: repoGh ? `https://github.com/${repoGh}/commit/${sha}` : null }
@@ -129,17 +129,33 @@ let traer = async (desde: string): Promise<CommitRef[]> => {
   }
   return gitLog(desde)
 }
-export function _probarCommits(f: typeof traer) { traer = f }
+/**
+ * Los commits del repo del móvil (2/12/2026): las propuestas de la sección Móvil se hacen allá (con Claude Code) y se
+ * cierran igual, cuando el commit dice «Fragua #N». En la nube, de GitHub; en su compu, del repo hermano si está.
+ */
+let traerMovil = async (desde: string): Promise<CommitRef[]> => {
+  const repo = repoMovil()
+  if (!repo) return []
+  if (githubDisponible()) return commitsDeOtroRepo(repo, desde)
+  const hermano = path.resolve(process.cwd(), '..', repo.split('/')[1] ?? '')
+  return gitLog(desde, hermano, repo)
+}
+/** En las pruebas: los commits de main y (si se pasan) los del móvil; sin pasarlos, el móvil no trae nada. */
+export function _probarCommits(f: typeof traer, movil: typeof traerMovil = async () => []) { traer = f; traerMovil = movil }
 
 /** Lee los commits nuevos y cierra lo que nombran. La primera vez mira tres semanas para atrás. */
 export async function revisarCommits(db: Db, ahora = Date.now()) {
   const desde = ajuste(db, 'fragua_commits_desde') || new Date(ahora - 21 * DIA).toISOString()
   const commits = await traer(desde)
-  const r = aplicarCommits(db, commits)
-  const ultima = Math.max(0, ...commits.map((c) => Date.parse(c.fecha) || 0))
+  // Los del móvil, con su propia marca (si un día no se pueden leer, no se pierden: se leen la próxima).
+  const desdeMovil = ajuste(db, 'fragua_commits_movil_desde') || new Date(ahora - 21 * DIA).toISOString()
+  const movil = await traerMovil(desdeMovil).catch(() => [] as CommitRef[])
+  const r = aplicarCommits(db, [...commits, ...movil])
   // Un minuto de solapamiento: lo ya visto no se repite (se reconoce por el sha).
-  if (ultima) fijarAjuste(db, 'fragua_commits_desde', new Date(ultima - 60_000).toISOString())
-  return { ...r, leidos: commits.length }
+  const marcar = (clave: string, cs: CommitRef[]) => { const ultima = Math.max(0, ...cs.map((c) => Date.parse(c.fecha) || 0)); if (ultima) fijarAjuste(db, clave, new Date(ultima - 60_000).toISOString()) }
+  marcar('fragua_commits_desde', commits)
+  marcar('fragua_commits_movil_desde', movil)
+  return { ...r, leidos: commits.length + movil.length, delMovil: movil.length }
 }
 
 /** Él la reabre (el commit no era el que correspondía): vuelve a abierta y ese commit no la cierra más. */
@@ -155,6 +171,6 @@ export function reabrirPropuesta(db: Db, id: number) {
 
 /** Las cerradas hace poco, con cómo se cerraron (para la pantalla: deshacer lo que cerró un commit). */
 export function cerradasRecientes(db: Db, ahora = Date.now(), dias = 14) {
-  return (db.prepare(`SELECT id, titulo, area, estado, cerrada_por, cierre, cubierta_por, resuelta_en FROM propuestas WHERE estado != 'abierta' AND resuelta_en >= ? ORDER BY resuelta_en DESC LIMIT 40`).all(ahora - dias * DIA) as any[])
-    .map((p) => ({ id: p.id, titulo: p.titulo, area: p.area, estado: p.estado, cerradaPor: p.cerrada_por ?? 'mano', cierre: json<Cierre | null>(p.cierre, null), cubiertaPor: p.cubierta_por ?? null, resueltaEn: p.resuelta_en }))
+  return (db.prepare(`SELECT id, titulo, area, destino, estado, cerrada_por, cierre, cubierta_por, resuelta_en FROM propuestas WHERE estado != 'abierta' AND resuelta_en >= ? ORDER BY resuelta_en DESC LIMIT 40`).all(ahora - dias * DIA) as any[])
+    .map((p) => ({ id: p.id, titulo: p.titulo, area: p.area, destino: destinoDeFila(p), estado: p.estado, cerradaPor: p.cerrada_por ?? 'mano', cierre: json<Cierre | null>(p.cierre, null), cubiertaPor: p.cubierta_por ?? null, resueltaEn: p.resuelta_en }))
 }

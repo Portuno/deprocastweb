@@ -24,7 +24,7 @@ export function personalidad(): string {
 
 export type Superficie = 'ceremonia' | 'chat' | 'intima' | 'tecnica' | 'voz_del_operador'
 
-const DOSIS: Record<Superficie, 'plena' | 'minima' | 'ninguna'> = {
+export const DOSIS: Record<Superficie, 'plena' | 'minima' | 'ninguna'> = {
   ceremonia: 'plena', chat: 'minima', intima: 'ninguna', tecnica: 'ninguna', voz_del_operador: 'ninguna',
 }
 

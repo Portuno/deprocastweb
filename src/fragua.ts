@@ -13,6 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { fijarAjuste, type Db } from './db.ts'
 import { pedirJson } from './modelo.ts'
 import { abrirPullRequest, borrarCopia, cerrarPullRequest, diffDe, githubDisponible, mergearPullRequest, prepararCopia, correrNode, pruebaDeHumo, revertirEnMain } from './fragua-nube.ts'
+import { destinoDeFila, porQueNoSeForjaDestino } from './fragua-destinos.ts'
 
 export type Forja = {
   id: number
@@ -260,6 +261,9 @@ export async function forjarMejora(db: Db, p: { propuestaId?: number | null; ped
   if (motivo) throw new Error(motivo)
   const prop = p.propuestaId ? db.prepare('SELECT * FROM propuestas WHERE id = ?').get(p.propuestaId) as any : null
   if (p.propuestaId && !prop) throw new Error(`No existe la propuesta ${p.propuestaId}`)
+  // Las del teléfono viven en otro repo: la copia de acá no lleva ese código (2/12/2026).
+  const noVa = prop ? porQueNoSeForjaDestino(destinoDeFila(prop)) : null
+  if (noVa) throw new Error(noVa)
   // Un grupo (Fragua #208): la principal y las que comparten su causa, en un solo pedido; el arreglo común, una vez.
   const otras = prop ? (p.cubre ?? []).filter((x) => x !== prop.id).map((x) => db.prepare(`SELECT id, titulo, detalle FROM propuestas WHERE id = ? AND estado = 'abierta'`).get(x) as { id: number; titulo: string; detalle: string } | undefined).filter((x): x is { id: number; titulo: string; detalle: string } => !!x) : []
   const pedido = prop ? `${prop.titulo}\n\n${prop.detalle}${otras.length ? `\n\nMISMA CAUSA (un solo arreglo común que resuelva también estas):\n${otras.map((x) => `- #${x.id} ${x.titulo}: ${x.detalle.slice(0, 1200)}`).join('\n')}` : ''}` : String(p.pedido ?? '').trim()
@@ -380,13 +384,14 @@ export async function forjarMejora(db: Db, p: { propuestaId?: number | null; ped
  * menos de dos intentos): primero las de prioridad alta, después las más viejas.
  */
 export function propuestasParaForjar(db: Db, limite: number, o: { soloAutocritica?: boolean } = {}): { id: number; titulo: string }[] {
-  return db.prepare(`
-    SELECT p.id, p.titulo FROM propuestas p
+  // Las del móvil no se forjan acá (2/12/2026): se saltean, sin gastar el lugar de otra.
+  return (db.prepare(`
+    SELECT p.id, p.titulo, p.detalle, p.area, p.destino FROM propuestas p
     WHERE p.estado = 'abierta' ${o.soloAutocritica ? "AND p.origen = 'autocritica' AND p.prioridad = 'alta'" : ''}
       AND NOT EXISTS (SELECT 1 FROM fragua f WHERE f.propuesta_id = p.id AND f.estado IN ('haciendo', 'lista', 'rota', 'aplicada'))
       AND (SELECT COUNT(*) FROM fragua f WHERE f.propuesta_id = p.id) < 2
-    ORDER BY CASE p.prioridad WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END, p.id
-    LIMIT ?`).all(limite) as { id: number; titulo: string }[]
+    ORDER BY CASE p.prioridad WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END, p.id`).all() as { id: number; titulo: string; detalle: string; area: string | null; destino: string | null }[])
+    .filter((p) => destinoDeFila(p) !== 'movil').slice(0, limite).map((p) => ({ id: p.id, titulo: p.titulo }))
 }
 
 /** La Fragua de noche: forja de a una las propuestas que tocan, hasta el límite o el tope de gasto. */

@@ -1251,7 +1251,10 @@ export const HERRAMIENTAS: Herramienta[] = [
   },
   {
     nombre: 'listar_propuestas', familia: 'lectura', descripcion: 'Las propuestas de mejora a la plataforma ya registradas y su estado.', parametros: S({}),
-    ejecutar: (_, { db }) => db.prepare('SELECT id, titulo, area, prioridad, estado FROM propuestas ORDER BY id DESC LIMIT 40').all(),
+    ejecutar: async (_, { db }) => {
+      const { destinoDeFila } = await import('../fragua-destinos.ts')
+      return (db.prepare('SELECT id, titulo, detalle, area, destino, prioridad, estado FROM propuestas ORDER BY id DESC LIMIT 40').all() as any[]).map(({ detalle: _d, ...p }) => ({ ...p, destino: destinoDeFila({ ...p, detalle: _d }) }))
+    },
   },
   {
     nombre: 'resolver_propuestas', familia: 'accion',
@@ -1542,8 +1545,8 @@ export const HERRAMIENTAS: Herramienta[] = [
   },
   {
     nombre: 'proponer_mejora', familia: 'accion',
-    descripcion: 'Registra una propuesta de mejora a la plataforma (código, diseño, reglas). Queda abierta para que el operador la acepte o la descarte; no se aplica sola. Si ya hay una abierta con la misma causa, lo nuevo se suma a esa (y te lo dice) en vez de abrir otra; con aparte=true se abre igual.',
-    parametros: S({ titulo: str('Título corto'), detalle: str('Qué cambiar, por qué y cómo, concreto'), area: str('Una de las seis: corpus (ingesta, fuentes, quántomos, Drive, conectores) | grafo (aristas, conceptos, fichas) | chat (Mastropiero, voz, captura, guardias) | liga (agentes, arquetipos, motores, economía, reproceso) | pantalla (app, escritorio, diseño, notificaciones, redes) | vida (plan, runs, salud, plata, personas, línea, reservas)', { enum: ['corpus', 'grafo', 'chat', 'liga', 'pantalla', 'vida'] }), prioridad: str('alta | media | baja', { enum: ['alta', 'media', 'baja'] }), aparte: { type: 'boolean', description: 'true: abrirla aparte aunque haya una con la misma causa' } }, ['titulo', 'detalle']),
+    descripcion: 'Registra una propuesta de mejora a la plataforma (código, diseño, reglas). Queda abierta para que el operador la acepte o la descarte; no se aplica sola. Va a una de tres secciones (destino): web (el servidor y la pantalla web), movil (la app del teléfono, su propio repo: no se forja acá) o mastropiero (vos: cómo pensás, hablás y decidís; tu prompt, voz, memoria, contexto, herramientas, modelos). Si ya hay una abierta con la misma causa, lo nuevo se suma a esa (y te lo dice) en vez de abrir otra; con aparte=true se abre igual.',
+    parametros: S({ titulo: str('Título corto'), detalle: str('Qué cambiar, por qué y cómo, concreto'), area: str('Una de las seis: corpus (ingesta, fuentes, quántomos, Drive, conectores) | grafo (aristas, conceptos, fichas) | chat (Mastropiero, voz, captura, guardias) | liga (agentes, arquetipos, motores, economía, reproceso) | pantalla (app, escritorio, diseño, notificaciones, redes) | vida (plan, runs, salud, plata, personas, línea, reservas)', { enum: ['corpus', 'grafo', 'chat', 'liga', 'pantalla', 'vida'] }), prioridad: str('alta | media | baja', { enum: ['alta', 'media', 'baja'] }), destino: str('web | movil | mastropiero; vacío: lo dice el texto', { enum: ['web', 'movil', 'mastropiero'] }), aparte: { type: 'boolean', description: 'true: abrirla aparte aunque haya una con la misma causa' } }, ['titulo', 'detalle']),
     ejecutar: async (a, { db, conversacionId }) => {
       // Una de las seis categorías (Fragua #258): si no la dijo y el texto no decide, no se registra hasta decidirlo.
       const area = (await import('../fragua-areas.ts')).areaDe(a.area, `${a.titulo ?? ''}
@@ -1556,9 +1559,12 @@ ${a.detalle ?? ''}`)
         g.sumarAPropuesta(db, ya.id, String(a.titulo ?? ''), String(a.detalle ?? ''))
         return { propuesta: ya.id, estado: 'abierta', sumada: true, aviso: `Ya había una abierta con la misma causa (${ya.causa}): #${ya.id} «${ya.titulo}». Lo nuevo quedó sumado ahí.` }
       }
-      const r = db.prepare(`INSERT INTO propuestas (titulo, detalle, area, prioridad, estado, conversacion_id, creada_en) VALUES (?, ?, ?, ?, 'abierta', ?, ?)`)
-        .run(a.titulo, a.detalle, area, a.prioridad ?? 'media', conversacionId, Date.now())
-      return { propuesta: Number(r.lastInsertRowid), estado: 'abierta' }
+      // Su sección (2/12/2026): la que dijo, o la de su texto. Se guarda, así no cambia si después se edita el texto.
+      const destino = (await import('../fragua-destinos.ts')).destinoDe(a.destino, area, `${a.titulo ?? ''}
+${a.detalle ?? ''}`)
+      const r = db.prepare(`INSERT INTO propuestas (titulo, detalle, area, destino, prioridad, estado, conversacion_id, creada_en) VALUES (?, ?, ?, ?, ?, 'abierta', ?, ?)`)
+        .run(a.titulo, a.detalle, area, destino, a.prioridad ?? 'media', conversacionId, Date.now())
+      return { propuesta: Number(r.lastInsertRowid), estado: 'abierta', destino }
     },
     resumen: (a, r) => r?.sumada ? `sumó a la propuesta #${r.propuesta} (misma causa): ${recorte(a.titulo, 50)}` : `propuso la mejora #${r?.propuesta}: ${recorte(a.titulo, 50)}`,
   },
@@ -2517,7 +2523,10 @@ ${a.detalle ?? ''}`)
     nombre: 'forjar_mejora', familia: 'accion',
     descripcion: 'Lleva una propuesta de mejora (o un pedido) a La Fragua: escribe el cambio en una rama aparte, corre typecheck y tests, y deja el diff para que él lo lea. No toca lo que está andando; aplicarlo es decisión suya, desde La Fragua. Tarda unos minutos y avisa al terminar.',
     parametros: S({ propuesta: int('id de la propuesta (listar_propuestas)'), pedido: str('Si no hay propuesta: la mejora en palabras') }),
-    ejecutar: (a, { db }) => {
+    ejecutar: async (a, { db }) => {
+      // Las del móvil no se forjan acá (su código vive en otro repo): se dice ya, con qué hacer.
+      const otroRepo = (await import('../fragua-destinos.ts')).noSeForjaPropuesta(db, a.propuesta ?? null)
+      if (otroRepo) return { error: otroRepo }
       // Import dinámico: index.ts importa este archivo.
       void forjarMejora(db, { propuestaId: a.propuesta ?? null, pedido: a.pedido ?? null }).then(async (f) => { const { mensajeDeMastropiero, conversacionHoy } = await import('./index.ts'); mensajeDeMastropiero(db, conversacionHoy(db).id, `La forja #${f.id} terminó: ${f.estado === 'lista' ? 'pasa los tests, la podés leer y aplicar en La Fragua' : f.estado === 'rota' ? 'no pasa los tests' : 'no salió'}.`) }).catch(() => {})
       return { empezada: true, aviso: 'Va a tardar unos minutos; aviso en Hoy cuando termine.' }
