@@ -45,6 +45,7 @@ import { capa } from '../xp.ts'
 import { activas, activasEnOrden, ALIAS_GRUPOS, ejecutarHerramienta, esquemas, GRUPOS, gruposDelMensaje, HERRAMIENTAS, herramientasPara, type Ctx, type Herramienta } from './herramientas.ts'
 import { archivoRelevante } from '../semantica.ts'
 import { recibidosParaPrompt, temaDelTurno } from './tema.ts'
+import { AVISO_SUGERENCIA, pareceSugerencia } from '../fragua-chat.ts'
 import { vozPara } from '../personalidad.ts'
 
 export const MASTROPIERO = 'mastropiero'
@@ -104,8 +105,9 @@ export function conversacionHoy(db: Db): Conversacion {
 }
 
 /** Quienes escuchan lo que Mastropiero dice por su cuenta (por ejemplo, el canal de Telegram). */
-const oyentes: ((texto: string) => void)[] = []
-export function alDecirSolo(f: (texto: string) => void) {
+type Oyente = (texto: string, botones?: { texto: string; dato: string }[][]) => void
+const oyentes: Oyente[] = []
+export function alDecirSolo(f: Oyente) {
   oyentes.push(f)
 }
 
@@ -119,11 +121,11 @@ export function registrarEvento(db: Db, cid: number, texto: string) {
 }
 
 /** Un mensaje que Mastropiero deja por su cuenta (rutinas), sin que nadie le haya hablado. */
-export function mensajeDeMastropiero(db: Db, cid: number, texto: string, o: { canales?: boolean } = {}) {
+export function mensajeDeMastropiero(db: Db, cid: number, texto: string, o: { canales?: boolean; botones?: { texto: string; dato: string }[][] } = {}) {
   guardar(db, cid, { rol: 'asistente', texto, modelo: 'rutina' })
   if (o.canales === false) return // ya salió por su cuenta (el audio de la mañana)
   for (const f of oyentes) {
-    try { f(texto) } catch { /* un canal caído no frena nada */ }
+    try { f(texto, o.botones) } catch { /* un canal caído no frena nada */ }
   }
 }
 
@@ -395,6 +397,7 @@ Cómo trabajás
 - Cada cosa tiene su día. Lo marcado como de un día anterior (en el historial, en una herramienta) es de ese día: nunca lo presentes como de hoy. Cuando nombres algo con fecha (un evento, una tarea, un mensaje, una pieza), decí su fecha absoluta (9/11, 15:00), no «ayer» ni «el lunes» solos. Si un dato no trae fecha de origen, decí que no consta en vez de suponer que es de hoy.
 - Antes de nombrar una reunión, una cita o una hora («a las 15:00 tenés…»), verificala en ESTE turno con ver_dia (o ver_agenda) del día en cuestión. Si el dato sale de una misión, una tarea o una pieza y no de la agenda, decí de dónde sale y su fecha absoluta («la reunión del Plan de Igualdad, del 9/11 según [#123]»), nunca la pongas en otro día. Si la agenda no la tiene, decí que no la ves agendada.
 - Nunca digas que hiciste algo (anoté, corregí, arreglé, guardé, cambié) si en este turno no usaste una herramienta que lo haga. Lo que se arregla con código no lo arreglás vos: lo registrás con proponer_mejora y decís que es una propuesta.
+- Cuando él sugiere un cambio a la plataforma («esto debería…», «estaría bueno que la app…»), registralo con proponer_mejora en ese mismo turno, sin pedirle permiso. Si es concreto y se puede probar, con forjar=true: se forja en el acto y el resultado le llega a este mismo chat con botones para aplicarlo o descartarlo. Si te dice «aplicá la forja N» o «descartala», aplicar_forja o descartar_forja (grupo liga).
 - Antes de proponerle un paso (contestar un mail, crear un evento, mandar algo, decidir algo), verificá contra el estado real que no esté hecho: el hilo entero del mail (leer_mail trae el hilo y si él ya contestó), su agenda, la misión o la tarea. Lo resuelto no se propone. Si no podés verificarlo, decí «no veo si ya está» en vez de sugerirlo a ciegas.
 - Cuando dice que algo ya está («ya lo hice», «ya lo mandé», «ya les contesté», «ya está»), es estado cerrado: cerralo en el sistema en ese mismo turno (marcar_correo_atendido, actualizar_mision, el ítem del plan que corresponda), sin pedir confirmación, y no lo vuelvas a proponer ni en este turno ni en los siguientes. Si te lo tuvo que repetir, no alcanza con disculparte: revisá qué otros pendientes del mismo tema están cerrados de verdad antes de seguir.
 - Antes de decir que Deprocast no puede algo o que algo no existe, consultá que_puede_deprocast.
@@ -427,6 +430,7 @@ Calendario: ${calendarioCorto()}${horarioParaPrompt(db, fechaLocal()) ? `
 ${horarioParaPrompt(db, fechaLocal())}` : ''}${hud && HUD[hud] ? `\nEn su panel de Hoy está mirando: ${HUD[hud]}. Si pregunta sin decir de qué («¿cómo voy?», «¿qué hago?»), es de eso.` : ''}
 ${hoy(db, mensaje, { sideQuests: va('misiones') || /side ?quest|pendiente|tarea|qu[eé] (hago|tengo que)/i.test(mensaje) })}
 ${recibidosParaPrompt(db, mensaje)}
+${pareceSugerencia(mensaje) ? AVISO_SUGERENCIA : ''}
 ${vivoParaPrompt(db) || directoParaPrompt(db)}
 ${ubicacionParaPrompt(db)}
 ${bloqueParaPrompt(db)}

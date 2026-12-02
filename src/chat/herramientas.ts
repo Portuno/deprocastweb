@@ -48,7 +48,6 @@ import { buscarHibrido } from '../semantica.ts'
 import { compartidas } from '../bitacora.ts'
 import { crearCuaderno, leerCuaderno, listarCuadernos, preguntar, sumarFuentes } from '../cuadernos.ts'
 import { tabla as tablaEconomia } from '../economia.ts'
-import { forjarMejora } from '../fragua.ts'
 import { agregarObra, listarObras } from '../libreria.ts'
 import { brujulaDelDia, leerBrujula } from '../brujula.ts'
 import { perfilDeRendimiento, textoDeRendimiento } from '../rendimiento.ts'
@@ -1546,7 +1545,7 @@ export const HERRAMIENTAS: Herramienta[] = [
   {
     nombre: 'proponer_mejora', familia: 'accion',
     descripcion: 'Registra una propuesta de mejora a la plataforma (código, diseño, reglas). Queda abierta para que el operador la acepte o la descarte; no se aplica sola. Va a una de tres secciones (destino): web (el servidor y la pantalla web), movil (la app del teléfono, su propio repo: no se forja acá) o mastropiero (vos: cómo pensás, hablás y decidís; tu prompt, voz, memoria, contexto, herramientas, modelos). Si ya hay una abierta con la misma causa, lo nuevo se suma a esa (y te lo dice) en vez de abrir otra; con aparte=true se abre igual.',
-    parametros: S({ titulo: str('Título corto'), detalle: str('Qué cambiar, por qué y cómo, concreto'), area: str('Una de las seis: corpus (ingesta, fuentes, quántomos, Drive, conectores) | grafo (aristas, conceptos, fichas) | chat (Mastropiero, voz, captura, guardias) | liga (agentes, arquetipos, motores, economía, reproceso) | pantalla (app, escritorio, diseño, notificaciones, redes) | vida (plan, runs, salud, plata, personas, línea, reservas)', { enum: ['corpus', 'grafo', 'chat', 'liga', 'pantalla', 'vida'] }), prioridad: str('alta | media | baja', { enum: ['alta', 'media', 'baja'] }), destino: str('web | movil | mastropiero; vacío: lo dice el texto', { enum: ['web', 'movil', 'mastropiero'] }), aparte: { type: 'boolean', description: 'true: abrirla aparte aunque haya una con la misma causa' } }, ['titulo', 'detalle']),
+    parametros: S({ titulo: str('Título corto'), detalle: str('Qué cambiar, por qué y cómo, concreto'), area: str('Una de las seis: corpus (ingesta, fuentes, quántomos, Drive, conectores) | grafo (aristas, conceptos, fichas) | chat (Mastropiero, voz, captura, guardias) | liga (agentes, arquetipos, motores, economía, reproceso) | pantalla (app, escritorio, diseño, notificaciones, redes) | vida (plan, runs, salud, plata, personas, línea, reservas)', { enum: ['corpus', 'grafo', 'chat', 'liga', 'pantalla', 'vida'] }), prioridad: str('alta | media | baja', { enum: ['alta', 'media', 'baja'] }), destino: str('web | movil | mastropiero; vacío: lo dice el texto', { enum: ['web', 'movil', 'mastropiero'] }), aparte: { type: 'boolean', description: 'true: abrirla aparte aunque haya una con la misma causa' }, forjar: bool('true: si es concreta y se puede probar, forjarla ya (avisa al terminar con ✓ Aplicar / ✕ Descartar)') }, ['titulo', 'detalle']),
     ejecutar: async (a, { db, conversacionId }) => {
       // Una de las seis categorías (Fragua #258): si no la dijo y el texto no decide, no se registra hasta decidirlo.
       const area = (await import('../fragua-areas.ts')).areaDe(a.area, `${a.titulo ?? ''}
@@ -1564,7 +1563,16 @@ ${a.detalle ?? ''}`)
 ${a.detalle ?? ''}`)
       const r = db.prepare(`INSERT INTO propuestas (titulo, detalle, area, destino, prioridad, estado, conversacion_id, creada_en) VALUES (?, ?, ?, ?, ?, 'abierta', ?, ?)`)
         .run(a.titulo, a.detalle, area, destino, a.prioridad ?? 'media', conversacionId, Date.now())
-      return { propuesta: Number(r.lastInsertRowid), estado: 'abierta', destino }
+      const propuesta = Number(r.lastInsertRowid)
+      // Fragua #351: sugerida en el chat y concreta → se forja en el acto; el aviso llega con los botones.
+      if (a.forjar) {
+        const fc = await import('../fragua-chat.ts')
+        const motivo = await fc.porQueNoDesdeElChat(db, propuesta)
+        if (motivo) return { propuesta, estado: 'abierta', destino, forjando: false, porque: motivo }
+        fc.forjarYAvisar(db, { propuestaId: propuesta })
+        return { propuesta, estado: 'abierta', destino, forjando: true, aviso: 'Se está forjando; en unos minutos llega el aviso con ✓ Aplicar / ✕ Descartar.' }
+      }
+      return { propuesta, estado: 'abierta', destino }
     },
     resumen: (a, r) => r?.sumada ? `sumó a la propuesta #${r.propuesta} (misma causa): ${recorte(a.titulo, 50)}` : `propuso la mejora #${r?.propuesta}: ${recorte(a.titulo, 50)}`,
   },
@@ -2521,17 +2529,31 @@ ${a.detalle ?? ''}`)
   },
   {
     nombre: 'forjar_mejora', familia: 'accion',
-    descripcion: 'Lleva una propuesta de mejora (o un pedido) a La Fragua: escribe el cambio en una rama aparte, corre typecheck y tests, y deja el diff para que él lo lea. No toca lo que está andando; aplicarlo es decisión suya, desde La Fragua. Tarda unos minutos y avisa al terminar.',
+    descripcion: 'Lleva una propuesta de mejora (o un pedido) a La Fragua: escribe el cambio en una rama aparte, corre typecheck y tests, y deja el diff para que él lo lea. No toca lo que está andando; aplicarlo es decisión suya, desde La Fragua. Tarda unos minutos y avisa al terminar, con botones para aplicarla o descartarla.',
     parametros: S({ propuesta: int('id de la propuesta (listar_propuestas)'), pedido: str('Si no hay propuesta: la mejora en palabras') }),
     ejecutar: async (a, { db }) => {
-      // Las del móvil no se forjan acá (su código vive en otro repo): se dice ya, con qué hacer.
-      const otroRepo = (await import('../fragua-destinos.ts')).noSeForjaPropuesta(db, a.propuesta ?? null)
-      if (otroRepo) return { error: otroRepo }
-      // Import dinámico: index.ts importa este archivo.
-      void forjarMejora(db, { propuestaId: a.propuesta ?? null, pedido: a.pedido ?? null }).then(async (f) => { const { mensajeDeMastropiero, conversacionHoy } = await import('./index.ts'); mensajeDeMastropiero(db, conversacionHoy(db).id, `La forja #${f.id} terminó: ${f.estado === 'lista' ? 'pasa los tests, la podés leer y aplicar en La Fragua' : f.estado === 'rota' ? 'no pasa los tests' : 'no salió'}.`) }).catch(() => {})
-      return { empezada: true, aviso: 'Va a tardar unos minutos; aviso en Hoy cuando termine.' }
+      // Sin git, sin token o del móvil: se dice ya, con qué hacer.
+      const fc = await import('../fragua-chat.ts')
+      const motivo = await fc.porQueNoDesdeElChat(db, a.propuesta ?? null)
+      if (motivo) return { error: motivo }
+      fc.forjarYAvisar(db, { propuestaId: a.propuesta ?? null, pedido: a.pedido ?? null })
+      return { empezada: true, aviso: 'Va a tardar unos minutos; el aviso llega al chat con ✓ Aplicar / ✕ Descartar.' }
     },
     resumen: (a) => `llevó ${a.propuesta ? `la propuesta #${a.propuesta}` : 'una mejora'} a La Fragua`,
+  },
+  {
+    nombre: 'aplicar_forja', familia: 'accion',
+    descripcion: 'Aplica una forja lista (pasó typecheck y tests): en la nube mergea su PR y se actualiza sola. SOLO si él lo pide explícitamente con el número («aplicá la forja 34»); nunca por iniciativa propia.',
+    parametros: S({ forja: int('número de la forja') }, ['forja']),
+    ejecutar: async (a, { db }) => ({ resultado: await (await import('../fragua-chat.ts')).decidirForja(db, 'aplicar', Number(a.forja)) }),
+    resumen: (a, r) => r?.resultado ?? `aplicó la forja #${a.forja}`,
+  },
+  {
+    nombre: 'descartar_forja', familia: 'accion',
+    descripcion: 'Descarta una forja (no se aplica; la propuesta sigue abierta). SOLO si él lo pide explícitamente con el número.',
+    parametros: S({ forja: int('número de la forja') }, ['forja']),
+    ejecutar: async (a, { db }) => ({ resultado: await (await import('../fragua-chat.ts')).decidirForja(db, 'descartar', Number(a.forja)) }),
+    resumen: (a, r) => r?.resultado ?? `descartó la forja #${a.forja}`,
   },
   {
     nombre: 'ver_brujula', familia: 'lectura',
@@ -3205,7 +3227,7 @@ export const NUCLEO = [
   'marcar_mision', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
 ]
 export const GRUPOS: Record<string, string[]> = {
-  liga: ['ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora'],
+  liga: ['ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],
   corpus: ['ver_suenos_noche', 'al_diario', 'ver_diario', 'crear_dominio', 'retirar_pieza', 'corregir_pieza', 'procesar_anotaciones', 'no_son_lo_mismo', 'listar_fuentes', 'listar_quantomos', 'listar_cargas', 'ver_duplicados', 'ingerir', 'crear_fuente', 'crear_quantomo', 'sellar_quantomo', 'pedir_mejora_quantomo', 'resolver_propuesta_quantomo', 'editar_entidad', 'fusionar_entidades', 'deshacer_carga', 'olvidar'],
   misiones: ['ver_criterios', 'fijar_criterio', 'ver_reportes', 'ver_informe', 'sugerir_misiones', 'proponer_primarias', 'asignar_mision', 'rehacer_run', 'arrancar_run', 'cerrar_run', 'reporte_semanal', 'procesar_jugador', 'fijar_principal', 'sumar_ayudante', 'quitar_ayudante', 'pedir_aportes', 'ver_aportes', 'ver_personaje', 'escribir_historia', 'inventario_agregar', 'inventario_editar'],
   // Lo que era «vida» (93 herramientas, unos 15.500 tokens), en grupos chicos: cada mensaje trae solo lo suyo.

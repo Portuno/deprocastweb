@@ -1426,10 +1426,8 @@ const rutas: [string, RegExp, Ruta][] = [
     if (token.vencido && b.propuestaId) { tk.encolar(db, Number(b.propuestaId)); return { encolada: true, aviso: token.aviso } }
     if (token.vencido) throw new Error(`${token.aviso} ${tk.PASOS_RENOVAR}`)
     const cubre = Array.isArray(b.grupo) ? b.grupo.map(Number).filter(Boolean) : undefined
-    void forjarMejora(db, { propuestaId: b.propuestaId ? Number(b.propuestaId) : null, pedido: b.pedido || null, cubre }).then((f) => {
-      const que = f.estado === 'lista' ? 'pasó el typecheck y los tests: está en La Fragua para que la leas y la apliques' : f.estado === 'rota' ? 'quedó hecha pero no pasa los tests' : `no salió (${(f.salida ?? '').slice(0, 160)})`
-      mensajeDeMastropiero(db, conversacionHoy(db).id, `La forja #${f.id} ${que}.`)
-    }).catch((e) => console.error('  fragua:', e instanceof Error ? e.message : e))
+    // Al terminar, el aviso llega al chat y a sus canales con ✓ Aplicar / ✕ Descartar (Fragua #351).
+    ;(await import('./fragua-chat.ts')).forjarYAvisar(db, { propuestaId: b.propuestaId ? Number(b.propuestaId) : null, pedido: b.pedido || null, cubre })
     return { empezada: true }
   }],
   ['POST', /^\/api\/fragua\/(\d+)\/aplicar$/, async (_, [f]) => (await import('./fragua.ts')).aprobarForja(db, id(f))],
@@ -3126,12 +3124,12 @@ deFondo(() => {
   if (telegramActivo() && !enVercel()) {
     escucharTelegram(db)
     setInterval(() => { const fin = marcar('telegram'); void latidoTelegram(db).catch(() => {}).finally(fin) }, 60_000).unref()
-    alDecirSolo((texto) => void decirPorTelegram(texto).catch(() => {}))
+    alDecirSolo((texto, botones) => void decirPorTelegram(texto, botones).catch(() => {}))
   }
 })
 
 // WhatsApp: lo que Mastropiero dice solo también sale por ahí (si escribió en las últimas 24 horas).
-deFondo(() => alDecirSolo((texto) => void import('./whatsapp.ts').then((wa) => wa.decirPorWhatsapp(db, texto)).catch(() => {})))
+deFondo(() => alDecirSolo((texto, botones) => void import('./whatsapp.ts').then((wa) => wa.decirPorWhatsapp(db, texto, Date.now(), botones)).catch(() => {})))
 // La Fragua en la nube (plan v38, fase 2): lo aprobado que no llegó a correr en 15 minutos, se revierte solo.
 // La Fragua sola (Fragua #211, #212, #215): los commits que nombran propuestas las cierran; el token se mira (avisa
 // antes de que venza y forja lo que quedó en cola cuando vuelve); los bloqueos de la última hora arman su propuesta.

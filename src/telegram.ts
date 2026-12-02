@@ -826,6 +826,12 @@ async function boton(db: Db, q: any) {
     if (otroCanal()) return otroCanal()!.archivo ? otroCanal()!.archivo!(Buffer.from(md.texto, 'utf8'), md.nombre) : decir(md.texto.slice(0, 3500))
     return enviarArchivo('sendDocument', { chat_id: suChat()! }, 'document', Buffer.from(md.texto, 'utf8'), md.nombre)
   }
+  // Una forja lista, desde el chat (Fragua #351): ✓ Aplicar o ✕ Descartar, sin pasar por La Fragua.
+  if (k === 'fr' && (a === 'a' || a === 'x')) {
+    const { decidirForja } = await import('./fragua-chat.ts')
+    const r = await decidirForja(db, a === 'a' ? 'aplicar' : 'descartar', Number(b)).catch((e) => `No pude: ${e instanceof Error ? e.message : e}`)
+    return mensajeId ? editar(mensajeId, r) : decir(r)
+  }
   if (k === 'x') {
     deshacerCaptura(db, TABLA[a] ?? 'salud', b)
     if (mensajeId) capturasEnviadas.delete(mensajeId)
