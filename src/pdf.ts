@@ -4,7 +4,10 @@
  * párrafos, listas con viñeta o numeradas, citas, y al pie la fecha y el número de página. A4.
  * Entiende: «# título», «## sección», «### subsección», «- ítem» / «* ítem», «1. ítem», «> cita», «---» (separador),
  * y párrafos separados por una línea en blanco. Las marcas de **negrita** y _cursiva_ dentro del texto se quitan.
+ * Imágenes (Fragua #343): una línea «![pie](ref)» pone la imagen `ref` de `o.imagenes` ahí, centrada, con su pie; `o.logo`
+ * va arriba a la derecha de la primera página. Las que no llegaron no se dibujan (quien arma el PDF lo avisa).
  */
+import type { ImagenPdf } from './pdf-imagen.ts'
 
 const A4 = { ancho: 595.28, alto: 841.89 }
 const MARGEN = 56
@@ -56,7 +59,7 @@ function cortar(texto: string, tam: number, ancho: number, negrita = false): str
   return lineas
 }
 
-type Bloque = { tipo: 'titulo' | 'h2' | 'h3' | 'parrafo' | 'item' | 'cita' | 'separador'; texto: string; marca?: string }
+type Bloque = { tipo: 'titulo' | 'h2' | 'h3' | 'parrafo' | 'item' | 'cita' | 'separador' | 'imagen'; texto: string; marca?: string; ref?: string }
 const limpiarInline = (t: string) => t.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/(^|\W)[*_](\S.*?\S|\S)[*_](?=\W|$)/g, '$1$2').replace(/`([^`]+)`/g, '$1').replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1 ($2)').replace(/\[#\d+\]/g, '').trim()
 
 /** Markdown (el subconjunto de arriba) → bloques. */
@@ -68,6 +71,7 @@ export function bloquesDe(md: string): Bloque[] {
     const l = linea.trim()
     let m: RegExpExecArray | null
     if (!l) { cerrar(); continue }
+    if ((m = /^!\[([^\]]*)\]\((\S+?)\)$/.exec(l))) { cerrar(); out.push({ tipo: 'imagen', texto: limpiarInline(m[1]), ref: m[2] }); continue }
     if ((m = /^#\s+(.*)$/.exec(l))) { cerrar(); out.push({ tipo: 'titulo', texto: limpiarInline(m[1]) }) }
     else if ((m = /^##\s+(.*)$/.exec(l))) { cerrar(); out.push({ tipo: 'h2', texto: limpiarInline(m[1]) }) }
     else if ((m = /^#{3,6}\s+(.*)$/.exec(l))) { cerrar(); out.push({ tipo: 'h3', texto: limpiarInline(m[1]) }) }
@@ -82,11 +86,20 @@ export function bloquesDe(md: string): Bloque[] {
 }
 
 /** El PDF entero (Buffer). `titulo` va arriba si el Markdown no empieza con «# …»; `pie` va abajo con el número de página. */
-export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string; autor?: string } = {}): Buffer {
+export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string; autor?: string; imagenes?: Record<string, ImagenPdf>; logo?: ImagenPdf | null } = {}): Buffer {
   const bloques = bloquesDe(md)
   if (o.titulo && bloques[0]?.tipo !== 'titulo') bloques.unshift({ tipo: 'titulo', texto: o.titulo })
   const paginas: string[][] = [[]]
   let y = A4.alto - MARGEN
+  // Las imágenes que se dibujan, cada una con su nombre en el PDF (/Im1, /Im2…).
+  const usadas: ImagenPdf[] = []
+  const nombreDe = (img: ImagenPdf) => { let k = usadas.indexOf(img); if (k < 0) k = usadas.push(img) - 1; return `Im${k + 1}` }
+  if (o.logo) {
+    const ancho = Math.min(160, (o.logo.ancho / o.logo.alto) * 40)
+    const alto = (o.logo.alto / o.logo.ancho) * ancho
+    paginas[0].push(`q ${ancho.toFixed(2)} 0 0 ${alto.toFixed(2)} ${(A4.ancho - MARGEN - ancho).toFixed(2)} ${(A4.alto - MARGEN - alto + 8).toFixed(2)} cm /${nombreDe(o.logo)} Do Q`)
+    y -= alto + 4
+  }
   const pagina = () => paginas[paginas.length - 1]
   const nueva = () => { paginas.push([]); y = A4.alto - MARGEN }
   const linea = (t: string, x: number, tam: number, fuente: 'F1' | 'F2' | 'F3', alto: number) => {
@@ -108,6 +121,18 @@ export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string;
         linea(l, MARGEN + sangria, 11, 'F1', 15)
       })
       y -= 3
+    } else if (b.tipo === 'imagen') {
+      const img = b.ref ? o.imagenes?.[b.ref] : undefined
+      if (!img) continue
+      const escala = Math.min(ANCHO_UTIL / img.ancho, 360 / img.alto, 1.5)
+      const w = img.ancho * escala
+      const h = img.alto * escala
+      const pie = b.texto ? cortar(b.texto, 9, ANCHO_UTIL) : []
+      if (y - h - pie.length * 12 - 12 < MARGEN + 24) nueva()
+      y -= 6 + h
+      pagina().push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${(MARGEN + (ANCHO_UTIL - w) / 2).toFixed(2)} ${y.toFixed(2)} cm /${nombreDe(img)} Do Q`)
+      for (const l of pie) { y -= 12; pagina().push(`BT /F3 9 Tf ${(MARGEN + (ANCHO_UTIL - anchoTexto(l, 9)) / 2).toFixed(2)} ${y.toFixed(2)} Td 0.35 g (${aWinAnsi(l)}) Tj ET`) }
+      y -= 10
     } else if (b.tipo === 'separador') {
       if (y - 18 < MARGEN + 24) nueva()
       y -= 10
@@ -131,12 +156,30 @@ export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string;
   objetos[4] = fuente('Helvetica-Bold')
   objetos[5] = fuente('Helvetica-Oblique')
   const kids: number[] = []
+  // Las imágenes van después de las páginas: cada una su objeto (y el de su transparencia, si tiene).
+  let siguiente = 6 + paginas.length * 2
+  const xobjetos: string[] = []
+  const binarios = new Map<number, Buffer>()
+  usadas.forEach((img, k) => {
+    const n = siguiente++
+    let mascara = ''
+    if (img.smask) {
+      const m = siguiente++
+      binarios.set(m, img.smask.datos)
+      objetos[m] = `<< /Type /XObject /Subtype /Image ${img.smask.dict} /Length ${img.smask.datos.length} >>`
+      mascara = ` /SMask ${m} 0 R`
+    }
+    binarios.set(n, img.datos)
+    objetos[n] = `<< /Type /XObject /Subtype /Image ${img.dict}${mascara} /Length ${img.datos.length} >>`
+    xobjetos.push(`/Im${k + 1} ${n} 0 R`)
+  })
+  const recursosImg = xobjetos.length ? ` /XObject << ${xobjetos.join(' ')} >>` : ''
   paginas.forEach((p, i) => {
     const pag = 6 + i * 2
     const cont = pag + 1
     kids.push(pag)
     const flujo = p.join('\n')
-    objetos[pag] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4.ancho} ${A4.alto}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${cont} 0 R >>`
+    objetos[pag] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4.ancho} ${A4.alto}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >>${recursosImg} >> /Contents ${cont} 0 R >>`
     objetos[cont] = `<< /Length ${Buffer.byteLength(flujo, 'latin1')} >>\nstream\n${flujo}\nendstream`
   })
   objetos[2] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`
@@ -146,7 +189,8 @@ export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string;
   const offsets: number[] = []
   for (let i = 1; i < objetos.length; i++) {
     offsets[i] = Buffer.byteLength(pdf, 'latin1')
-    pdf += `${i} 0 obj\n${objetos[i]}\nendobj\n`
+    const bin = binarios.get(i)
+    pdf += bin ? `${i} 0 obj\n${objetos[i]}\nstream\n${bin.toString('latin1')}\nendstream\nendobj\n` : `${i} 0 obj\n${objetos[i]}\nendobj\n`
   }
   const xref = Buffer.byteLength(pdf, 'latin1')
   pdf += `xref\n0 ${objetos.length}\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`

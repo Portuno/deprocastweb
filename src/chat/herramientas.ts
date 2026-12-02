@@ -372,12 +372,19 @@ export const HERRAMIENTAS: Herramienta[] = [
   },
   {
     nombre: 'armar_pdf', familia: 'accion',
-    descripcion: 'Arma un PDF (A4, maquetado simple: título, secciones, párrafos, listas, citas y al pie la fecha y el número de página) y se lo manda por el mismo canal por el que habla (WhatsApp o Telegram); en la pantalla queda como archivo en el chat. Para cuando pide un documento, informe, resumen o PDF para leer o mandar. El contenido va en Markdown: «# título», «## sección», «- ítem», «1. ítem», «> cita», «---». Si ya salió por WhatsApp o Telegram, no repitas el contenido: decí en una línea qué le mandaste. Si no salió por ningún canal (está en la pantalla), poné en tu respuesta la «marca» tal cual, para que vea el archivo.',
-    parametros: S({ titulo: str('El título del documento'), contenido: str('El texto en Markdown'), nombre: str('Nombre del archivo, sin .pdf (opcional)') }, ['titulo', 'contenido']),
+    descripcion: 'Arma un PDF (A4, maquetado simple: título, secciones, párrafos, listas, citas y al pie la fecha y el número de página) y se lo manda por el mismo canal por el que habla (WhatsApp o Telegram); en la pantalla queda como archivo en el chat. Para cuando pide un documento, informe, resumen o PDF para leer o mandar. El contenido va en Markdown: «# título», «## sección», «- ítem», «1. ítem», «> cita», «---». Imágenes y logos: van en «imagenes» (un adjunto del chat, un artefacto del Taller o una URL de imagen, cada una con su pie) y se ubican con una línea «![pie](imagen:N)» (las que no se ubican van al final); «logo» va arriba a la derecha. Solo PNG o JPG. Si «sin_imagenes» no viene vacío, decile claro cuáles no entraron y por qué. Si ya salió por WhatsApp o Telegram, no repitas el contenido: decí en una línea qué le mandaste. Si no salió por ningún canal (está en la pantalla), poné en tu respuesta la «marca» tal cual, para que vea el archivo.',
+    parametros: S({
+      titulo: str('El título del documento'), contenido: str('El texto en Markdown'), nombre: str('Nombre del archivo, sin .pdf (opcional)'),
+      imagenes: { type: 'array', items: { type: 'object', properties: { adjunto: str('Un adjunto del chat (su nombre)'), artefacto: int('Un artefacto del Taller'), url: str('Una URL de imagen'), pie: str('El pie, opcional') } }, description: 'Imágenes: se ubican con «![pie](imagen:N)» (N desde 1)' },
+      logo: { type: 'object', properties: { adjunto: str('Un adjunto del chat'), artefacto: int('Un artefacto del Taller'), url: str('Una URL de imagen') }, description: 'El logo, arriba a la derecha' },
+    }, ['titulo', 'contenido']),
     ejecutar: async (a, { db, conversacionId }) => {
       const { pdfDesdeMarkdown } = await import('../pdf.ts')
       const fecha = new Date().toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' })
-      const datos = pdfDesdeMarkdown(String(a.contenido), { titulo: String(a.titulo), pie: `Deprocast · ${fecha}`, autor: 'Mastropiero' })
+      // Fragua #343: las imágenes y el logo se buscan antes; lo que no entra se dice (no sale callado sin ellas).
+      const { imagenesParaPdf } = await import('../pdf-imagen.ts')
+      const im = await imagenesParaPdf(db, String(a.contenido), Array.isArray(a.imagenes) ? a.imagenes : [], a.logo ?? null)
+      const datos = pdfDesdeMarkdown(im.contenido, { titulo: String(a.titulo), pie: `Deprocast · ${fecha}`, autor: 'Mastropiero', imagenes: im.imagenes, logo: im.logo })
       const base = String(a.nombre || a.titulo).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'documento'
       const nombre = `${base}.pdf`
       const fs = await import('node:fs')
@@ -391,9 +398,14 @@ export const HERRAMIENTAS: Herramienta[] = [
       const registrar = (canal: string | null) => import('../archivo.ts').then((x) => x.registrarConProyecto(db, { clave: `adjunto:${archivo}`, tipo: 'pdf', titulo: String(a.titulo), nombre, mime: 'application/pdf', origen: 'chat', origenRef: conversacionId ? `conversacion:${conversacionId}` : null, origenTexto: 'Pedido en el chat', adjunto: archivo, texto: String(a.contenido), resumen: `${paginas} página${paginas === 1 ? '' : 's'} · ${primeraDe(String(a.contenido))}`, canal })).catch(() => null)
       const enviado = await (await import('../telegram.ts')).mandarArchivoAlCanal(datos, nombre).catch(async (e) => { await registrar(null); throw new Error(`Armé el PDF pero no lo pude mandar: ${e instanceof Error ? e.message : e}`) })
       await registrar(enviado)
-      return { enviado, paginas, nombre, marca: `[archivo:/adjuntos/${archivo}|${nombre}|${paginas} página${paginas === 1 ? '' : 's'}]` }
+      const puestas = Object.keys(im.imagenes).length + (im.logo ? 1 : 0)
+      return {
+        enviado, paginas, nombre, imagenes: puestas, sin_imagenes: im.sinImagenes,
+        aviso: im.sinImagenes.length ? `Salió sin ${im.sinImagenes.length} imagen${im.sinImagenes.length === 1 ? '' : 'es'}: ${im.sinImagenes.join('; ')}` : undefined,
+        marca: `[archivo:/adjuntos/${archivo}|${nombre}|${paginas} página${paginas === 1 ? '' : 's'}]`,
+      }
     },
-    resumen: (a, r: any) => `armó el PDF «${a.titulo}»${r?.enviado ? ` y lo mandó por ${r.enviado}` : ''}`,
+    resumen: (a, r: any) => `armó el PDF «${a.titulo}»${r?.imagenes ? ` con ${r.imagenes} imagen${r.imagenes === 1 ? '' : 'es'}` : ''}${r?.sin_imagenes?.length ? ` (sin ${r.sin_imagenes.length})` : ''}${r?.enviado ? ` y lo mandó por ${r.enviado}` : ''}`,
   },
   {
     nombre: 'armar_presentacion', familia: 'accion',
