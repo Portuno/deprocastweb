@@ -78,7 +78,7 @@ export async function ocrPendientes(db: Db, ahora = Date.now()): Promise<number>
       const m = json<Record<string, any>>(x.meta, {}) ?? {}
       try {
         if (!x.ruta || !fs.existsSync(x.ruta)) throw new Error('el archivo de la carga ya no está: subilo de nuevo')
-        const paginas = await leerConModelo(db, fs.readFileSync(x.ruta), x.archivo)
+        const paginas = await leerConModelo(db, await fs.promises.readFile(x.ruta), x.archivo)
         if (!paginas.length) throw new Error('no devolvió ninguna página')
         const ilegibles = paginas.filter((p) => p.legible === 'no').map((p) => p.n)
         const parciales = paginas.filter((p) => p.legible === 'parcial').map((p) => p.n)

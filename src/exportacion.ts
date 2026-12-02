@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { migrar, resolverRuta, type Db } from './db.ts'
 import { dirCargas } from './cargas/index.ts'
 import { dirTaller } from './taller.ts'
@@ -33,12 +33,22 @@ const contar = (db: Db, t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM "${
 const aJson = (v: unknown) => (v instanceof Uint8Array ? { $b64: Buffer.from(v).toString('base64') } : v)
 const deJson = (v: any) => (v && typeof v === 'object' && typeof v.$b64 === 'string' ? Buffer.from(v.$b64, 'base64') : v)
 
-function versionApp(): { version: string | null; commit: string | null } {
-  let version: string | null = null
-  let commit: string | null = null
-  try { version = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version ?? null } catch { /* sin package.json */ }
-  try { commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null } catch { /* sin git */ }
-  return { version, commit }
+type VersionApp = { version: string | null; commit: string | null }
+let versionVista: VersionApp | null = null
+const versionDePackage = (): string | null => { try { return JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).version ?? null } catch { return null } }
+/** La versión y el commit (el del entorno; si no está, git, una vez: lanzarlo traba cientos de ms en Windows). */
+function versionApp(): VersionApp {
+  if (versionVista) return versionVista
+  let commit = process.env.MASTRO_COMMIT?.trim().slice(0, 7) || null
+  if (!commit) try { commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).trim() || null } catch { /* sin git */ }
+  return (versionVista = { version: versionDePackage(), commit })
+}
+/** Lo mismo sin trabar (para el servidor): git corre aparte. */
+async function versionAppSinTrabar(): Promise<VersionApp> {
+  if (versionVista) return versionVista
+  let commit = process.env.MASTRO_COMMIT?.trim().slice(0, 7) || null
+  if (!commit) commit = await new Promise<string | null>((ok) => execFile('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8', timeout: 2000 }, (e, out) => ok(e ? null : String(out).trim() || null)))
+  return (versionVista = { version: versionDePackage(), commit })
 }
 
 /** Los archivos que acompañan a la base: { ruta relativa → ruta en disco }. */
@@ -61,50 +71,97 @@ function archivosDe(): Map<string, string> {
 
 export type Manifiesto = { format: string; version: number; app: { version: string | null; commit: string | null }; exported_at: string; include_files: boolean; counts: Record<string, number>; files: number; bytes_files: number }
 
+/** Cada cuánto se cede el turno al exportar desde el servidor (Fragua #324: nada traba más de 200 ms). */
+const TURNO_MS = 25
+/** De a cuánto se pasan los archivos a base64 (múltiplo de 3: los pedazos se pegan sin relleno en el medio). */
+const PEDAZO = 3 * 256 * 1024
+
 /**
- * Escribe el JSON de a pedazos (la base puede ser grande y los archivos más). Queda en data/exportaciones/ y se
- * devuelve la ruta.
+ * Los pasos de la exportación: escribe el JSON de a pedazos y para (yield) cada tanto, para que quien la corre pueda
+ * ceder el turno. La base puede ser grande y los archivos más. Queda en data/exportaciones/.
  */
-export function exportarEstado(db: Db, o: { archivos?: boolean; destino?: string; ahora?: number } = {}): { ruta: string; bytes: number; manifiesto: Manifiesto } {
+function* pasosDeExportar(db: Db, o: { archivos?: boolean; destino?: string; ahora?: number }, app: VersionApp): Generator<void, { ruta: string; bytes: number; manifiesto: Manifiesto }> {
   const ahora = o.ahora ?? Date.now()
   const dir = path.resolve(o.destino ?? path.join(path.dirname(resolverRuta()), 'exportaciones'))
   fs.mkdirSync(dir, { recursive: true })
   const ruta = path.join(dir, `deprocast-estado-${marca(ahora)}.json`)
   const tablas = tablasDe(db)
   const archivos = o.archivos === false ? new Map<string, string>() : archivosDe()
+  yield
+  const counts: Record<string, number> = {}
+  for (const t of tablas) { counts[t] = contar(db, t); yield }
+  let bytesArchivos = 0
+  for (const a of archivos.values()) bytesArchivos += fs.statSync(a).size
   const manifiesto: Manifiesto = {
-    format: FORMATO, version: VERSION, app: versionApp(), exported_at: new Date(ahora).toISOString(), include_files: o.archivos !== false,
-    counts: Object.fromEntries(tablas.map((t) => [t, contar(db, t)])), files: archivos.size,
-    bytes_files: [...archivos.values()].reduce((s, a) => s + fs.statSync(a).size, 0),
+    format: FORMATO, version: VERSION, app, exported_at: new Date(ahora).toISOString(), include_files: o.archivos !== false,
+    counts, files: archivos.size, bytes_files: bytesArchivos,
   }
-  const fd = fs.openSync(`${ruta}.parcial`, 'w')
+  yield
+  const parcial = `${ruta}.parcial`
+  const fd = fs.openSync(parcial, 'w')
   const w = (s: string) => fs.writeSync(fd, s)
   try {
     const { counts: _, ...cabecera } = manifiesto
     w(`{${JSON.stringify(cabecera).slice(1, -1)},\n"purpose":"Estado completo de Deprocast 1.0 / Mastropiero para retomar en otra compu.",\n"counts":${JSON.stringify(manifiesto.counts)},\n"tables":{`)
-    tablas.forEach((t, i) => {
+    for (const [i, t] of tablas.entries()) {
       const cols = columnas(db, t)
       w(`${i ? ',' : ''}\n${JSON.stringify(t)}:{"columns":${JSON.stringify(cols)},"rows":[`)
       let n = 0
       for (const fila of db.prepare(`SELECT * FROM "${t}"`).iterate() as Iterable<Record<string, unknown>>) {
         w(`${n++ ? ',' : ''}\n${JSON.stringify(cols.map((c) => aJson(fila[c])))}`)
+        if (n % 200 === 0) yield
       }
       w(']}')
-    })
+      yield
+    }
     w('\n},\n"files":{')
     let k = 0
+    const buf = Buffer.alloc(PEDAZO)
     for (const [rel, abs] of archivos) {
-      w(`${k++ ? ',' : ''}\n${JSON.stringify(rel)}:${JSON.stringify(fs.readFileSync(abs).toString('base64'))}`)
+      w(`${k++ ? ',' : ''}\n${JSON.stringify(rel)}:"`)
+      const fa = fs.openSync(abs, 'r')
+      try {
+        let leidos: number
+        while ((leidos = fs.readSync(fa, buf, 0, PEDAZO, null)) > 0) { w(buf.subarray(0, leidos).toString('base64')); yield }
+      } finally { fs.closeSync(fa) }
+      w('"')
     }
     w('\n}}\n')
   } finally {
     fs.closeSync(fd)
   }
-  fs.renameSync(`${ruta}.parcial`, ruta)
+  fs.renameSync(parcial, ruta)
   return { ruta, bytes: fs.statSync(ruta).size, manifiesto }
 }
 
-/** Lo que dice el archivo sin importarlo (para confirmar antes). */
+/** La exportación de una (el CLI y las pruebas). */
+export function exportarEstado(db: Db, o: { archivos?: boolean; destino?: string; ahora?: number } = {}): { ruta: string; bytes: number; manifiesto: Manifiesto } {
+  const g = pasosDeExportar(db, o, versionApp())
+  let x = g.next()
+  while (!x.done) x = g.next()
+  return x.value
+}
+
+let exportando: Promise<{ ruta: string; bytes: number; manifiesto: Manifiesto }> | null = null
+/**
+ * La exportación desde el servidor (Fragua #324): los mismos pasos, cediendo el turno cada 25 ms (antes trababa 26–31 s
+ * todo lo demás). Si ya hay una en marcha, se espera esa.
+ */
+export function exportarEstadoDeAPoco(db: Db, o: { archivos?: boolean; destino?: string; ahora?: number } = {}) {
+  if (exportando) return exportando
+  exportando = (async () => {
+    const g = pasosDeExportar(db, o, await versionAppSinTrabar())
+    let t = performance.now()
+    let x = g.next()
+    while (!x.done) {
+      if (performance.now() - t > TURNO_MS) { await new Promise<void>((ok) => setImmediate(ok)); t = performance.now() }
+      x = g.next()
+    }
+    return x.value
+  })().finally(() => { exportando = null })
+  return exportando
+}
+
 export function leerExportacion(texto: string): { datos: any; manifiesto: Omit<Manifiesto, 'files' | 'bytes_files'> & { files: number } } {
   let datos: any
   try { datos = JSON.parse(texto) } catch { throw new Error('No es un JSON válido') }

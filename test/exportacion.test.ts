@@ -92,3 +92,27 @@ test('exportación: todo el estado en un JSON y de vuelta en otra compu, igual',
   fs.writeFileSync(corta, '{"format":"deprocast-backup"}\n')
   await assert.rejects(importarEstadoArchivo(tercera, corta), /cortada|No es una exportación/)
 })
+
+test('Fragua #324: exportar desde el servidor cede el turno (nada traba más de 200 ms) y sale igual que de una', async () => {
+  const { exportarEstadoDeAPoco } = await import('../src/exportacion.ts')
+  const dir = compu('de-a-poco')
+  const db = abrir(':memory:')
+  const ins = db.prepare(`INSERT INTO errores (origen, texto, veces, primera, ultima) VALUES ('servidor', ?, 1, 1, 1)`)
+  for (let i = 0; i < 20_000; i++) ins.run(`Un recuerdo de prueba número ${i} con algo de texto para que pese`)
+  fs.mkdirSync(path.join(dir, 'cargas'), { recursive: true })
+  const grande = Buffer.alloc(3 * 1024 * 1024 + 5, 7)
+  fs.writeFileSync(path.join(dir, 'cargas', 'grande.bin'), grande)
+  // Un reloj que late cada 10 ms: el peor atraso entre latidos es lo que trabó.
+  let peor = 0
+  let antes = performance.now()
+  const reloj = setInterval(() => { const t = performance.now(); peor = Math.max(peor, t - antes); antes = t }, 10)
+  const [r, otra] = await Promise.all([exportarEstadoDeAPoco(db, { destino: path.join(dir, 'exp'), ahora: 5 }), exportarEstadoDeAPoco(db, { destino: path.join(dir, 'exp'), ahora: 5 })])
+  clearInterval(reloj)
+  assert.equal(r, otra, 'dos pedidos a la vez comparten la misma')
+  assert.ok(peor < 200, `trabó ${Math.round(peor)} ms`)
+  const datos = JSON.parse(fs.readFileSync(r.ruta, 'utf8'))
+  assert.equal(datos.tables.errores.rows.length, 20_000)
+  assert.ok(Buffer.from(datos.files['cargas/grande.bin'], 'base64').equals(grande), 'el archivo en pedazos se rearma igual')
+  const deUna = exportarEstado(db, { destino: path.join(dir, 'exp2'), ahora: 5 })
+  assert.equal(fs.readFileSync(deUna.ruta, 'utf8').length, fs.readFileSync(r.ruta, 'utf8').length)
+})

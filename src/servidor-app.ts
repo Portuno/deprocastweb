@@ -45,7 +45,7 @@ import { guardarYo, leerYo } from './yo.ts'
 import { cambiarEntrada, disparadorDe, escribir, leerBitacora } from './bitacora.ts'
 import { anotar as anotarEnCriba, anotarSolo, cribar, deshacerUltima, marcador, siguiente } from './criba.ts'
 import { RESULTADOS, tabla as tablaEconomia, TARIFAS } from './economia.ts'
-import { exportarEstado, importarEstado, importarEstadoArchivo } from './exportacion.ts'
+import { exportarEstadoDeAPoco, importarEstado, importarEstadoArchivo } from './exportacion.ts'
 import { aplicarZona, recibirZona } from './zona.ts'
 import { anotarUso, verUso } from './uso.ts'
 import { armarSandbox, espacioDeProyecto } from './proyectos.ts'
@@ -2615,7 +2615,8 @@ const servidor = http.createServer(async (req, res) => {
   // Exportación de estado: se arma en data/exportaciones/ y se baja tal cual (puede pesar decenas de MB).
   if (req.method === 'GET' && url.pathname === '/api/exportar') {
     try {
-      const r = exportarEstado(db, { archivos: url.searchParams.get('archivos') !== '0' })
+      // De a poco (Fragua #324): arma el archivo cediendo el turno; lo demás sigue respondiendo mientras.
+      const r = await exportarEstadoDeAPoco(db, { archivos: url.searchParams.get('archivos') !== '0' })
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': String(r.bytes), 'content-disposition': `attachment; filename="${path.basename(r.ruta)}"`, 'cache-control': 'no-store' })
       return void fs.createReadStream(r.ruta).pipe(res)
     } catch (e) {
