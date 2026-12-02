@@ -2070,6 +2070,31 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
     // Mobile 2.1: cuándo estuvo enchufado (para el sueño estimado), cómo venís (ánimo y energía) y lo que soñaste.
     // Mobile 2.13: el tablero al abrir (la agenda, el correo sin leer y cómo están las conexiones).
     if (ruta === 'tablero' && req.method === 'GET') return responder(200, await (await import('./tablero-telefono.ts')).tableroParaTelefono(db))
+    // Mobile 2.14: Calendario, Correo y Música en el teléfono.
+    if (ruta === 'calendario' || ruta === 'musica' || ruta === 'correo' || ruta.startsWith('correo/')) {
+      const mt = await import('./modulos-telefono.ts')
+      const q = url.searchParams
+      const cuerpo = async () => (req.method === 'POST' ? JSON.parse((await leerCrudo(req, 64 * 1024)).toString('utf8') || '{}') : {})
+      try {
+        if (ruta === 'calendario' && req.method === 'GET') {
+          const hoy = fechaLocal()
+          return responder(200, await mt.calendarioParaTelefono(db, q.get('desde') || hoy, q.get('hasta') || fechaLocal(Date.now() + 6 * 86_400_000)))
+        }
+        if (ruta === 'calendario' && req.method === 'POST') return responder(201, await mt.crearEventoDesdeTelefono(await cuerpo()))
+        if (ruta === 'musica' && req.method === 'GET') return responder(200, await mt.musicaParaTelefono(db))
+        if (ruta === 'correo' && req.method === 'GET') return responder(200, await mt.correoParaTelefono(db, { filtro: q.get('filtro') ?? undefined, q: q.get('q') ?? undefined }))
+        const mc = /^correo\/([^/]+)(?:\/(proponer|borrador|atendido))?$/.exec(ruta)
+        if (mc) {
+          const id = decodeURIComponent(mc[1])
+          const co = await import('./google/correo.ts')
+          if (!mc[2] && req.method === 'GET') { const m = await mt.mailParaTelefono(db, id); return m ? responder(200, m) : responder(404, { error: 'No encuentro ese mail' }) }
+          const b = await cuerpo()
+          if (mc[2] === 'proponer' && req.method === 'POST') return responder(200, await co.proponerRespuesta(db, id, b.indicacion ?? null))
+          if (mc[2] === 'borrador' && req.method === 'POST') return responder(201, await co.guardarBorrador(db, id, String(b.texto ?? '')))
+          if (mc[2] === 'atendido' && req.method === 'POST') return responder(200, co.marcarAtendido(db, id, b.si !== false))
+        }
+      } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
     if (ruta === 'diario' && req.method === 'GET') {
       const f = url.searchParams.get('fecha')
       return responder(200, await (await import('./diario-dia.ts')).diarioDelDia(db, f && /^\d{4}-\d{2}-\d{2}$/.test(f) ? f : undefined))

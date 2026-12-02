@@ -1,5 +1,5 @@
 {
-  "version": 14,
+  "version": 15,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -473,6 +473,68 @@
       "para": "El tablero al abrir: lo que queda de hoy y lo próximo de la agenda, los correos sin leer y cómo está cada conexión",
       "da": "{ en, agenda{hoy[{titulo, fecha, hora, fin, lugar, capa, url}], proximo, aviso}, correo{noLeidos, conectado}, conexiones[{id, nombre, ok, detalle}] }",
       "desde": "2.13"
+    },
+    {
+      "ruta": "calendario",
+      "metodo": "GET",
+      "para": "La agenda de unos días (Google o .ics, misiones y la Línea)",
+      "pide": "?desde=AAAA-MM-DD&hasta=",
+      "da": "{ items[{id, titulo, fecha, hora, fin, lugar, detalle, capa, url}], aviso, puedeCrear }",
+      "desde": "2.14"
+    },
+    {
+      "ruta": "calendario",
+      "metodo": "POST",
+      "para": "Crear un evento rápido en Google Calendar",
+      "pide": "{ titulo, fecha, hora?, duracionMin?, lugar? }",
+      "da": "{ id, titulo, url }",
+      "desde": "2.14"
+    },
+    {
+      "ruta": "correo",
+      "metodo": "GET",
+      "para": "La bandeja con lo importante primero",
+      "pide": "?filtro=responder|no_leidos|todo|enviados&q=",
+      "da": "{ cuantos{responder, no_leidos, sin_triar}, correos[{id, de, asunto, fecha, leido, extracto, urgencia, resumen, pideRespuesta}] }",
+      "desde": "2.14"
+    },
+    {
+      "ruta": "correo/:mail",
+      "metodo": "GET",
+      "para": "Un mail con su hilo",
+      "da": "{ id, de, para, asunto, fecha, link, resumen, cuerpo, hilo[{id, de, fecha, texto}] }",
+      "desde": "2.14"
+    },
+    {
+      "ruta": "correo/:mail/proponer",
+      "metodo": "POST",
+      "para": "Una respuesta propuesta en su voz (no se guarda)",
+      "pide": "{ indicacion? }",
+      "da": "{ texto }",
+      "desde": "2.14"
+    },
+    {
+      "ruta": "correo/:mail/borrador",
+      "metodo": "POST",
+      "para": "La respuesta como borrador en Gmail (nunca se manda sola); el mail sale de lo pendiente",
+      "pide": "{ texto }",
+      "da": "{ borrador, para, asunto, link, nota }",
+      "desde": "2.14"
+    },
+    {
+      "ruta": "correo/:mail/atendido",
+      "metodo": "POST",
+      "para": "Sacar un mail de lo pendiente (o volverlo)",
+      "pide": "{ si? }",
+      "da": "{ ok }",
+      "desde": "2.14"
+    },
+    {
+      "ruta": "musica",
+      "metodo": "GET",
+      "para": "Lo que sonó en 24 horas, la semana y el gusto",
+      "da": "{ hoy[{en, artista, tema, fuente}], semana{horas, escuchas, artistas[], temas[]}, gusto{desde, horas, artistas[], suben[]} | null }",
+      "desde": "2.14"
     },
     {
       "ruta": "diario",
