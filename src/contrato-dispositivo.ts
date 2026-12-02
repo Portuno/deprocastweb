@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 17
+export const VERSION = 18
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -101,6 +101,10 @@ export const RUTAS: Ruta[] = [
   { ruta: 'app/metricas', metodo: 'GET', para: 'Las métricas de la app: hoy, por día, módulos, racha', pide: '?dias=30', da: '{ hoy{fecha, aperturas, minutos}, dias[], racha, mejorRacha, promedio{aperturas, minutos}, modulos[{modulo, minutos, veces}] }', desde: '2.16' },
   { ruta: 'sitios', metodo: 'POST', para: 'Los sitios que visitó en los navegadores del teléfono (de la barra de direcciones; no repite si reintenta)', pide: '{ sitios[{url, desde, hasta, navegador?}] }', da: '{ nuevos }', desde: '2.17' },
   { ruta: 'sitios', metodo: 'GET', para: 'Los sitios de un día: visitas, minutos, dominios y las últimas direcciones', pide: '?fecha=AAAA-MM-DD', da: '{ fecha, visitas, minutos, dominios[{dominio, veces, minutos}], ultimas[{en, url, dominio, minutos, navegador}] }', desde: '2.17' },
+  { ruta: 'nota', metodo: 'POST', para: 'Una nota atada a un lugar (desde una parada o desde donde está); queda en el corpus con el lugar y la hora', pide: '{ texto, lat, lon, en?, lugar? }', da: '{ id, titulo } (422: sin texto o sin lugar)', desde: '2.19' },
+  { ruta: 'notas', metodo: 'GET', para: 'Lo anotado cerca de un punto, o en un lugar por su nombre', pide: '?lat=&lon=&radio=250 | ?q=Xàtiva', da: '{ notas[{id, titulo, texto, fecha, en}] } | { lugar, visitas[], piezas[], aviso }', desde: '2.19' },
+  { ruta: 'privacidad', metodo: 'GET', para: 'Las zonas y franjas del recorrido que no se registran', da: '{ zonas[{nombre, lat, lon, radio}], franjas[{desde, hasta}], pausadoHasta }', desde: '2.19' },
+  { ruta: 'privacidad', metodo: 'POST', para: 'Sumar o sacar una zona privada', pide: '{ que: zona|quitar_zona, nombre, lat?, lon?, radio? }', da: '{ zonas, franjas, pausadoHasta }', desde: '2.19' },
   { ruta: 'exportar', metodo: 'POST', para: 'Exportar a su Drive (carpeta Mastropiero): métricas, Validar (cribado y pendiente, CSV) o el Diario de un día', pide: '{ que: metricas|validar|diario, fecha? }', da: '{ archivos[{titulo, link}] }', desde: '2.16' },
   { ruta: 'diario', metodo: 'GET', para: 'El Diario del día: todo lo capturado en una línea', pide: '?fecha=AAAA-MM-DD', da: 'DiarioDia { fecha, resumen, momentos, pasosPorHora, mapa }', desde: '2.2' },
 ]

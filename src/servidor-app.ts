@@ -1394,6 +1394,8 @@ const rutas: [string, RegExp, Ruta][] = [
     return {
       rama: ramaActual(), noSePuede: corta('fragua-puede', 60_000, () => porQueNoSePuedeForjar()),
       token: estadoToken(db),
+      // Fragua #361: si forja sola (de noche y la cola del token). Apagada: solo cuando él lo pide.
+      porNoche: Number(ajuste(db, 'fragua_por_noche') || 0),
       forjas: forjas.map(({ diff: _, ...f }) => ({ ...f, destino: (f.propuestaId && destinoDeProp.get(f.propuestaId)) || 'web', paso: pasoDeForja.get(f.id) ?? null, real: estadoReal(f) })),
       propuestas,
       destinos: dst.destinosConCuenta(db),
@@ -2062,6 +2064,24 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
     }
     // Los lugares: los frecuentes sin nombre (para nombrarlos) y guardar uno.
     if (ruta === 'lugares' && req.method === 'GET') { const t = await import('./territorio.ts'); return responder(200, { frecuentes: t.paradasFrecuentes(db), lugares: t.lugaresConCoordenadas(db) }) }
+    // Mobile 2.19 (Fragua #371, #372): notas atadas a un lugar y las zonas privadas, desde el mapa.
+    if (ruta === 'nota' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 64 * 1024)).toString('utf8') || '{}')
+      try { return responder(201, (await import('./notas-lugar.ts')).notaEnLugar(db, b)) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
+    if (ruta === 'notas' && req.method === 'GET') {
+      const m = await import('./notas-lugar.ts')
+      const q = url.searchParams.get('q')?.trim()
+      if (q) return responder(200, await m.notasDeLugar(db, q))
+      const lat = Number(url.searchParams.get('lat')), lon = Number(url.searchParams.get('lon'))
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return responder(422, { error: 'Pedí ?q= o ?lat=&lon=' })
+      return responder(200, { notas: m.notasCerca(db, lat, lon, Math.min(5000, Number(url.searchParams.get('radio')) || 250)) })
+    }
+    if (ruta === 'privacidad' && req.method === 'GET') return responder(200, (await import('./notas-lugar.ts')).privacidadParaTelefono(db))
+    if (ruta === 'privacidad' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
+      try { return responder(200, (await import('./notas-lugar.ts')).cambiarPrivacidad(db, b)) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
     if (ruta === 'lugares' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
       return responder(201, await (await import('./territorio.ts')).guardarLugar(db, { nombre: String(b.nombre ?? ''), lat: Number(b.lat), lon: Number(b.lon), direccion: b.direccion ?? null, tipo: b.tipo ?? null }))

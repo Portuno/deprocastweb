@@ -1,5 +1,5 @@
 {
-  "version": 17,
+  "version": 18,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -567,6 +567,37 @@
       "pide": "?fecha=AAAA-MM-DD",
       "da": "{ fecha, visitas, minutos, dominios[{dominio, veces, minutos}], ultimas[{en, url, dominio, minutos, navegador}] }",
       "desde": "2.17"
+    },
+    {
+      "ruta": "nota",
+      "metodo": "POST",
+      "para": "Una nota atada a un lugar (desde una parada o desde donde está); queda en el corpus con el lugar y la hora",
+      "pide": "{ texto, lat, lon, en?, lugar? }",
+      "da": "{ id, titulo } (422: sin texto o sin lugar)",
+      "desde": "2.19"
+    },
+    {
+      "ruta": "notas",
+      "metodo": "GET",
+      "para": "Lo anotado cerca de un punto, o en un lugar por su nombre",
+      "pide": "?lat=&lon=&radio=250 | ?q=Xàtiva",
+      "da": "{ notas[{id, titulo, texto, fecha, en}] } | { lugar, visitas[], piezas[], aviso }",
+      "desde": "2.19"
+    },
+    {
+      "ruta": "privacidad",
+      "metodo": "GET",
+      "para": "Las zonas y franjas del recorrido que no se registran",
+      "da": "{ zonas[{nombre, lat, lon, radio}], franjas[{desde, hasta}], pausadoHasta }",
+      "desde": "2.19"
+    },
+    {
+      "ruta": "privacidad",
+      "metodo": "POST",
+      "para": "Sumar o sacar una zona privada",
+      "pide": "{ que: zona|quitar_zona, nombre, lat?, lon?, radio? }",
+      "da": "{ zonas, franjas, pausadoHasta }",
+      "desde": "2.19"
     },
     {
       "ruta": "exportar",
