@@ -187,6 +187,7 @@ export const NO_SON_TAXONOMIA: Record<string, string> = {
   'src/avisos.ts:TIPOS_AVISO': 'familias de avisos automáticos que se pueden apagar, no clasifican material',
   'src/mcp-clientes.ts:TRANSPORTES_MCP': 'cómo se habla con un servidor MCP de afuera',
   'src/mcp-clientes.ts:ALCANCES_MCP': 'qué herramientas de un servidor MCP puede usar (lectura o todo)',
+  'src/fragua-modulos.ts:MODULOS': 'los módulos a los que va una forja (Fragua #366): en qué repo vive el cambio',
   'src/fragua-destinos.ts:DESTINOS': 'las tres secciones de La Fragua (web, móvil, Mastropiero): a qué repo va un cambio de código',
   'src/discovery.ts:CATEGORIAS_KPI': 'categorías de un KPI de encargo',
   'src/estudio.ts:TIPOS_CAPA': 'capas del editor de video',

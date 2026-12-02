@@ -1389,9 +1389,17 @@ const rutas: [string, RegExp, Ruta][] = [
     const ultima = new Map<number, Forja>()
     for (const f of forjas) if (f.propuestaId && !ultima.has(f.propuestaId)) ultima.set(f.propuestaId, f)
     const forjaDe = (pid: number) => { const f = ultima.get(pid); return f ? { id: f.id, ...estadoReal(f) } : null }
-    const [{ gruposDePropuestas }, { cerradasRecientes }, { estadoToken }, dst] = await Promise.all([import('./fragua-grupos.ts'), import('./fragua-commits.ts'), import('./fragua-token.ts'), import('./fragua-destinos.ts')])
+    const [{ gruposDePropuestas }, { cerradasRecientes }, { estadoToken }, dst, mods, { motivoDe }] = await Promise.all([import('./fragua-grupos.ts'), import('./fragua-commits.ts'), import('./fragua-token.ts'), import('./fragua-destinos.ts'), import('./fragua-modulos.ts'), import('./fragua-chat.ts')])
+    // Fragua #370: en qué está cada propuesta. Aceptada = le dio el sí (en Para validar o el chat) y todavía no tiene forja aplicada.
+    const aceptadas = new Set((db.prepare(`SELECT ref FROM decisiones WHERE tipo = 'propuesta' AND accion = 'aceptada' AND deshecha_en IS NULL`).all() as { ref: string }[]).map((r) => Number(r.ref)))
+    const etapaDe = (p: any) => {
+      const f = ultima.get(p.id)
+      if (f && ['haciendo', 'lista'].includes(f.estado)) return 'en la forja'
+      if (p.en_cola) return 'en cola'
+      return aceptadas.has(p.id) ? 'aceptada' : 'abierta'
+    }
     // Las tres secciones (2/12/2026): web, móvil y Mastropiero. Cada propuesta con la suya; cada forja, la de su propuesta.
-    const propuestas = (db.prepare(`SELECT id, titulo, detalle, area, destino, prioridad, estado, nota, en_cola, origen FROM propuestas WHERE estado = 'abierta' ORDER BY id DESC`).all() as any[]).map((p) => ({ ...p, destino: dst.destinoDeFila(p), enCola: p.en_cola ?? null, forja: forjaDe(p.id) }))
+    const propuestas = (db.prepare(`SELECT id, titulo, detalle, area, destino, modulo, prioridad, estado, nota, en_cola, origen FROM propuestas WHERE estado = 'abierta' ORDER BY id DESC`).all() as any[]).map((p) => ({ ...p, destino: dst.destinoDeFila(p), modulo: mods.moduloDeFila(p), etapa: etapaDe(p), enCola: p.en_cola ?? null, forja: forjaDe(p.id) }))
     const destinoDeProp = new Map<number, string>()
     for (const p of db.prepare(`SELECT p.id, p.titulo, p.detalle, p.area, p.destino FROM propuestas p WHERE p.id IN (SELECT propuesta_id FROM fragua WHERE propuesta_id IS NOT NULL)`).all() as any[]) destinoDeProp.set(p.id, dst.destinoDeFila(p))
     return {
@@ -1399,7 +1407,9 @@ const rutas: [string, RegExp, Ruta][] = [
       token: estadoToken(db),
       // Fragua #361: si forja sola (de noche y la cola del token). Apagada: solo cuando él lo pide.
       porNoche: Number(ajuste(db, 'fragua_por_noche') || 0),
-      forjas: forjas.map(({ diff: _, ...f }) => ({ ...f, destino: (f.propuestaId && destinoDeProp.get(f.propuestaId)) || 'web', paso: pasoDeForja.get(f.id) ?? null, real: estadoReal(f) })),
+      // Cada forja con su módulo y, si no salió, el porqué en una línea (Fragua #366 y #370).
+      forjas: forjas.map(({ diff: _, salida, ...f }) => ({ ...f, destino: (f.propuestaId && destinoDeProp.get(f.propuestaId)) || 'web', modulo: mods.moduloDeForja(db, f), motivo: f.estado === 'rota' || f.estado === 'fallo' ? motivoDe(salida) || null : null, paso: pasoDeForja.get(f.id) ?? null, real: estadoReal(f) })),
+      modulos: mods.modulosConCuenta(db),
       propuestas,
       destinos: dst.destinosConCuenta(db),
       grupos: gruposDePropuestas(db),
@@ -1410,6 +1420,8 @@ const rutas: [string, RegExp, Ruta][] = [
   }],
   // Cambiar la categoría de una propuesta: solo a una de las seis, y queda registro de la anterior.
   ['POST', /^\/api\/propuestas\/(\d+)\/area$/, async (b, [n]) => (await import('./fragua-areas.ts')).cambiarArea(db, id(n), String(b.area ?? ''), 'a mano')],
+  // Su módulo (Fragua #366): queda registro del anterior.
+  ['POST', /^\/api\/propuestas\/(\d+)\/modulo$/, async (b, [n]) => (await import('./fragua-modulos.ts')).cambiarModulo(db, id(n), String(b.modulo ?? ''), 'a mano')],
   // Pasarla a otra sección (web, móvil, Mastropiero): queda registro de la anterior.
   ['POST', /^\/api\/propuestas\/(\d+)\/destino$/, async (b, [n]) => (await import('./fragua-destinos.ts')).cambiarDestino(db, id(n), String(b.destino ?? ''), 'a mano')],
   // Una propuesta escrita a mano en una sección (la del móvil no se forja: se anota y espera su commit).
@@ -1428,7 +1440,8 @@ const rutas: [string, RegExp, Ruta][] = [
     const motivo = porQueNoSePuedeForjar()
     if (motivo) throw new Error(motivo)
     // Las del móvil viven en otro repo: se dice ahora, no después en un log (2/12/2026).
-    const otroRepo = (await import('./fragua-destinos.ts')).noSeForjaPropuesta(db, b.propuestaId ? Number(b.propuestaId) : null)
+    const pid = b.propuestaId ? Number(b.propuestaId) : null
+    const otroRepo = (await import('./fragua-destinos.ts')).noSeForjaPropuesta(db, pid) ?? (await import('./fragua-modulos.ts')).noSeForjaPorModulo(db, pid)
     if (otroRepo) throw new Error(otroRepo)
     // Token vencido (Fragua #215): la propuesta no se pierde, queda en cola y se forja sola cuando vuelva.
     const tk = await import('./fragua-token.ts')

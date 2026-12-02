@@ -10,11 +10,18 @@ let fraguaEspera = null
 let frArea = null
 /** La sección (2/12/2026): web (este código), movil (la app del teléfono, otro repo) o mastropiero (el cerebro). */
 let frDestino = 'web'
+/** Fragua #370: dos pestañas. La Fragua (las sugerencias) y La Forja (donde se hacen los cambios), cada una con sus estados. */
+let frVista = 'fragua'
+let frEtapa = 'todas'
+let frForjaFiltro = 'todas'
+const ETAPAS_FR = [['abierta', 'Abiertas'], ['aceptada', 'Aceptadas'], ['en cola', 'En cola'], ['en la forja', 'En la forja'], ['descartada', 'Descartadas']]
+const FILTROS_FORJA = [['curso', 'En curso', ['haciendo']], ['fallo', 'Falló', ['rota', 'fallo']], ['listo', 'Diff listo', ['lista']], ['aplicada', 'Aplicada', ['aplicada']]]
 
 function montarFragua(seccion) {
   if (['web', 'movil', 'mastropiero'].includes(seccion)) { frDestino = seccion; frArea = null }
   $('#principal').innerHTML = `
     <div class="titulo"><h1>La Fragua</h1><p>Donde Mastropiero mejora su propio código sin tocar lo que está andando. Cada mejora se escribe en una copia aparte, se compila y se prueba entera (todo lo que toca del servidor trae su test); vos leés el cambio y decidís. Nada entra solo.</p></div>
+    <div class="pestanas-espacio fr-vistas" role="tablist" id="fr-vistas"></div>
     <nav class="fr-destinos" id="fr-destinos"></nav>
     <div class="pasos"><span><b>1</b>Propuesta o pedido</span><span><b>2</b>Elige archivos y arma un plan</span><span><b>3</b>Escribe en una rama aparte</span><span><b>4</b>Typecheck y tests (si falla, se corrige hasta 2 veces)</span><span><b>5</b>Vos lo aplicás y reiniciás el servidor</span></div>
     <form class="seccion" id="fr-pedir">
@@ -116,28 +123,42 @@ async function refrescarFragua() {
   // Las categorías, contadas dentro de la sección (las vacías no se muestran).
   const areas = (d.areas ?? []).map((a) => { const xs = props.filter((p) => p.area === a.id); return { ...a, abiertas: xs.length, altas: xs.filter((p) => p.prioridad === 'alta').length } }).filter((a) => a.abiertas || a.id === frArea)
   const area = frArea && areas.some((a) => a.id === frArea) ? frArea : 'todas'
-  const sueltas = props.filter((p) => !enGrupo.has(p.id) && (area === 'todas' || p.area === area))
+  const etapa = ETAPAS_FR.some(([k]) => k === frEtapa) ? frEtapa : 'todas'
+  const sueltas = props.filter((p) => !enGrupo.has(p.id) && (area === 'todas' || p.area === area) && (etapa === 'todas' || p.etapa === etapa))
   const chipsArea = areas.length > 1 ? `<div class="chips fr-areas">${areas.map((a) => `<button class="chip ${a.id === area ? 'on' : ''}" data-fr-area="${a.id}" title="${esc(a.cubre)}">${esc(a.nombre)} <small>${a.abiertas}${a.altas ? ` · ${a.altas} alta${a.altas === 1 ? '' : 's'}` : ''}</small></button>`).join('')}<button class="chip ${area === 'todas' ? 'on' : ''}" data-fr-area="todas">Todas <small>${props.length}</small></button></div>` : ''
   const forjas = esMovil ? [] : d.forjas.filter(enDestino)
   const cerradas = (d.cerradas ?? []).filter(enDestino)
   const noSePuede = esMovil ? null : d.noSePuede
+  const descartadas = cerradas.filter((c) => c.estado === 'descartada')
+  const cuentaEtapa = (k) => (k === 'descartada' ? descartadas.length : props.filter((p) => p.etapa === k).length)
+  const chipsEtapa = `<div class="chips fr-etapas">${ETAPAS_FR.map(([k, n]) => `<button class="chip ${k === etapa ? 'on' : ''}" data-fr-etapa="${k}">${n} <small>${cuentaEtapa(k)}</small></button>`).join('')}<button class="chip ${etapa === 'todas' ? 'on' : ''}" data-fr-etapa="todas">Todas</button></div>`
+  const modulos = d.modulos ?? []
+  const modDe = (id) => modulos.find((m) => m.id === id) ?? { id, nombre: id, aqui: true }
+  const vistaForja = frVista === 'forja'
+  const enCurso = d.forjas.filter((f) => ['haciendo', 'lista'].includes(f.estado)).length
+  const vistas = $('#fr-vistas')
+  if (vistas) {
+    vistas.innerHTML = [['fragua', 'Fragua', props.length], ['forja', 'Forja', enCurso]].map(([k, n, c]) => `<button role="tab" data-fr-vista="${k}" aria-selected="${frVista === k}">${n}${c ? ` <small class="tenue">${c}</small>` : ''}</button>`).join('')
+    $$('[data-fr-vista]', vistas).forEach((b) => (b.onclick = () => { frVista = b.dataset.frVista; refrescarFragua() }))
+  }
+  for (const [sel, ver] of [['#fr-pedir', !vistaForja], ['#fr-destinos', !vistaForja], ['.pasos', vistaForja]]) { const el = $(sel); if (el) el.hidden = !ver }
   // Dónde está lo forjado de cada una (Fragua #209): en rama, aplicada en la nube, descartada… y si lleva una semana esperando.
   const lineaForja = (f) => f ? `<p class="tenue chico fr-estado">⚒ Forja #${f.id}: ${esc(f.texto)}${f.archivos ? ` · ${f.archivos} archivos` : ''}${f.viejo ? ` · <b class="fr-viejo">hace ${f.dias} días sin aplicar</b>` : ''} <button class="btn btn-chico" data-ver="${f.id}">Ver</button>${f.enlace ? ` <a href="${esc(f.enlace)}" target="_blank" rel="noopener">diff ↗</a>` : ''}</p>` : ''
   const tarjeta = (p) => `
         <article class="tarjeta" data-prop="${p.id}">
-          <div class="tarjeta-cab">#${p.id}<button class="chip" data-fr-cambiar-area title="Cambiar de categoría (queda registro de la anterior)">${esc((d.areas ?? []).find((a) => a.id === p.area)?.nombre ?? p.area ?? 'sin categoría')}</button>${p.prioridad ? `<span class="estado-chip ${p.prioridad === 'alta' ? 'vivo' : ''}">${esc(p.prioridad)}</span>` : ''}${p.origen === 'bloqueos' ? '<span class="chip" title="La armó sola el vigía de bloqueos">vigía</span>' : ''}</div>
+          <div class="tarjeta-cab">#${p.id}<button class="chip" data-fr-cambiar-area title="Cambiar de categoría (queda registro de la anterior)">${esc((d.areas ?? []).find((a) => a.id === p.area)?.nombre ?? p.area ?? 'sin categoría')}</button>${p.prioridad ? `<span class="estado-chip ${p.prioridad === 'alta' ? 'vivo' : ''}">${esc(p.prioridad)}</span>` : ''}${p.origen === 'bloqueos' ? '<span class="chip" title="La armó sola el vigía de bloqueos">vigía</span>' : ''}${p.etapa && p.etapa !== 'abierta' ? `<span class="estado-chip ${p.etapa === 'aceptada' ? 'ok' : ''}">${esc(p.etapa)}</span>` : ''}<button class="chip" data-fr-modulo title="Módulo (en qué repo va el cambio)">${esc(modDe(p.modulo).nombre)}</button></div>
           <h4>${esc(p.titulo)}</h4>
           ${lineaForja(p.forja)}
           ${p.nota ? `<p class="tenue chico">◐ ${esc(p.nota)}</p>` : ''}
           ${p.enCola ? `<p class="tenue chico">⏳ En cola desde ${fecha(p.enCola)}: ${d.porNoche > 0 ? 'se forja sola cuando vuelva el token' : 'en pausa: se forja cuando usted la mande'}. <button class="btn btn-chico" data-sacar-cola>Sacar de la cola</button></p>` : ''}
           ${p.detalle ? `<p class="recorte" title="Tocá para ver todo">${esc(p.detalle)}</p>` : ''}
-          <div class="tarjeta-pie">${noSePuede || esMovil ? '<button class="btn btn-chico btn-primario" data-copiar title="Copia la propuesta como pedido, para pegarla en Claude Code">Copiar para Claude Code</button>' : `<button class="btn btn-chico btn-primario" data-forjar ${haciendo && !vencido ? 'disabled title="Hay una forja en curso"' : tk.aviso ? `title="${esc(tk.aviso)}"` : ''}>${vencido ? '⏳ A la cola' : '⚒ Forjar'}</button>`}<span class="espacio"></span><button class="btn btn-chico" data-fr-seccion title="Pasar a otra sección (Web, Móvil, Mastropiero)">⇄</button><button class="btn btn-chico" data-mover title="No es de Deprocast: pasala a un encargo, una idea o un proyecto">Mover a…</button><button class="btn btn-chico" data-hecha title="Ya se resolvió por otro lado: queda como forjada">✓ Ya está</button><button class="btn btn-chico" data-descartar title="Descartar la propuesta">Descartar</button></div>
+          <div class="tarjeta-pie">${noSePuede || esMovil || !modDe(p.modulo).aqui ? '<button class="btn btn-chico btn-primario" data-copiar title="Copia la propuesta como pedido, para pegarla en Claude Code">Copiar para Claude Code</button>' : `<button class="btn btn-chico btn-primario" data-forjar ${haciendo && !vencido ? 'disabled title="Hay una forja en curso"' : tk.aviso ? `title="${esc(tk.aviso)}"` : ''}>${vencido ? '⏳ A la cola' : '⚒ A la Forja'}</button>`}<span class="espacio"></span><button class="btn btn-chico" data-fr-seccion title="Pasar a otra sección (Web, Móvil, Mastropiero)">⇄</button><button class="btn btn-chico" data-mover title="No es de Deprocast: pasala a un encargo, una idea o un proyecto">Mover a…</button><button class="btn btn-chico" data-hecha title="Ya se resolvió por otro lado: queda como forjada">✓ Ya está</button><button class="btn btn-chico" data-descartar title="Descartar la propuesta">Descartar</button></div>
         </article>`
   const cierre = (c) => c.cerradaPor === 'commit' && c.cierre
     ? `<span class="chip" title="Cerrada sola porque el commit la nombra">por commit</span> ${c.cierre.url ? `<a href="${esc(c.cierre.url)}" target="_blank" rel="noopener"><code>${esc(c.cierre.sha.slice(0, 7))}</code> ↗</a>` : `<code>${esc(c.cierre.sha.slice(0, 7))}</code>`} <small class="tenue">${esc(c.cierre.autor)} · ${esc(String(c.cierre.fecha).slice(0, 10))}</small>`
     : c.cerradaPor === 'grupo' ? `<span class="chip">cubierta por #${c.cubiertaPor}</span>`
     : c.cerradaPor === 'forja' ? '<span class="chip">por su forja</span>' : '<span class="chip">a mano</span>'
-  cont.innerHTML = `${noSePuede ? `<p class="aviso">${esc(noSePuede)}</p>` : ''}
+  const htmlFragua = `${noSePuede ? `<p class="aviso">${esc(noSePuede)}</p>` : ''}
     ${tk.aviso && !esMovil ? `<div class="aviso"><b>⚠ ${esc(tk.aviso)}</b>${tk.enCola ? ` · ${tk.enCola} en cola` : ''}${tk.pasos ? `<details><summary class="tenue">Cómo renovarlo</summary><p class="chico">${esc(tk.pasos)}</p></details>` : ''}</div>` : ''}
     ${grupos.length ? `<section class="seccion">
       <div class="seccion-cab"><h3>Misma causa · ${grupos.length} ${grupos.length === 1 ? 'grupo' : 'grupos'}</h3><span class="tenue">Propuestas que son el mismo problema con otro nombre: se arreglan una vez. Forjar el grupo escribe el arreglo común; al aplicarse, las otras quedan cubiertas.</span></div>
@@ -147,9 +168,10 @@ async function refrescarFragua() {
       </div>`).join('')}
     </section>` : ''}
     <section class="seccion">
-      ${chipsArea}
+      ${chipsEtapa}${chipsArea}
       <div class="seccion-cab"><h3>Propuestas abiertas · ${area === 'todas' ? props.length : `${sueltas.length} de ${props.length}`}</h3>${props.length ? `<button class="btn btn-chico btn-primario" data-fr-copiar-todo title="Copia todas las propuestas abiertas, de todas las categorías (título, categoría, prioridad y detalle), para pegarlas en el chat o en Claude Code">📋 Copiar todo</button>` : ''}<span class="tenue">Las deja Mastropiero cuando ve algo para mejorar (o se las pedís en el chat). Forjar una la convierte en un cambio para revisar. Un commit que dice «Fragua #N» la cierra sola.</span></div>
-      ${sueltas.length ? `<div class="tarjetas">${sueltas.map(tarjeta).join('')}</div>` : props.length ? '<p class="tenue">Nada abierto en esta categoría.</p>' : '<p class="vacio">No hay propuestas abiertas. Pedí una mejora arriba o contale al chat qué cambiarías.</p>'}
+      ${etapa === 'descartada' ? (descartadas.map((c) => `<div class="forja-fila" data-cerrada="${c.id}"><span class="num">#${c.id}</span><span class="que"><b title="${esc(c.titulo)}">${esc(c.titulo)}</b><small>${fecha(c.resueltaEn)}</small></span><span></span><span></span></div>`).join('') || '<p class="tenue">Nada.</p>')
+        : sueltas.length ? `<div class="tarjetas">${sueltas.map(tarjeta).join('')}</div>` : props.length ? '<p class="tenue">Nada en este filtro.</p>' : '<p class="vacio">No hay propuestas abiertas. Pedí una mejora arriba o contale al chat qué cambiarías.</p>'}
     </section>
     ${cerradas.length ? `<section class="seccion"><details>
       <summary><h3 class="en-linea">Cerradas en las últimas dos semanas · ${cerradas.length}</h3> <span class="tenue">las que cerró un commit se pueden reabrir</span></summary>
@@ -159,23 +181,35 @@ async function refrescarFragua() {
         <span>${cierre(c)}</span>
         ${c.cerradaPor === 'commit' || c.cerradaPor === 'grupo' ? '<button class="btn btn-chico" data-reabrir title="No era el commit que correspondía: vuelve a abierta">Reabrir</button>' : '<span></span>'}
       </div>`).join('')}
-    </details></section>` : ''}
-    ${esMovil ? '' : `<section class="seccion">
-      <div class="seccion-cab"><h3>Forjas</h3><span class="tenue">${d.rama ? `Se aplican sobre la rama <code>${esc(d.rama)}</code>.` : ''}</span></div>
-      ${forjas.map((f) => {
-        const [txt, clase] = ESTADO_FORJA[f.estado] ?? [f.estado, '']
-        const titulo = (f.pedido || '').split('\n')[0]
-        return `<div class="forja-fila">
+    </details></section>` : ''}`
+  // La Forja (Fragua #370 y #366): cada forja con su número, su módulo, su rama, el resultado y, si falló, por qué; juntas por módulo.
+  const filtroF = FILTROS_FORJA.find(([k]) => k === frForjaFiltro)
+  const todasF = d.forjas
+  const cuentaF = (estados) => todasF.filter((f) => estados.includes(f.estado)).length
+  const visibles = filtroF ? todasF.filter((f) => filtroF[2].includes(f.estado)) : todasF
+  const porModulo = [...modulos.map((m) => m.id), ...new Set(visibles.map((f) => f.modulo))].filter((m, i, xs) => xs.indexOf(m) === i).map((m) => ({ m: modDe(m), xs: visibles.filter((f) => (f.modulo ?? 'deprocastweb') === m) })).filter((g) => g.xs.length)
+  const filaForja = (f) => {
+    const [txt, clase] = ESTADO_FORJA[f.estado] ?? [f.estado, '']
+    const titulo = (f.pedido || '').split('\n')[0]
+    return `<div class="forja-fila">
           <span class="num">#${f.id}</span>
-          <span class="que"><b title="${esc(titulo)}">${esc(titulo)}</b><small>${fecha(f.creadaEn)}${f.real ? ` · ${esc(f.real.texto)}${f.real.viejo ? ` · <b>hace ${f.real.dias} días sin aplicar</b>` : ''}` : ''}${f.archivos?.length ? ` · ${f.archivos.map(esc).join(', ')}` : ''}${f.paso ? ` · <span class="pensando">${esc(f.paso)}…</span>` : ''}</small></span>
+          <span class="que"><b title="${esc(titulo)}">${esc(titulo)}</b><small>${f.propuestaId ? `propuesta #${f.propuestaId} · ` : ''}${fecha(f.creadaEn)}${f.rama && !f.real?.texto?.includes(f.rama) ? ` · <code>${esc(f.rama)}</code>` : ''}${f.real ? ` · ${esc(f.real.texto)}${f.real.viejo ? ` · <b>hace ${f.real.dias} días sin aplicar</b>` : ''}` : ''}${f.archivos?.length ? ` · ${f.archivos.length} archivo${f.archivos.length === 1 ? '' : 's'}` : ''}${f.paso ? ` · <span class="pensando">${esc(f.paso)}…</span>` : ''}</small>${f.motivo ? `<small class="fr-motivo">✕ ${esc(f.motivo)}</small>` : ''}</span>
           <span class="estado-chip ${clase}">${txt}</span>
           ${['lista', 'rota', 'fallo', 'aplicada', 'revertida'].includes(f.estado) ? `<button class="btn btn-chico" data-ver="${f.id}">Ver</button>` : '<span></span>'}
         </div>`
-      }).join('') || '<p class="vacio">Nada forjado todavía.</p>'}
-    </section>`}`
+  }
+  const htmlForja = `${noSePuede ? `<p class="aviso">${esc(noSePuede)}</p>` : ''}
+    <section class="seccion">
+      <div class="chips fr-etapas">${FILTROS_FORJA.map(([k, n, est]) => `<button class="chip ${frForjaFiltro === k ? 'on' : ''}" data-fr-forja="${k}">${n} <small>${cuentaF(est)}</small></button>`).join('')}<button class="chip ${filtroF ? '' : 'on'}" data-fr-forja="todas">Todas <small>${todasF.length}</small></button></div>
+      ${d.rama ? `<p class="tenue chico">Se aplican sobre <code>${esc(d.rama)}</code>.</p>` : ''}
+      ${porModulo.map((g) => `<div class="fr-modulo"><h3>${esc(g.m.nombre)} <small class="tenue">${g.xs.length}</small>${g.m.url ? ` <a class="chico" href="${esc(g.m.url)}" target="_blank" rel="noopener">${esc(g.m.repo)} ↗</a>` : ''}</h3>${g.xs.map(filaForja).join('')}</div>`).join('') || '<p class="vacio">Nada en este filtro.</p>'}
+    </section>`
+  cont.innerHTML = vistaForja ? htmlForja : htmlFragua
   $$('[data-fr-area]', cont).forEach((b) => (b.onclick = () => { frArea = b.dataset.frArea; refrescarFragua() }))
+  $$('[data-fr-etapa]', cont).forEach((b) => (b.onclick = () => { frEtapa = b.dataset.frEtapa; refrescarFragua() }))
+  $$('[data-fr-forja]', cont).forEach((b) => (b.onclick = () => { frForjaFiltro = b.dataset.frForja; refrescarFragua() }))
   const errores = $('#fr-errores')
-  if (errores) errores.hidden = esMovil
+  if (errores) errores.hidden = esMovil || vistaForja
   // Copiar todo: todas las abiertas (de todas las categorías, aunque haya una elegida), como texto para pegar en el chat o en Claude Code.
   const copiarTodo = $('[data-fr-copiar-todo]', cont)
   if (copiarTodo) copiarTodo.onclick = async () => {
@@ -221,6 +255,12 @@ Revisá si sigue vigente en el código, implementala con tests y poné «Fragua 
     if (seccion) seccion.onclick = () => {
       abrirModal(`<button class="btn btn-chico cerrar" data-cerrar>✕</button><h2>#${id} · ¿De qué sección es?</h2><div class="fr-areas-elegir">${(d.destinos ?? []).map((x) => `<button class="btn ${x.id === destino ? 'on' : ''}" data-s="${x.id}"><b>${esc(x.nombre)}</b><small class="tenue">${esc(x.cubre)}</small></button>`).join('')}</div>`)
       $$('#modal [data-s]').forEach((b) => (b.onclick = async () => { try { await api(`/propuestas/${id}/destino`, { destino: b.dataset.s }); cerrarModal(); toast(`#${id} → ${esc(b.querySelector('b').textContent)}`, 'suave'); refrescarFragua() } catch (e) { error(e) } }))
+    }
+    const mod = $('[data-fr-modulo]', el)
+    if (mod) mod.onclick = () => {
+      const actual = d.propuestas.find((x) => x.id === id)?.modulo
+      abrirModal(`<button class="btn btn-chico cerrar" data-cerrar>✕</button><h2>#${id} · ¿A qué módulo va?</h2><div class="fr-areas-elegir">${modulos.map((m) => `<button class="btn ${m.id === actual ? 'on' : ''}" data-m="${m.id}"><b>${esc(m.nombre)}</b><small class="tenue">${m.aqui ? 'se forja acá' : esc(m.repo || 'su repo')}</small></button>`).join('')}</div>`)
+      $$('#modal [data-m]').forEach((b) => (b.onclick = async () => { try { await api(`/propuestas/${id}/modulo`, { modulo: b.dataset.m }); cerrarModal(); refrescarFragua() } catch (e) { error(e) } }))
     }
     const sacar = $('[data-sacar-cola]', el)
     if (sacar) sacar.onclick = async () => { try { await api(`/propuestas/${id}/cola`, {}); refrescarFragua() } catch (e) { error(e) } }

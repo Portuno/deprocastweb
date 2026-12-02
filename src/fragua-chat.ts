@@ -70,7 +70,7 @@ export async function porQueNoDesdeElChat(db: Db, propuestaId: number | null): P
   const motivo = porQueNoSePuedeForjar()
   if (motivo) return motivo
   const { noSeForjaPropuesta } = await import('./fragua-destinos.ts')
-  const otroRepo = noSeForjaPropuesta(db, propuestaId)
+  const otroRepo = noSeForjaPropuesta(db, propuestaId) ?? (await import('./fragua-modulos.ts')).noSeForjaPorModulo(db, propuestaId)
   if (otroRepo) return otroRepo
   const { estadoToken } = await import('./fragua-token.ts')
   const tk = estadoToken(db)

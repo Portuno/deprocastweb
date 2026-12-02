@@ -3476,6 +3476,12 @@ i.esq-pin.propuesto { border: 1px dashed var(--acento); }
 
 /* La Fragua: las seis categorías fijas (propuesta 258). */
 .fr-areas { margin: 4px 0 10px; }
+.fr-vistas { padding: 0; margin: 4px 0 12px; background: none; }
+.fr-etapas { margin: 0 0 10px; }
+.pasos[hidden], .fr-destinos[hidden], .seccion[hidden] { display: none; }
+.fr-modulo + .fr-modulo { margin-top: 14px; }
+.fr-modulo h3 { font-size: var(--t-3); text-transform: uppercase; letter-spacing: .05em; color: var(--tenue); margin: 0 0 6px; }
+.fr-motivo { display: block; color: var(--malo, #d27272); font-size: var(--t-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fr-copia { max-height: 60vh; overflow: auto; white-space: pre-wrap; user-select: all; font-size: var(--t-3); }
 .fr-areas-elegir { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 8px; }
 .fr-areas-elegir .btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; height: auto; padding: 8px 10px; white-space: normal; }

@@ -2556,6 +2556,7 @@ const COLUMNAS_NUEVAS: Record<string, [string, string][]> = {
   ],
   propuestas: [
     ['origen', 'TEXT'], // chat | autocritica | bloqueos
+    ['modulo', 'TEXT'], // Fragua #366: a qué módulo va (deprocastweb, mastropiero, chwit…); sin elegir, sale del título
     // Cómo se cerró (Fragua #211): mano | commit | forja | grupo, y el commit que la cerró (sha, link, autor, fecha) con
     // el historial de los que la nombraron; los shas que él deshizo no vuelven a cerrarla.
     ['cerrada_por', 'TEXT'],

@@ -14,6 +14,7 @@ import { fijarAjuste, type Db } from './db.ts'
 import { pedirJson } from './modelo.ts'
 import { abrirPullRequest, borrarCopia, cerrarPullRequest, diffDe, githubDisponible, mergearPullRequest, prepararCopia, correrNode, pruebaDeHumo, revertirEnMain } from './fragua-nube.ts'
 import { destinoDeFila, porQueNoSeForjaDestino } from './fragua-destinos.ts'
+import { moduloDeFila, porQueNoSeForjaModulo } from './fragua-modulos.ts'
 
 export type Forja = {
   id: number
@@ -262,7 +263,7 @@ export async function forjarMejora(db: Db, p: { propuestaId?: number | null; ped
   const prop = p.propuestaId ? db.prepare('SELECT * FROM propuestas WHERE id = ?').get(p.propuestaId) as any : null
   if (p.propuestaId && !prop) throw new Error(`No existe la propuesta ${p.propuestaId}`)
   // Las del teléfono viven en otro repo: la copia de acá no lleva ese código (2/12/2026).
-  const noVa = prop ? porQueNoSeForjaDestino(destinoDeFila(prop)) : null
+  const noVa = prop ? porQueNoSeForjaDestino(destinoDeFila(prop)) ?? porQueNoSeForjaModulo(db, moduloDeFila(prop)) : null
   if (noVa) throw new Error(noVa)
   // Un grupo (Fragua #208): la principal y las que comparten su causa, en un solo pedido; el arreglo común, una vez.
   const otras = prop ? (p.cubre ?? []).filter((x) => x !== prop.id).map((x) => db.prepare(`SELECT id, titulo, detalle FROM propuestas WHERE id = ? AND estado = 'abierta'`).get(x) as { id: number; titulo: string; detalle: string } | undefined).filter((x): x is { id: number; titulo: string; detalle: string } => !!x) : []
