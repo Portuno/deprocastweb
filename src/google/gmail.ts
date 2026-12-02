@@ -265,8 +265,10 @@ export async function crearBorrador(db: Db, d: { para?: string; asunto?: string;
   let enRespuestaA: string | null = null
   if (d.responderA) {
     const o = await leerMail(db, d.responderA)
-    const r = db.prepare('SELECT mensaje_id FROM correos WHERE id = ?').get(d.responderA) as { mensaje_id: string | null } | undefined
-    hilo = o.hilo
+    // El id del hilo, de la base (Fragua #341): desde #317 leerMail trae en «hilo» los mensajes del hilo (un arreglo) cuando
+    // tiene más de uno, y ese arreglo viajaba como threadId (Gmail: 400 «thread_id_alternative … Starting an object»).
+    const r = db.prepare('SELECT mensaje_id, hilo FROM correos WHERE id = ?').get(d.responderA) as { mensaje_id: string | null; hilo: string | null } | undefined
+    hilo = r?.hilo ?? (typeof o.hilo === 'string' ? o.hilo : undefined)
     enRespuestaA = r?.mensaje_id ?? null
     para ||= o.de
     asunto ||= /^re:/i.test(o.asunto) ? o.asunto : `Re: ${o.asunto}`

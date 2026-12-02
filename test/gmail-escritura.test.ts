@@ -107,3 +107,21 @@ test('Fragua #337: archivar, marcar leído y etiquetar en Gmail; las reglas con 
   // El encargo «Archivar o marcar como leído» trae las herramientas de correo.
   assert.ok(gruposDelMensaje('Archivar o marcar como leído lo que no importa').includes('correo'))
 })
+
+test('Fragua #341: responder en un hilo de varios mails manda el id del hilo (texto), no los mensajes del hilo', async () => {
+  const db = conectado()
+  let borrador: any = null
+  _probarGoogle((async (u: string, init: RequestInit = {}) => {
+    const url = String(u)
+    if (url.includes('oauth2.googleapis.com/token')) return json({ access_token: 'a', expires_in: 3600 })
+    if (url.endsWith('/drafts')) { borrador = JSON.parse(String(init.body)); return json({ id: 'd1', message: { id: 'm9' } }) }
+    return json({ error: { message: `no simulado: ${url}` } }, 500)
+  }) as typeof fetch)
+  const ins = db.prepare(`INSERT INTO correos (id, hilo, de, para, asunto, fecha, etiquetas, extracto, cuerpo, leido, suyo, ruido) VALUES (?, 'hilo-1', ?, 'yo@ejemplo.com', 'Entradas', ?, 'INBOX', '', 'hola', 1, ?, 0)`)
+  ins.run('a1', 'Sala <sala@ejemplo.com>', Date.now() - 7_200_000, 0)
+  ins.run('a2', 'yo@ejemplo.com', Date.now() - 3_600_000, 1)
+  ins.run('a3', 'Sala <sala@ejemplo.com>', Date.now() - 600_000, 0)
+  const r = await crearBorrador(db, { responderA: 'a3', cuerpo: 'Perfecto, gracias.' })
+  assert.equal(borrador.message.threadId, 'hilo-1')
+  assert.equal(r.asunto, 'Re: Entradas')
+})
