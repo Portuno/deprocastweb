@@ -869,7 +869,7 @@ function modalAjustesHoy() {
     <div class="form-ing"><label class="campo">Primarias por semana<input id="aj-prim" type="number" min="1" max="12" value="${esc(hoyDatos.ajustes.primarias_semana ?? 6)}"></label>
       <label class="campo">Tope diario de lo que corre solo (tokens, 0 = sin tope)<input id="aj-tope" type="number" min="0" step="500000" value="${esc(hoyDatos.ajustes.tokens_dia_max ?? 0)}"></label>
       <label class="campo">Runs: foco y descanso (minutos, «90/20»; 0 = sin ciclos)<input id="aj-ciclo" value="${esc(hoyDatos.ajustes.ciclo_bandas ?? '90/20')}" placeholder="90/20"></label>
-      <label class="campo">La Fragua forja por noche (propuestas, 0 = ninguna)<input id="aj-fragua" type="number" min="0" max="10" value="${esc(hoyDatos.ajustes.fragua_por_noche ?? 3)}"></label>
+      <label class="campo">La Fragua forja por noche (propuestas, 0 = ninguna)<input id="aj-fragua" type="number" min="0" max="10" value="${esc(hoyDatos.ajustes.fragua_por_noche ?? 0)}"></label>
       <label class="fila g-2"><input type="checkbox" id="aj-directo" ${hoyDatos.ajustes.directo_auto !== '0' ? 'checked' : ''}> Del Directo, las ideas y lo que miraste entran solas (tareas, personas y conexiones esperan tu ok)</label>
       <label class="campo">Mastropiero piensa solo cada (horas, 0 = nunca)<input id="aj-pensar" type="number" min="0" max="24" value="${esc(hoyDatos.ajustes.pensar_cada_horas ?? 3)}"></label>
       <label class="campo">Tu horario fijo (las runs no ponen nada encima; vacío = sin horario)<input id="aj-horario" placeholder="L-J 08:30-17:30 Trabajo; V 08:30-14:30 Trabajo" value="${esc(hoyDatos.ajustes.horario_fijo ?? '')}"></label></div>

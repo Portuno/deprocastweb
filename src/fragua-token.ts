@@ -82,6 +82,8 @@ export function sacarDeCola(db: Db, propuestaId: number) {
 export async function forjarCola(db: Db, forjar: (propuestaId: number) => Promise<unknown>, ahora = Date.now()): Promise<number | null> {
   const e = estadoToken(db, ahora)
   if (!e.hay || e.vencido) return null
+  // Fragua #361: con la forja sola apagada, la cola queda en pausa hasta que él la mire (no se descarta).
+  if (!(Number((db.prepare(`SELECT valor FROM ajustes WHERE clave = 'fragua_por_noche'`).get() as { valor: string } | undefined)?.valor ?? 0) > 0)) return null
   if (db.prepare(`SELECT 1 FROM fragua WHERE estado = 'haciendo'`).get()) return null
   const p = db.prepare(`SELECT id FROM propuestas WHERE en_cola IS NOT NULL AND estado = 'abierta' ORDER BY en_cola LIMIT 1`).get() as { id: number } | undefined
   if (!p) return null

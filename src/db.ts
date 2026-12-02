@@ -2651,7 +2651,7 @@ const AJUSTES_SISTEMA: Record<string, string> = {
   directo_auto: '1', // del Directo, las ideas y lo que miró entran solas (tareas, personas y conexiones esperan su ok); 0 = todo espera
   apps_estimulo: 'instagram, tiktok, shorts, reels, x.com, twitter, facebook, reddit, twitch', // foco: lo de alto estímulo (editable)
   ciclo_bandas: '90/20', // runs: minutos de foco seguidos y de descanso lejos de la pantalla; 0 = sin ciclos
-  fragua_por_noche: '3', // cuántas propuestas forja la rutina «fragua» por noche; 0 = ninguna
+  fragua_por_noche: '0', // cuántas propuestas forja sola por noche (y si la cola del token se forja sola); 0 = solo cuando él lo pide (Fragua #361)
   lectura_obras: '10', // cuántas obras de la Librería expande la lectura nocturna
   ayudantes_auto: '1', // cada primaria aceptada sin ayudante recibe uno solo; 0 = los suma él
   salud_kcal_dia: '', // metas de salud; vacío = sin meta
@@ -2787,6 +2787,11 @@ export function migrar(db: Db) {
   if (!db.prepare(`SELECT 1 FROM ajustes WHERE clave = 'sin_tope_v1'`).get()) {
     db.prepare(`UPDATE ajustes SET valor = '0' WHERE clave = 'tokens_dia_max'`).run()
     db.prepare(`INSERT OR REPLACE INTO ajustes (clave, valor) VALUES ('sin_tope_v1', '1')`).run()
+  }
+  // 2/12/2026 (Fragua #361): La Fragua no forja sola de noche. Una sola vez se apaga; si la prende en La Fragua, queda.
+  if (!db.prepare(`SELECT 1 FROM ajustes WHERE clave = 'fragua_sola_v1'`).get()) {
+    db.prepare(`UPDATE ajustes SET valor = '0' WHERE clave = 'fragua_por_noche'`).run()
+    db.prepare(`INSERT OR REPLACE INTO ajustes (clave, valor) VALUES ('fragua_sola_v1', '1')`).run()
   }
   // Personas v2: la cercanía vieja (1–5) pasa a nivel de contacto (1–12), una sola vez.
   if (!db.prepare(`SELECT 1 FROM ajustes WHERE clave = 'personas_v2'`).get()) {

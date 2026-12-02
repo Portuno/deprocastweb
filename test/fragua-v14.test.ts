@@ -136,6 +136,10 @@ test('#215: con el token vencido la propuesta queda en cola, y se forja sola cua
     assert.equal(await forjarCola(db, async (id) => { forjadas.push(id) }), null, 'vencido: no forja')
     sacarDeCola(db, b)
     _probarVencimiento({ vence: Date.now() + 90 * DIA, vencido: false })
+    // Fragua #361: con la forja sola apagada (de entrada), la cola queda en pausa; prendida, se forja.
+    assert.equal(await forjarCola(db, async (id) => { forjadas.push(id) }), null, 'apagada: la cola espera')
+    assert.equal(estadoToken(db).enCola, 1)
+    db.prepare(`UPDATE ajustes SET valor = '3' WHERE clave = 'fragua_por_noche'`).run()
     assert.equal(await forjarCola(db, async (id) => { forjadas.push(id) }), a)
     assert.deepEqual(forjadas, [a])
     assert.equal(leer(db, a).en_cola, null)

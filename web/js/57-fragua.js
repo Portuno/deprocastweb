@@ -20,7 +20,7 @@ function montarFragua(seccion) {
     <form class="seccion" id="fr-pedir">
       <h3>Pedir una mejora</h3>
       <textarea name="pedido" rows="2" placeholder="Qué querés que cambie, con el detalle que tengas («que en la Criba la tecla d también descarte»). O forjá una de las propuestas de abajo." class="w-full"></textarea>
-      <div class="fila mt-2"><span class="tenue" style="flex:1;font-size:12.5px">Mejor si es algo concreto y chico: un cambio por forja.</span><button class="btn btn-primario" id="fr-pedir-btn">⚒ Forjar</button></div>
+      <div class="fila mt-2"><span class="tenue" style="flex:1;font-size:12.5px">Mejor si es algo concreto y chico: un cambio por forja.</span><button class="btn btn-chico" id="fr-noche" type="button" title="Forjar sola de noche (y la cola cuando vuelve el token)">De noche: …</button><button class="btn btn-primario" id="fr-pedir-btn">⚒ Forjar</button></div>
     </form>
     <div id="fr-cuerpo"></div>
     <div id="fr-errores"></div>`
@@ -89,6 +89,15 @@ async function refrescarFragua() {
   if (!cont) return
   let d
   try { d = await api('/fragua') } catch (e) { return error(e) }
+  // Fragua #361: forja sola de noche, prendida o apagada (apagada: solo cuando usted la pide).
+  const noche = $('#fr-noche')
+  if (noche) {
+    noche.textContent = d.porNoche > 0 ? 'De noche: sí' : 'De noche: no'
+    noche.classList.toggle('on', d.porNoche > 0)
+    noche.onclick = async () => {
+      try { await api('/ajustes', { fragua_por_noche: d.porNoche > 0 ? '0' : '3' }); refrescarFragua() } catch (e) { error(e) }
+    }
+  }
   const haciendo = d.forjas.some((f) => f.estado === 'haciendo')
   const fecha = (ms) => new Date(ms).toLocaleString('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const tk = d.token ?? {}
@@ -120,7 +129,7 @@ async function refrescarFragua() {
           <h4>${esc(p.titulo)}</h4>
           ${lineaForja(p.forja)}
           ${p.nota ? `<p class="tenue chico">◐ ${esc(p.nota)}</p>` : ''}
-          ${p.enCola ? `<p class="tenue chico">⏳ En cola desde ${fecha(p.enCola)}: se forja sola cuando vuelva el token. <button class="btn btn-chico" data-sacar-cola>Sacar de la cola</button></p>` : ''}
+          ${p.enCola ? `<p class="tenue chico">⏳ En cola desde ${fecha(p.enCola)}: ${d.porNoche > 0 ? 'se forja sola cuando vuelva el token' : 'en pausa: se forja cuando usted la mande'}. <button class="btn btn-chico" data-sacar-cola>Sacar de la cola</button></p>` : ''}
           ${p.detalle ? `<p class="recorte" title="Tocá para ver todo">${esc(p.detalle)}</p>` : ''}
           <div class="tarjeta-pie">${noSePuede || esMovil ? '<button class="btn btn-chico btn-primario" data-copiar title="Copia la propuesta como pedido, para pegarla en Claude Code">Copiar para Claude Code</button>' : `<button class="btn btn-chico btn-primario" data-forjar ${haciendo && !vencido ? 'disabled title="Hay una forja en curso"' : tk.aviso ? `title="${esc(tk.aviso)}"` : ''}>${vencido ? '⏳ A la cola' : '⚒ Forjar'}</button>`}<span class="espacio"></span><button class="btn btn-chico" data-fr-seccion title="Pasar a otra sección (Web, Móvil, Mastropiero)">⇄</button><button class="btn btn-chico" data-mover title="No es de Deprocast: pasala a un encargo, una idea o un proyecto">Mover a…</button><button class="btn btn-chico" data-hecha title="Ya se resolvió por otro lado: queda como forjada">✓ Ya está</button><button class="btn btn-chico" data-descartar title="Descartar la propuesta">Descartar</button></div>
         </article>`
