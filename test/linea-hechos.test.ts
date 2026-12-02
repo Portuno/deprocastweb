@@ -23,4 +23,7 @@ test('Fragua #363: el mismo hecho con variantes del título es uno; si se movió
   assert.ok(g.some((x) => x.titulo === 'Reunión con el equipo de sonido'), 'otro hecho del mismo día queda')
   assert.ok(!g.some((x) => /Londres/.test(x.titulo)), 'el plan archivado se va con sus variantes')
   assert.ok(!mismoHecho(nucleo('Reunión con el equipo de sonido'), nucleo('Estreno de El Fotógrapher')))
+  // Lo que ya pasó no se mueve: la misma reunión dos días son dos.
+  const pasadas = agruparEventos([{ ...ev(8, '2026-11-13', 'Reunión de sonido', 1), tipo: 'pasado' }, { ...ev(9, '2026-11-14', 'Reunión de sonido', 2), tipo: 'pasado' }])
+  assert.equal(pasadas.length, 2)
 })

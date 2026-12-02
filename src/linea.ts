@@ -112,18 +112,19 @@ export function mismoHecho(a: Set<string>, b: Set<string>): boolean {
 const CORRIMIENTO_DIAS = 21
 const diasEntre = (a: string, b: string) => Math.abs(Date.parse(`${a.slice(0, 10).padEnd(10, '-01').slice(0, 10)}T12:00:00`) - Date.parse(`${b.slice(0, 10).padEnd(10, '-01').slice(0, 10)}T12:00:00`)) / 86_400_000
 
-type Agrupable = { id: number; fecha: string; titulo: string; hora?: string | null; lugar?: string | null; piezaId?: number; pieza_id?: number; estado?: string; creadoEn?: number; creado_en?: number }
+type Agrupable = { id: number; fecha: string; titulo: string; hora?: string | null; lugar?: string | null; piezaId?: number; pieza_id?: number; estado?: string; tipo?: string; creadoEn?: number; creado_en?: number }
 
 /**
  * Los eventos repetidos, juntos (Fragua #280 y #363): el mismo hecho salía decenas de veces con variantes del título
  * (más de 90 el 12/12) y se comía el día.
  * - Un grupo por hecho y fecha: títulos que comparten la mayor parte de sus palabras son el mismo hecho.
- * - Si el mismo hecho aparece en otra fecha cercana, vale la última mención (la corrección: el estreno pasó del 12 al
- *   13): la fecha vieja deja de mostrarse y el grupo dice de qué fecha se movió.
+ * - Si lo planeado (no lo que ya pasó: una reunión del 13 y otra del 14 son dos) aparece en otra fecha cercana con una
+ *   mención más nueva, vale esa (la corrección: el estreno pasó del 12 al 13): la fecha vieja deja de mostrarse y el
+ *   grupo dice de qué fecha se movió.
  * - Un grupo con algo archivado (descartado) se va entero: archivar un plan descartado lo saca con todas sus variantes.
  */
 export function agruparEventos<T extends Agrupable>(xs: T[]): (T & { menciones: number; piezas: number[]; ids: number[]; antes?: string[] })[] {
-  type G = T & { menciones: number; piezas: number[]; ids: number[]; antes?: string[]; _n: Set<string>; _ultimo: number; _archivado: boolean }
+  type G = T & { menciones: number; piezas: number[]; ids: number[]; antes?: string[]; _n: Set<string>; _ultimo: number; _archivado: boolean; _pasado: boolean }
   const grupos: G[] = []
   for (const e of xs) {
     const pieza = e.piezaId ?? e.pieza_id ?? null
@@ -132,7 +133,7 @@ export function agruparEventos<T extends Agrupable>(xs: T[]): (T & { menciones: 
     const creado = e.creadoEn ?? e.creado_en ?? 0
     const g = grupos.find((x) => x.fecha === e.fecha && (clave(x.titulo) === k || mismoHecho(x._n, n)))
     if (!g) {
-      grupos.push({ ...e, menciones: 1, piezas: pieza != null ? [pieza] : [], ids: [e.id], _n: n, _ultimo: creado, _archivado: e.estado === 'descartado' })
+      grupos.push({ ...e, menciones: 1, piezas: pieza != null ? [pieza] : [], ids: [e.id], _n: n, _ultimo: creado, _archivado: e.estado === 'descartado', _pasado: e.tipo === 'pasado' || e.tipo === 'grabacion' })
       continue
     }
     g.menciones++
@@ -149,7 +150,7 @@ export function agruparEventos<T extends Agrupable>(xs: T[]): (T & { menciones: 
   for (const g of grupos) {
     if (fuera.has(g)) continue
     for (const o of grupos) {
-      if (o === g || fuera.has(o) || o.fecha === g.fecha || diasEntre(o.fecha, g.fecha) > CORRIMIENTO_DIAS || !mismoHecho(o._n, g._n)) continue
+      if (o === g || fuera.has(o) || o._pasado || g._pasado || o._ultimo === g._ultimo || o.fecha === g.fecha || diasEntre(o.fecha, g.fecha) > CORRIMIENTO_DIAS || !mismoHecho(o._n, g._n)) continue
       const [queda, va] = o._ultimo > g._ultimo ? [o, g] : [g, o]
       queda.menciones += va.menciones
       queda.ids.push(...va.ids)
@@ -160,7 +161,7 @@ export function agruparEventos<T extends Agrupable>(xs: T[]): (T & { menciones: 
       if (va === g) break
     }
   }
-  return grupos.filter((g) => !fuera.has(g) && !g._archivado).map(({ _n, _ultimo, _archivado, ...g }) => g as unknown as T & { menciones: number; piezas: number[]; ids: number[]; antes?: string[] })
+  return grupos.filter((g) => !fuera.has(g) && !g._archivado).map(({ _n, _ultimo, _archivado, _pasado, ...g }) => g as unknown as T & { menciones: number; piezas: number[]; ids: number[]; antes?: string[] })
 }
 
 /** Eventos por rango, persona, proyecto o lugar (una entidad), o tema; y las crónicas de los meses que tocan. */
