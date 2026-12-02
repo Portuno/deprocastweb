@@ -15,6 +15,7 @@ import { aContactar } from './personas.ts'
 import { alertasSalud } from './salud.ts'
 import { alertasReservas } from './reservas.ts'
 import { alertasMercados } from './mercados.ts'
+import { alertaCallada } from './avisos.ts'
 import { alertasExtracciones } from './extracciones.ts'
 
 /** marcas: claves que se anotan junto con esta (los ítems de un bloque, para contar cuántas veces se avisó cada uno). */
@@ -58,7 +59,8 @@ export function alertasPendientes(db: Db, ahora = Date.now()): Alerta[] {
   out.push(...alertasMercados(db, ahora))
   // Fragua #264: un cliente de extracción que lleva 10 días sin contestar.
   out.push(...alertasExtracciones(db, ahora))
-  return out.filter((a) => !db.prepare('SELECT 1 FROM alertas WHERE clave = ?').get(a.clave))
+  // Fragua #364: lo que él apagó (los mercados, por ejemplo) no sale.
+  return out.filter((a) => !db.prepare('SELECT 1 FROM alertas WHERE clave = ?').get(a.clave) && !alertaCallada(db, a.clave))
 }
 
 /**

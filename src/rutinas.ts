@@ -259,6 +259,7 @@ export const ACCIONES: Acciones = {
   /** A las 9 (Fragua #263): el informe de cada evento con mercados abiertos; sin mercados, nada. */
   async mercados(db, _fecha, ahora) {
     const m = await import('./mercados.ts')
+    m.cerrarSinMovimiento(db, ahora)
     const eventos = [...new Set(m.listarMercados(db).filter((x) => !x.cierra || x.cierra >= _fecha).map((x) => x.evento))]
     return eventos.length ? eventos.map((e) => m.informeMercados(db, e, ahora)).join('\n\n———\n\n') : null
   },
@@ -462,6 +463,8 @@ export async function correrRutinas(db: Db, ahora = Date.now(), acciones: Accion
       const mensaje = await enFondo(() => accion(db, hoy, ahora)).finally(() => fin?.())
       // Las del domingo van al informe semanal (si está prendido y todavía no salió), no sueltas a Hoy.
       const inf = mensaje ? await import('./informe.ts') : null
+      // Fragua #364: un tipo de aviso que él apagó corre igual, pero no se manda.
+      if (mensaje && (await import('./avisos.ts')).rutinaCallada(db, r.id)) { salida.push({ id: r.id, ok: true, mensaje: null }); continue }
       if (mensaje && inf!.vaAlInforme(db, r.id, hoy)) inf!.guardarAviso(db, r.id, mensaje, ahora)
       else if (mensaje) mensajeDeMastropiero(db, conversacionHoy(db).id, mensaje)
       salida.push({ id: r.id, ok: true, mensaje })

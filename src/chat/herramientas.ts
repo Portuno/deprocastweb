@@ -849,6 +849,16 @@ export const HERRAMIENTAS: Herramienta[] = [
     resumen: (a) => (a.que === 'armar' ? `armó un correo para ${recorte(String(a.cliente), 40)}` : a.que === 'del_dia' ? 'armó los correos del día' : 'marcó un correo'),
   },
   {
+    nombre: 'silenciar_aviso', familia: 'accion',
+    descripcion: 'Apaga (o vuelve a prender) un aviso automático: mercados (cuotas y encuestas), parte (el parte del día), monedero, radar, mano. Si te pide que no le mandes más algo de eso, apagalo con esto en el acto: anotarlo en la memoria NO lo apaga. Se apaga el envío, no la función (lo sigue pudiendo consultar). Sin tipo, dice cómo están.',
+    parametros: S({ tipo: str('Cuál', { enum: ['mercados', 'parte', 'monedero', 'radar', 'mano'] }), apagado: bool('true apaga (por defecto), false lo vuelve a prender') }),
+    ejecutar: async (a, { db }) => {
+      const av = await import('../avisos.ts')
+      return { avisos: a.tipo ? av.fijarAviso(db, String(a.tipo), a.apagado !== false) : av.estadoAvisos(db) }
+    },
+    resumen: (a) => (a.tipo ? `${a.apagado === false ? 'prendió' : 'apagó'} el aviso de ${a.tipo}` : 'miró los avisos'),
+  },
+  {
     nombre: 'ver_mercados', familia: 'lectura',
     descripcion: 'Encuestas y cuotas de un evento (una elección, un partido): por mercado (nunca mezclados), el consenso de las casas sin su margen, cuánto se movió, quién paga más, el margen de cada casa y las que se apartan del resto; y el promedio de las últimas 5 encuestas con su dispersión. Sin evento: los mercados abiertos. informe: true da el texto del día. Es información: no recomiendes apostar; apostar va por el Monedero con su tope.',
     parametros: S({ evento: str('El evento («29N»)'), mercado: str('Un mercado (nombre o id): su análisis completo'), informe: bool('true: el informe del día') }),
@@ -3237,7 +3247,7 @@ ${a.detalle ?? ''}`)
 export const NUCLEO = [
   'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_dia', 'ver_agenda', 'ver_linea', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
   'corregir_memoria', 'listar_entidades', 'ver_entidad', 'ver_misiones', 'crear_mision', 'actualizar_mision', 'anotar_side_quest', 'ver_run', 'traer_banda', 'preparar_run',
-  'marcar_mision', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
+  'marcar_mision', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'silenciar_aviso', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
 ]
 export const GRUPOS: Record<string, string[]> = {
   liga: ['ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],

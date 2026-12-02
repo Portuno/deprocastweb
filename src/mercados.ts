@@ -220,9 +220,25 @@ export function informeMercados(db: Db, evento: string, ahora = Date.now()): str
   return partes.join('\n\n')
 }
 
+/** Sin cuotas nuevas en tantos días, el evento ya pasó: dato muerto (Fragua #365). */
+export const DIAS_SIN_MOVIMIENTO = 4
+
+/**
+ * Cierra solos los mercados de un evento que ya pasó (Fragua #365): sin fecha de cierre y sin cuotas nuevas en
+ * DIAS_SIN_MOVIMIENTO días, quedan cerrados el día de su última cuota. Ni informe ni desvíos de un evento pasado.
+ */
+export function cerrarSinMovimiento(db: Db, ahora = Date.now()): number {
+  asegurar(db)
+  const limite = ahora - DIAS_SIN_MOVIMIENTO * 86_400_000
+  const xs = db.prepare(`SELECT m.id, MAX(c.en) AS ultima, m.creado_en FROM mercados m LEFT JOIN mercado_cuotas c ON c.mercado_id = m.id
+    WHERE m.cierra IS NULL AND m.resultado_final IS NULL GROUP BY m.id HAVING COALESCE(MAX(c.en), m.creado_en) < ?`).all(limite) as { id: number; ultima: number | null; creado_en: number }[]
+  for (const x of xs) db.prepare('UPDATE mercados SET cierra = ? WHERE id = ?').run(fechaLocal(x.ultima ?? x.creado_en), x.id)
+  return xs.length
+}
+
 /** Los desvíos de hoy (una alerta por casa, mercado y resultado al día), para Hoy. */
 export function alertasMercados(db: Db, ahora = Date.now()): { clave: string; texto: string }[] {
-  try { asegurar(db) } catch { return [] }
+  try { asegurar(db); cerrarSinMovimiento(db, ahora) } catch { return [] }
   const hoy = fechaLocal(ahora)
   const out: { clave: string; texto: string }[] = []
   for (const m of listarMercados(db)) {
