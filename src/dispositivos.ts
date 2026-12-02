@@ -172,21 +172,30 @@ export function soltarEnvio(db: Db, dispositivoId: number, clave: string) {
  * La marca de Hoy: cambia cuando cambia algo de lo que muestra el teléfono (un mensaje nuevo, lo que espera tu ok).
  * Barata, para preguntarla cada pocos segundos; el teléfono trae el paquete entero solo cuando cambió.
  */
-let bandejaCache: { en: number; total: number } | null = null
+let bandejaCache: { db: Db; en: number; total: number } | null = null
+/**
+ * Cuánto espera su ok, con 20 s de memoria (Fragua #358): armar la bandeja con decenas de miles de ítems trababa el
+ * servidor 1,5 a 2 s, y el teléfono la pedía entera en cada /hoy. La marca y el paquete usan el mismo número.
+ */
+export async function totalParaValidar(db: Db, ahora = Date.now()): Promise<number> {
+  if (!bandejaCache || bandejaCache.db !== db || ahora - bandejaCache.en > 20_000) bandejaCache = { db, en: ahora, total: (await import('./sombra.ts')).bandeja(db).total }
+  return bandejaCache.total
+}
+/** Al validar algo, el número se rehace en el próximo pedido. */
+export function olvidarTotalParaValidar() { bandejaCache = null }
+
 export async function marcaHoy(db: Db, ahora = Date.now()): Promise<{ marca: string; servidorEn: number }> {
   const { conversacionHoy } = await import('./chat/index.ts')
   const c = conversacionHoy(db)
   const ultimo = (db.prepare(`SELECT COALESCE(MAX(id), 0) AS n FROM mensajes WHERE conversacion_id = ?`).get(c.id) as { n: number }).n
-  if (!bandejaCache || ahora - bandejaCache.en > 20_000) bandejaCache = { en: ahora, total: (await import('./sombra.ts')).bandeja(db).total }
-  return { marca: `${c.id}:${ultimo}:${bandejaCache.total}`, servidorEn: ahora }
+  return { marca: `${c.id}:${ultimo}:${await totalParaValidar(db, ahora)}`, servidorEn: ahora }
 }
 
 export async function paqueteHoy(db: Db, o: { mensajes?: number } = {}) {
   const { conversacionHoy, ultimosMensajes } = await import('./chat/index.ts')
   const c = conversacionHoy(db)
-  const { bandeja } = await import('./sombra.ts')
   const ms = ultimosMensajes(db, c.id, o.mensajes ?? 30).mensajes
-  const paraValidar = bandeja(db).total
+  const paraValidar = await totalParaValidar(db)
   const ultimo = (db.prepare(`SELECT COALESCE(MAX(id), 0) AS n FROM mensajes WHERE conversacion_id = ?`).get(c.id) as { n: number }).n
   // servidorEn: con qué hora del servidor salió (el teléfono no pisa algo más nuevo con algo más viejo); marca: la de marcaHoy.
   // Mobile 1.2: la actividad del día (pasos, minutos caminando, km) para la tarjeta de Hoy.

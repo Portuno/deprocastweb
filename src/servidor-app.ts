@@ -3141,7 +3141,7 @@ deFondo(() => {
     void import('./youtube.ts').then((y) => {
       void y.trabajarYoutube(db).catch(() => {})
       // Cada 15 minutos: lo que esperaba una vía vuelve a probar, y los canales aprobados siguen a su ritmo.
-      setInterval(() => { y.reintentarConServicio(db); void y.trabajarYoutube(db).catch(() => {}) }, 15 * 60_000).unref()
+      setInterval(() => { const fin = marcar('youtube'); y.reintentarConServicio(db); void y.trabajarYoutube(db).catch(() => {}).finally(fin) }, 15 * 60_000).unref()
     })
   }
 })
@@ -3169,11 +3169,11 @@ deFondo(() => {
   }).catch((e) => console.error('  fragua token:', e instanceof Error ? e.message : e)).finally(fin) }
   setTimeout(token, 120_000).unref()
   setInterval(token, 3 * 3_600_000).unref()
-  setInterval(() => { void import('./autocritica.ts').then((a) => { const r = a.propuestaPorBloqueos(db); if (r?.nueva) console.log(`  ⚒ bloqueos → propuesta #${r.id}`) }).catch(() => {}) }, 60 * 60_000).unref()
+  setInterval(() => { const fin = marcar('autocritica-bloqueos'); void import('./autocritica.ts').then((a) => { const r = a.propuestaPorBloqueos(db); if (r?.nueva) console.log(`  ⚒ bloqueos → propuesta #${r.id}`) }).catch(() => {}).finally(fin) }, 60 * 60_000).unref()
 })
 deFondo(() => setInterval(() => { const fin = marcar('fragua-vigia'); void import('./fragua-nube.ts').then((f) => f.vigilarAprobadas(db, Date.now(), (t) => mensajeDeMastropiero(db, conversacionHoy(db).id, t, { canales: true }))).catch((e) => console.error('  fragua vigía:', e instanceof Error ? e.message : e)).finally(fin) }, 5 * 60_000).unref())
 // El rescate (plan v38, fase 6): cada hora se borran las copias del servidor ya procesadas y subidas al Drive.
-deFondo(() => { setInterval(() => void import('./rescate.ts').then((r) => r.limpiar(db)).catch(() => {}), 3_600_000).unref() })
+deFondo(() => { setInterval(() => { const fin = marcar('rescate'); void import('./rescate.ts').then((r) => r.limpiar(db)).catch(() => {}).finally(fin) }, 3_600_000).unref() })
 // Su feed (plan v38, fase 5): las fuentes se recolectan cada 6 horas (y al rato de arrancar).
 deFondo(() => {
   const recolectar = () => { const fin = marcar('feed'); void import('./feed.ts').then((f) => f.recolectar(db)).catch((e) => console.error('  feed:', e instanceof Error ? e.message : e)).finally(fin) }
@@ -3187,9 +3187,9 @@ void Promise.all([import('./calendario.ts'), import('./reservas.ts')]).then(([ca
 // Fragua #291: al arrancar, las claves foráneas candidatas con sus disparadores (arreglando lo ya roto según la regla de
 // cada una), y después lo que quede roto en las claves de siempre, sin borrar nada.
 // El vigía: cada 15 minutos mira si algo se rompió y lo avisa por WhatsApp (una vez cada 12 h por problema). Solo el dueño.
-if (!enUsuario()) deFondo(() => setInterval(() => void import('./vigia.ts').then((v) => v.vigilar(db, { commit: process.env.MASTRO_COMMIT ?? null, arranco: Date.parse(ARRANCO) }))
+if (!enUsuario()) deFondo(() => setInterval(() => { const fin = marcar('vigia'); void import('./vigia.ts').then((v) => v.vigilar(db, { commit: process.env.MASTRO_COMMIT ?? null, arranco: Date.parse(ARRANCO) }))
   .then((r) => { if (r.avisados.length) console.log(`  vigía: ${r.avisados.length} problema(s)${r.mandado ? ', avisado por WhatsApp' : ''}`) })
-  .catch((e) => console.error('  vigía:', e instanceof Error ? e.message : e)), 15 * 60_000).unref())
+  .catch((e) => console.error('  vigía:', e instanceof Error ? e.message : e)).finally(fin) }, 15 * 60_000).unref())
 deFondo(() => setTimeout(() => void import('./integridad.ts').then(async (i) => {
   const r = await i.aplicarCandidatas(db)
   fijarAjuste(db, 'integridad_reglas', JSON.stringify({ en: Date.now(), r }))

@@ -267,7 +267,7 @@ test('Fragua #359: toda la cadena sin saldo (402) avisa una vez, frena lo de fon
   const { estadoSinSaldo, PRUEBA_CADA, enPausaPorSaldo } = await import('../src/sin-saldo.ts')
   const sinSaldo = () => ({ status: 402, json: { error: { message: "You have used this period's credits" } } })
   process.env.NAN_CADENA_AUDITOR = `${M.deepseek},${M.mimo}`
-  const llamada = { db, clase: 'auditor', agenteId: 'x' }
+  const llamada = { db, clase: 'auditor' as const, agenteId: 'x' }
   const pedido = { mensajes: [{ role: 'user', content: 'hola' }], temperatura: 0, maxTokens: 10, json: false }
   falso([sinSaldo, sinSaldo])
   await assert.rejects(nanChat(llamada, pedido), /sin saldo/)

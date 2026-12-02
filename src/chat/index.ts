@@ -47,6 +47,7 @@ import { archivoRelevante } from '../semantica.ts'
 import { recibidosParaPrompt, temaDelTurno } from './tema.ts'
 import { AVISO_SUGERENCIA, pareceSugerencia } from '../fragua-chat.ts'
 import { mcpNombrado } from '../mcp-clientes.ts'
+import { enPaso } from '../autocritica.ts'
 import { vozPara } from '../personalidad.ts'
 
 export const MASTROPIERO = 'mastropiero'
@@ -673,6 +674,8 @@ export async function enviar(db: Db, cid: number, texto: string, o: OpcionesEnvi
     return
   }
   pensando.add(cid)
+  // El vigía de bloqueos sabe que hay un turno del chat en marcha (Fragua #358: los de Telegram y WhatsApp no son un pedido HTTP).
+  const finPaso = enPaso(`chat:${o.via === 'encargo' ? 'encargo' : 'turno'}`)
   try {
     let pedido: { texto: string; o: OpcionesEnvio; hasta: number; reintento?: boolean } | null = { texto, o, hasta: id }
     while (pedido) {
@@ -706,6 +709,7 @@ export async function enviar(db: Db, cid: number, texto: string, o: OpcionesEnvi
       pedido = sinRapidas.length ? { texto: sinRapidas.map((m) => m.texto).join('\n\n'), o: { ...opc, canal: opc.canal ?? pedido.o.canal }, hasta: nuevos.at(-1)!.id } : null
     }
   } finally {
+    finPaso()
     pensando.delete(cid)
     enVivo.delete(cid)
     visto.delete(cid)

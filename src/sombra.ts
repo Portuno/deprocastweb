@@ -176,6 +176,7 @@ export function anotarValidacion(db: Db, v: { tipo: string; ref: number | string
 }
 
 export async function resolverBandeja(db: Db, tipo: string, id: number | string, accion: string, ahora = Date.now(), o: { texto?: string | null; sub?: string | null; via?: string | null } = {}) {
+  void import('./dispositivos.ts').then((d) => d.olvidarTotalParaValidar()).catch(() => {}) // Fragua #358: el total se rehace
   const r = await resolverBandejaSinRegistro(db, tipo, id, accion, ahora)
   try { anotarValidacion(db, { tipo, ref: id, accion, texto: o.texto, sub: o.sub, via: o.via ?? null }, ahora) } catch { /* el registro no frena la respuesta */ }
   return r
@@ -221,6 +222,7 @@ type Pedido = { tipo: string; id: number | string; accion: string; texto?: strin
 
 /** Varias de una («aceptar todas las tareas», «todo»): cada una por su camino; lo que falle se informa sin frenar el resto. */
 export async function resolverLote(db: Db, items: Pedido[], ahora = Date.now()) {
+  void import('./dispositivos.ts').then((d) => d.olvidarTotalParaValidar()).catch(() => {}) // Fragua #358: el total se rehace
   const errores: string[] = []
   let hechas = 0
   for (const x of items.slice(0, 200)) {

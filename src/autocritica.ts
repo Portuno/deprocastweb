@@ -144,6 +144,19 @@ export const pasosEnMarcha = new Map<string, number>()
  * trabar nada —lo que traba el servidor lo mide el vigía de bloqueos—; con 1 s se llenaban los errores de falsos lentos
  * (Fragua #267).
  */
+/** Marca un paso en marcha sin medirlo (Fragua #358): lo que corre fuera de un pedido, para que un bloqueo no diga «nada anotado». */
+export function enPaso(nombre: string): () => void {
+  pasosEnMarcha.set(nombre, (pasosEnMarcha.get(nombre) ?? 0) + 1)
+  let hecho = false
+  return () => {
+    if (hecho) return
+    hecho = true
+    const n = (pasosEnMarcha.get(nombre) ?? 1) - 1
+    if (n > 0) pasosEnMarcha.set(nombre, n)
+    else pasosEnMarcha.delete(nombre)
+  }
+}
+
 export async function medirPaso<T>(db: Db, nombre: string, f: () => T | Promise<T>, umbralMs = 1000): Promise<T> {
   const t0 = performance.now()
   pasosEnMarcha.set(nombre, (pasosEnMarcha.get(nombre) ?? 0) + 1)
