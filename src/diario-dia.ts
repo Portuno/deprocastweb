@@ -13,7 +13,7 @@ import { metros } from './ubicacion.ts'
 
 export type Momento = {
   en: number
-  tipo: 'sueno' | 'sonado' | 'evento' | 'parada' | 'trayecto' | 'foto' | 'charla' | 'comida' | 'ejercicio' | 'animo' | 'salud' | 'gasto' | 'musica' | 'bluetooth' | 'llamada' | 'mensajes'
+  tipo: 'sueno' | 'sonado' | 'evento' | 'parada' | 'trayecto' | 'foto' | 'charla' | 'comida' | 'ejercicio' | 'animo' | 'salud' | 'gasto' | 'musica' | 'bluetooth' | 'llamada' | 'mensajes' | 'sitios'
   icono: string
   titulo: string
   sub: string | null
@@ -172,6 +172,17 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
       const quienes = [...cuenta].sort((x, y) => y[1] - x[1]).map(([k, n]) => (n > 1 ? `${k} (${n})` : k))
       const apps = [...new Set(ms.map((m) => m.app))]
       momentos.push({ en: ms[0].en, hasta: ms.at(-1)!.en, tipo: 'mensajes', icono: '💬', titulo: `${ms.length} mensaje${ms.length === 1 ? '' : 's'} · ${apps.join(', ')}`, sub: recorte(quienes.join(', '), 200) })
+    }
+  }
+
+  // ─── los sitios que visitó en el teléfono (Mobile 2.17): por hora, los dominios que más ───
+  if (existe(db, 'sitios_telefono')) {
+    const { sitiosEntre, dominiosDe } = await import('./sitios-telefono.ts')
+    const porHora = new Map<number, ReturnType<typeof sitiosEntre>>()
+    for (const s of sitiosEntre(db, a, b)) { const h = Math.floor(s.desde / 3_600_000); porHora.set(h, [...(porHora.get(h) ?? []), s]) }
+    for (const [, xs] of porHora) {
+      const doms = dominiosDe(xs).map((d) => (d.minutos >= 1 ? `${d.dominio} (${dur(d.minutos)})` : d.veces > 1 ? `${d.dominio} (${d.veces})` : d.dominio))
+      momentos.push({ en: xs[0].desde, hasta: Math.max(...xs.map((x) => x.hasta)), tipo: 'sitios', icono: '🌐', titulo: `${xs.length} sitio${xs.length === 1 ? '' : 's'}`, sub: recorte(doms.join(', '), 200) })
     }
   }
 

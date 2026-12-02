@@ -2123,6 +2123,15 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
       const b = JSON.parse((await leerCrudo(req, 1024 * 1024)).toString('utf8') || '{}')
       return responder(200, { nuevas: await (await import('./comunicaciones.ts')).recibirLlamadas(db, `disp:${disp.id}`, b.llamadas) })
     }
+    // Mobile 2.17 (APK 1.8.0): los sitios que visita en los navegadores del teléfono (de la barra de direcciones).
+    if (ruta === 'sitios' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 2 * 1024 * 1024)).toString('utf8') || '{}')
+      return responder(200, { nuevos: (await import('./sitios-telefono.ts')).recibirSitios(db, `disp:${disp.id}`, b.sitios) })
+    }
+    if (ruta === 'sitios' && req.method === 'GET') {
+      const fecha = url.searchParams.get('fecha')
+      return responder(200, (await import('./sitios-telefono.ts')).sitiosDelDia(db, fecha && /^\d{4}-\d{2}-\d{2}$/.test(fecha) ? fecha : undefined))
+    }
     if (ruta === 'recibidos' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 1024 * 1024)).toString('utf8') || '{}')
       return responder(200, { nuevos: await (await import('./comunicaciones.ts')).recibirMensajes(db, `disp:${disp.id}`, b.mensajes) })

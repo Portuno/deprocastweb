@@ -95,6 +95,7 @@ export function estadoDesdeServidor(db: Db, dispId: number): Record<string, numb
     carga: existe(db, 'carga_telefono') ? max('SELECT MAX(en) AS n FROM carga_telefono WHERE fuente = ?', f) : null,
     llamadas: existe(db, 'llamadas_telefono') ? max('SELECT MAX(en) AS n FROM llamadas_telefono WHERE fuente = ?', f) : null,
     mensajes: existe(db, 'mensajes_recibidos') ? max('SELECT MAX(en) AS n FROM mensajes_recibidos WHERE fuente = ?', f) : null,
+    sitios: existe(db, 'sitios_telefono') ? max('SELECT MAX(recibido) AS n FROM sitios_telefono WHERE fuente = ?', f) : null,
   }
 }
 

@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 16
+export const VERSION = 17
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -73,7 +73,7 @@ export const RUTAS: Ruta[] = [
   { ruta: 'compras', metodo: 'POST', para: 'Sumar a la lista', pide: '{ items[{item, cantidad?, nota?}] }', da: '{ nuevos[Compra], yaEstaban[Compra] }', desde: '2.5' },
   { ruta: 'compras/marcar', metodo: 'POST', para: 'Tachar (o volver a poner) de la lista', pide: '{ ids[], estado: comprado|pendiente|descartado }', da: '{ compras }', desde: '2.5' },
   { ruta: 'cerca', metodo: 'GET', para: 'Las geovallas a vigilar: side quests con lugar y tiendas si hay compras', da: '{ regiones[{id, tipo: side|compras, lat, lon, radio, titulo, cuerpo}] }', desde: '2.5' },
-  { ruta: 'estado', metodo: 'GET', para: 'La última vez que llegó cada cosa de este teléfono', da: '{ servidorEn, ultimas{recorrido, escucha, pasos, uso, carga, llamadas, mensajes} }', desde: '2.5' },
+  { ruta: 'estado', metodo: 'GET', para: 'La última vez que llegó cada cosa de este teléfono', da: '{ servidorEn, ultimas{recorrido, escucha, pasos, uso, carga, llamadas, mensajes, sitios} }', desde: '2.5' },
   { ruta: 'error', metodo: 'POST', para: 'Un error de la app (para arreglarlo sin ver el teléfono)', pide: '{ mensaje, donde?, pila?, version?, en? }', da: '{ anotado }', desde: '2.5' },
   { ruta: 'plata', metodo: 'GET', para: 'El mes, lo gastado hoy y lo que espera tu firma (de los avisos del banco)', da: '{ mes{ingresos, gastos, neto, porCategoria, meta, avanceMeta}, hoy[Movimiento], sugeridos[{id, fecha, monto, moneda, descripcion}], categorias[] }', desde: '2.6' },
   { ruta: 'plata', metodo: 'POST', para: 'Anotar un gasto (monto negativo) o un ingreso', pide: '{ monto, descripcion?, categoria?, fecha? }', da: '{ id, monto, descripcion, categoria } (422: monto inválido)', desde: '2.6' },
@@ -99,6 +99,8 @@ export const RUTAS: Ruta[] = [
   { ruta: 'musica', metodo: 'GET', para: 'Lo que sonó en 24 horas, la semana y el gusto', da: '{ hoy[{en, artista, tema, fuente}], semana{horas, escuchas, artistas[], temas[]}, gusto{desde, horas, artistas[], suben[]} | null }', desde: '2.14' },
   { ruta: 'app/uso', metodo: 'POST', para: 'El uso de la app: cuándo se abrió y cuánto en cada módulo (no repite si reintenta)', pide: '{ aperturas[ms], tramos[{modulo, desde, hasta}] }', da: '{ aperturas, tramos }', desde: '2.16' },
   { ruta: 'app/metricas', metodo: 'GET', para: 'Las métricas de la app: hoy, por día, módulos, racha', pide: '?dias=30', da: '{ hoy{fecha, aperturas, minutos}, dias[], racha, mejorRacha, promedio{aperturas, minutos}, modulos[{modulo, minutos, veces}] }', desde: '2.16' },
+  { ruta: 'sitios', metodo: 'POST', para: 'Los sitios que visitó en los navegadores del teléfono (de la barra de direcciones; no repite si reintenta)', pide: '{ sitios[{url, desde, hasta, navegador?}] }', da: '{ nuevos }', desde: '2.17' },
+  { ruta: 'sitios', metodo: 'GET', para: 'Los sitios de un día: visitas, minutos, dominios y las últimas direcciones', pide: '?fecha=AAAA-MM-DD', da: '{ fecha, visitas, minutos, dominios[{dominio, veces, minutos}], ultimas[{en, url, dominio, minutos, navegador}] }', desde: '2.17' },
   { ruta: 'exportar', metodo: 'POST', para: 'Exportar a su Drive (carpeta Mastropiero): métricas, Validar (cribado y pendiente, CSV) o el Diario de un día', pide: '{ que: metricas|validar|diario, fecha? }', da: '{ archivos[{titulo, link}] }', desde: '2.16' },
   { ruta: 'diario', metodo: 'GET', para: 'El Diario del día: todo lo capturado en una línea', pide: '?fecha=AAAA-MM-DD', da: 'DiarioDia { fecha, resumen, momentos, pasosPorHora, mapa }', desde: '2.2' },
 ]
