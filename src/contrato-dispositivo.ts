@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 18
+export const VERSION = 19
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -89,7 +89,7 @@ export const RUTAS: Ruta[] = [
   { ruta: 'gasto/ajustes', metodo: 'POST', para: 'El saldo del mes (créditos) y la autopausa', pide: '{ limite?: número|null, autopausa?: 80|90|95|null }', da: '{ limite, autopausa }', desde: '2.9' },
   { ruta: 'respirar', metodo: 'POST', para: 'Anotar una sesión', pide: '{ ejercicio, segundos, completa?, animo?: mejor|igual|peor, nota? }', da: '{ anotada, id? }', desde: '2.8' },
   { ruta: 'tablero', metodo: 'GET', para: 'El tablero al abrir: lo que queda de hoy y lo próximo de la agenda, los correos sin leer y cómo está cada conexión', da: '{ en, agenda{hoy[{titulo, fecha, hora, fin, lugar, capa, url}], proximo, aviso}, correo{noLeidos, conectado}, conexiones[{id, nombre, ok, detalle}] }', desde: '2.13' },
-  { ruta: 'calendario', metodo: 'GET', para: 'La agenda de unos días (Google o .ics, misiones y la Línea)', pide: '?desde=AAAA-MM-DD&hasta=', da: '{ items[{id, titulo, fecha, hora, fin, lugar, detalle, capa, url}], aviso, puedeCrear }', desde: '2.14' },
+  { ruta: 'calendario', metodo: 'GET', para: 'La agenda de unos días por capa (Google o .ics, la Línea, misiones, Radar, horario fijo), sin repetidos: lo mismo en dos capas es uno con «tambien»', pide: '?desde=AAAA-MM-DD&hasta=&capas=google,linea,mision,radar,horario (sin capas: google, linea y mision)', da: '{ items[{id, titulo, fecha, hora, fin, lugar, detalle, capa, url, fondo, tambien[]}], aviso, puedeCrear, capas }', desde: '2.14' },
   { ruta: 'calendario', metodo: 'POST', para: 'Crear un evento rápido en Google Calendar', pide: '{ titulo, fecha, hora?, duracionMin?, lugar? }', da: '{ id, titulo, url }', desde: '2.14' },
   { ruta: 'correo', metodo: 'GET', para: 'La bandeja con lo importante primero', pide: '?filtro=responder|no_leidos|todo|enviados&q=', da: '{ cuantos{responder, no_leidos, sin_triar}, correos[{id, de, asunto, fecha, leido, extracto, urgencia, resumen, pideRespuesta}] }', desde: '2.14' },
   { ruta: 'correo/:mail', metodo: 'GET', para: 'Un mail con su hilo', da: '{ id, de, para, asunto, fecha, link, resumen, cuerpo, hilo[{id, de, fecha, texto}] }', desde: '2.14' },
@@ -106,7 +106,9 @@ export const RUTAS: Ruta[] = [
   { ruta: 'privacidad', metodo: 'GET', para: 'Las zonas y franjas del recorrido que no se registran', da: '{ zonas[{nombre, lat, lon, radio}], franjas[{desde, hasta}], pausadoHasta }', desde: '2.19' },
   { ruta: 'privacidad', metodo: 'POST', para: 'Sumar o sacar una zona privada', pide: '{ que: zona|quitar_zona, nombre, lat?, lon?, radio? }', da: '{ zonas, franjas, pausadoHasta }', desde: '2.19' },
   { ruta: 'exportar', metodo: 'POST', para: 'Exportar a su Drive (carpeta Mastropiero): métricas, Validar (cribado y pendiente, CSV) o el Diario de un día', pide: '{ que: metricas|validar|diario, fecha? }', da: '{ archivos[{titulo, link}] }', desde: '2.16' },
-  { ruta: 'diario', metodo: 'GET', para: 'El Diario del día: todo lo capturado en una línea', pide: '?fecha=AAAA-MM-DD', da: 'DiarioDia { fecha, resumen, momentos, pasosPorHora, mapa }', desde: '2.2' },
+  { ruta: 'diario', metodo: 'GET', para: 'El Diario del día: todo lo capturado en una línea (cada momento con su clave, qué borra y, las charlas, sus turnos; sin lo sacado)', pide: '?fecha=AAAA-MM-DD', da: 'DiarioDia { fecha, resumen, momentos[{…, clave, borra, partes?}], ocultos, pasosPorHora, mapa }', desde: '2.2' },
+  { ruta: 'diario', metodo: 'POST', para: 'Sacar un momento del Diario: ocultarlo (queda registrado) o borrarlo también en su origen; o devolver uno oculto. No vuelve con la sincronización', pide: '{ que?: quitar|devolver, clave, como: ocultar|borrar, fecha, tipo, titulo, desde?, hasta? }', da: '{ clave, como, borrado[] } | { clave, devuelto } (422: sin clave, o borrar lo que vive afuera)', desde: '2.21' },
+  { ruta: 'diario/ocultos', metodo: 'GET', para: 'Lo sacado del Diario de un día (para devolver lo oculto)', pide: '?fecha=AAAA-MM-DD', da: '{ ocultos[{clave, tipo, titulo, como, en}] }', desde: '2.21' },
 ]
 
 /** La ruta del contrato que atiende un pedido (o null): «hablantes/12/olvidar» → «hablantes/:id/olvidar». */

@@ -12,12 +12,41 @@ const HORA = 3_600_000
 const fechaUtc = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ')
 const horas = (ms: number) => Math.round((ms / HORA) * 10) / 10
 
-export async function calendarioParaTelefono(db: Db, desde: string, hasta: string) {
+/** Las capas que el teléfono puede pedir (Fragua #374): la agenda de Google, la Línea, las misiones, el Radar y el horario fijo. */
+export const CAPAS_TELEFONO = ['google', 'linea', 'mision', 'radar', 'horario'] as const
+
+const normal = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+const palabras = (s: string) => new Set(normal(s).split(' ').filter((w) => w.length >= 4))
+const PREFIERE = ['google', 'mision', 'linea', 'radar']
+/**
+ * Lo mismo con dos títulos (Fragua #374): el evento de Google y la misión o el evento de la Línea del mismo día y hora
+ * (o los dos de todo el día) con títulos parecidos (uno contiene al otro o comparten una palabra de 4 letras o más)
+ * son uno: queda el de Google (o el de la capa más fuerte) y dice en qué otras capas está. El horario fijo no se une.
+ */
+export function unirRepetidos<T extends { titulo: string; fecha: string; hora: string | null; capa: string; url: string | null; tambien?: string[] }>(items: T[]): T[] {
+  const out: T[] = []
+  for (const x of [...items].sort((a, b) => PREFIERE.indexOf(a.capa) - PREFIERE.indexOf(b.capa))) {
+    const nx = normal(x.titulo), px = palabras(x.titulo)
+    const igual = x.capa === 'horario' ? undefined : out.find((y) => y.capa !== 'horario' && y.capa !== x.capa && y.fecha === x.fecha && (y.hora ?? '') === (x.hora ?? '') && (() => {
+      const ny = normal(y.titulo)
+      return ny === nx || (nx.length >= 4 && ny.includes(nx)) || (ny.length >= 4 && nx.includes(ny)) || [...palabras(y.titulo)].some((w) => px.has(w))
+    })())
+    if (igual) { igual.tambien = [...new Set([...(igual.tambien ?? []), x.capa])]; if (!igual.url && x.url) igual.url = x.url; continue }
+    out.push({ ...x })
+  }
+  return out.sort((a, b) => (a.fecha + (a.hora ?? '00:00')).localeCompare(b.fecha + (b.hora ?? '00:00')))
+}
+
+export async function calendarioParaTelefono(db: Db, desde: string, hasta: string, capas?: string[] | null) {
   const { itemsDelCalendario } = await import('./agenda.ts')
-  const r = await itemsDelCalendario(db, desde, hasta, new Set(['google', 'linea', 'mision']))
-  const items = r.items.filter((x) => !x.fondo).map((x) => ({ id: x.id, titulo: x.titulo, fecha: x.fecha, hora: x.todoElDia ? null : x.hora, fin: x.todoElDia ? null : x.fin, lugar: x.lugar, detalle: x.detalle ? x.detalle.slice(0, 600) : null, capa: x.capa, url: x.url }))
-    .sort((a, b) => (a.fecha + (a.hora ?? '00:00')).localeCompare(b.fecha + (b.hora ?? '00:00')))
-  return { items, aviso: r.aviso, puedeCrear: r.estado.conectado }
+  // Sin capas pedidas, lo de antes (Google, la Línea y las misiones, sin el horario de fondo), ya sin repetidos.
+  const pedidas = capas?.length ? capas.filter((c) => (CAPAS_TELEFONO as readonly string[]).includes(c)) : ['google', 'linea', 'mision']
+  const r = await itemsDelCalendario(db, desde, hasta, new Set(pedidas))
+  const items = unirRepetidos(r.items.filter((x) => pedidas.includes('horario') || !x.fondo).map((x) => ({
+    id: x.id, titulo: x.titulo, fecha: x.fecha, hora: x.todoElDia ? null : x.hora, fin: x.todoElDia ? null : x.fin, lugar: x.lugar,
+    detalle: x.detalle ? x.detalle.slice(0, 600) : null, capa: x.capa, url: x.url, fondo: !!x.fondo, tambien: [] as string[],
+  })))
+  return { items, aviso: r.aviso, puedeCrear: r.estado.conectado, capas: pedidas }
 }
 
 export async function crearEventoDesdeTelefono(b: { titulo?: unknown; fecha?: unknown; hora?: unknown; duracionMin?: unknown; lugar?: unknown }) {

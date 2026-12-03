@@ -2144,7 +2144,7 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
       try {
         if (ruta === 'calendario' && req.method === 'GET') {
           const hoy = fechaLocal()
-          return responder(200, await mt.calendarioParaTelefono(db, q.get('desde') || hoy, q.get('hasta') || fechaLocal(Date.now() + 6 * 86_400_000)))
+          return responder(200, await mt.calendarioParaTelefono(db, q.get('desde') || hoy, q.get('hasta') || fechaLocal(Date.now() + 6 * 86_400_000), q.get('capas')?.split(',').map((x) => x.trim()).filter(Boolean)))
         }
         if (ruta === 'calendario' && req.method === 'POST') return responder(201, await mt.crearEventoDesdeTelefono(await cuerpo()))
         if (ruta === 'musica' && req.method === 'GET') return responder(200, await mt.musicaParaTelefono(db))
@@ -2164,6 +2164,17 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
     if (ruta === 'diario' && req.method === 'GET') {
       const f = url.searchParams.get('fecha')
       return responder(200, await (await import('./diario-dia.ts')).diarioDelDia(db, f && /^\d{4}-\d{2}-\d{2}$/.test(f) ? f : undefined))
+    }
+    // Fragua #375: sacar del Diario (ocultar o borrar también en su origen), devolver lo oculto y ver lo sacado de un día.
+    if (ruta === 'diario' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
+      const dq = await import('./diario-quitar.ts')
+      try { return responder(200, b.que === 'devolver' ? dq.devolverAlDiario(db, String(b.clave ?? '')) : await dq.quitarDelDiario(db, b)) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
+    if (ruta === 'diario/ocultos' && req.method === 'GET') {
+      const f = url.searchParams.get('fecha') ?? ''
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) return responder(422, { error: 'Pedí ?fecha=AAAA-MM-DD' })
+      return responder(200, { ocultos: (await import('./diario-quitar.ts')).ocultosDe(db, f) })
     }
     // Mobile 2.3: lo que sonó en el teléfono y su contexto (wifi y audio Bluetooth).
     if (ruta === 'escuchas' && req.method === 'POST') {

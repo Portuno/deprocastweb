@@ -6,6 +6,8 @@
  * - El mapa del día (los puntos, raleados) y los pasos por hora, para dibujarlos.
  * Lo usan la pantalla (/api/diario-dia), el teléfono (/api/dispositivo/diario) y Mastropiero (ver_diario_dia).
  * Distinto del «diario» de charla (contarle algo a Mastropiero) y del diario de prensa.
+ * Fragua #375 (Mobile 2.21): cada momento trae su clave y qué borra «Borrar» (borra); las charlas, sus turnos (partes).
+ * Lo sacado (diario-quitar.ts) no se ve más, ni vuelve con la próxima sincronización.
  */
 import { fechaLocal, type Db } from './db.ts'
 import { paradasDe, puntosDelDia, distanciaKm } from './recorrido.ts'
@@ -21,9 +23,14 @@ export type Momento = {
   lat?: number | null
   lon?: number | null
   foto?: string | null
+  /** Para sacarlo del Diario (diario-quitar.ts) y qué borra además en su origen (null: solo se oculta). */
+  clave?: string
+  borra?: string | null
+  /** Los turnos de una charla, para sacar uno solo. */
+  partes?: { clave: string; en: number; texto: string; quien: string | null }[]
 }
 export type Resumen = { llamadas: number; recibidos: number; pasos: number; km: number; pantallaMin: number | null; desbloqueos: number | null; suenoHoras: number | null; animo: number | null; gastos: number; fotos: number; charlas: number; paradas: number; mensajes: number }
-export type DiarioDia = { fecha: string; resumen: Resumen; momentos: Momento[]; pasosPorHora: number[]; mapa: { puntos: [number, number][]; paradas: { lat: number; lon: number; n: number; lugar: string | null }[] } }
+export type DiarioDia = { fecha: string; resumen: Resumen; momentos: Momento[]; ocultos?: number; pasosPorHora: number[]; mapa: { puntos: [number, number][]; paradas: { lat: number; lon: number; n: number; lugar: string | null }[] } }
 
 const MIN = 60_000
 const hm = (t: number) => new Date(t).toTimeString().slice(0, 5)
@@ -34,7 +41,7 @@ const enHora = (fecha: string, hora: string | null, def = '12:00') => new Date(`
 const dur = (min: number) => (min >= 60 ? `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}` : `${min} min`)
 
 /** Lo dicho cerca del teléfono, agrupado: turnos separados por menos de 5 minutos son una charla. */
-export function agruparCharlas(turnos: { inicio: number; fin: number | null; texto: string; quien: string | null; modo: string }[]): Momento[] {
+export function agruparCharlas(turnos: { id?: number; inicio: number; fin: number | null; texto: string; quien: string | null; modo: string }[]): Momento[] {
   const out: Momento[] = []
   let g: typeof turnos = []
   const cerrar = () => {
@@ -45,6 +52,8 @@ export function agruparCharlas(turnos: { inicio: number; fin: number | null; tex
       en: g[0].inicio, hasta: g.at(-1)!.fin ?? g.at(-1)!.inicio, tipo: 'charla', icono: sola ? (g[0].modo === 'dictado' ? '💬' : '🎙') : '🗣',
       titulo: sola ? (g[0].modo === 'dictado' ? 'Le dictaste' : 'Pensaste en voz alta') : `Charla${quienes.length ? ` con ${quienes.join(', ')}` : ''} · ${g.length} turnos`,
       sub: recorte(g.map((x) => x.texto).join(' · '), 220),
+      clave: `voz:${g[0].inicio}:${g.at(-1)!.inicio}`,
+      ...(g.length > 1 && g.every((x) => x.id != null) ? { partes: g.map((x) => ({ clave: `voz_turno:${x.id}`, en: x.inicio, texto: recorte(x.texto, 300), quien: x.quien })) } : {}),
     })
     g = []
   }
@@ -73,11 +82,11 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
     if (desde == null) return
     const tramo = puntos.filter((p) => p.en >= desde! && p.en <= hasta)
     const km = distanciaKm(tramo)
-    if (km >= 0.1) momentos.push({ en: desde, hasta, tipo: 'trayecto', icono: '🚶', titulo: `${String(km).replace('.', ',')} km`, sub: `${hm(desde)}–${hm(hasta)} · ${dur(Math.round((hasta - desde) / MIN))}`, lat: tramo[0]?.lat, lon: tramo[0]?.lon })
+    if (km >= 0.1) momentos.push({ en: desde, hasta, tipo: 'trayecto', icono: '🚶', titulo: `${String(km).replace('.', ',')} km`, sub: `${hm(desde)}–${hm(hasta)} · ${dur(Math.round((hasta - desde) / MIN))}`, lat: tramo[0]?.lat, lon: tramo[0]?.lon, clave: `trayecto:${desde}:${hasta}` })
   }
   for (const p of paradas) {
     trayecto(p.desde)
-    momentos.push({ en: p.desde, hasta: p.hasta, tipo: 'parada', icono: '📍', titulo: p.lugar ?? `Parada ${p.n}`, sub: `${hm(p.desde)}–${hm(p.hasta)} · ${dur(p.minutos)}`, lat: p.lat, lon: p.lon })
+    momentos.push({ en: p.desde, hasta: p.hasta, tipo: 'parada', icono: '📍', titulo: p.lugar ?? `Parada ${p.n}`, sub: `${hm(p.desde)}–${hm(p.hasta)} · ${dur(p.minutos)}`, lat: p.lat, lon: p.lon, clave: `parada:${p.desde}:${p.hasta}` })
     desde = p.hasta
   }
   if (puntos.length) trayecto(puntos.at(-1)!.en)
@@ -90,42 +99,43 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
     const d = json<Record<string, any>>(r.datos, {})
     if (r.tipo === 'sueno') {
       suenoHoras = Number(d.horas) || suenoHoras
-      momentos.push({ en: enHora(fecha, d.despertar ?? null, '07:00'), tipo: 'sueno', icono: '😴', titulo: r.titulo, sub: d.dormir && d.despertar ? `${d.dormir}–${d.despertar}` : null })
+      momentos.push({ en: enHora(fecha, d.despertar ?? null, '07:00'), tipo: 'sueno', icono: '😴', titulo: r.titulo, sub: d.dormir && d.despertar ? `${d.dormir}–${d.despertar}` : null, clave: `salud:${r.id}` })
       continue
     }
     if (r.tipo === 'animo' && d.animo) animos.push(Number(d.animo))
     const tipo = r.tipo === 'comida' ? 'comida' : r.tipo === 'ejercicio' ? 'ejercicio' : r.tipo === 'animo' ? 'animo' : 'salud'
     const icono = { comida: '🍽', ejercicio: '💪', animo: '🙂', salud: '🩺' }[tipo]
-    momentos.push({ en: enHora(fecha, r.hora), tipo, icono, titulo: r.titulo, sub: d.kcal ? `${d.kcal} kcal` : d.minutos ? `${d.minutos} min` : null, foto: r.foto ?? null })
+    momentos.push({ en: enHora(fecha, r.hora), tipo, icono, titulo: r.titulo, sub: d.kcal ? `${d.kcal} kcal` : d.minutos ? `${d.minutos} min` : null, foto: r.foto ?? null, clave: `salud:${r.id}` })
   }
 
   // ─── lo que soñaste ───
-  if (existe(db, 'suenos')) for (const s of db.prepare('SELECT texto, despertar FROM suenos WHERE fecha = ?').all(fecha) as any[]) {
-    momentos.push({ en: enHora(fecha, s.despertar, '07:01') + 1000, tipo: 'sonado', icono: '🌙', titulo: 'Soñaste', sub: recorte(String(s.texto), 220) })
+  if (existe(db, 'suenos')) for (const s of db.prepare('SELECT id, texto, despertar FROM suenos WHERE fecha = ?').all(fecha) as any[]) {
+    momentos.push({ en: enHora(fecha, s.despertar, '07:01') + 1000, tipo: 'sonado', icono: '🌙', titulo: 'Soñaste', sub: recorte(String(s.texto), 220), clave: `suenos:${s.id}` })
   }
 
   // ─── las fotos (leídas y guardadas en el corpus) ───
   let fotos = 0
-  for (const f of db.prepare(`SELECT titulo, datos, creado_en FROM corpus WHERE fuente = 'capturas' AND creado_en >= ? AND creado_en < ? ORDER BY creado_en`).all(a, b) as any[]) {
+  for (const f of db.prepare(`SELECT id, titulo, datos, creado_en FROM corpus WHERE fuente = 'capturas' AND creado_en >= ? AND creado_en < ? ORDER BY creado_en`).all(a, b) as any[]) {
     const d = json<Record<string, any>>(f.datos, {})
     fotos++
-    momentos.push({ en: f.creado_en, tipo: 'foto', icono: '📷', titulo: String(f.titulo).replace(/^Imagen · \d{4}-\d{2}-\d{2} · /, ''), sub: null, foto: d.url ?? null })
+    momentos.push({ en: f.creado_en, tipo: 'foto', icono: '📷', titulo: String(f.titulo).replace(/^Imagen · \d{4}-\d{2}-\d{2} · /, ''), sub: null, foto: d.url ?? null, clave: `corpus:${f.id}` })
   }
 
   // ─── lo que se dijo cerca del teléfono ───
   let charlas: Momento[] = []
   if (existe(db, 'voz_turnos')) {
-    const turnos = db.prepare(`SELECT t.inicio, t.fin, t.texto, t.modo, COALESCE(e.nombre, h.etiqueta) AS quien FROM voz_turnos t LEFT JOIN voz_hablantes h ON h.id = t.hablante_id LEFT JOIN entidades e ON e.id = h.entidad_id WHERE t.inicio >= ? AND t.inicio < ?`).all(a, b) as any[]
+    const oculto = (await import('./diario-quitar.ts')).turnoOculto(db, fecha)
+    const turnos = (db.prepare(`SELECT t.id, t.inicio, t.fin, t.texto, t.modo, COALESCE(e.nombre, h.etiqueta) AS quien FROM voz_turnos t LEFT JOIN voz_hablantes h ON h.id = t.hablante_id LEFT JOIN entidades e ON e.id = h.entidad_id WHERE t.inicio >= ? AND t.inicio < ?`).all(a, b) as any[]).filter((x) => !oculto(x.id))
     charlas = agruparCharlas(turnos)
     momentos.push(...charlas)
   }
 
   // ─── la plata ───
   let gastos = 0
-  if (existe(db, 'movimientos')) for (const m of db.prepare('SELECT monto, moneda, categoria, descripcion, creado_en FROM movimientos WHERE fecha = ?').all(fecha) as any[]) {
+  if (existe(db, 'movimientos')) for (const m of db.prepare('SELECT id, monto, moneda, categoria, descripcion, creado_en FROM movimientos WHERE fecha = ?').all(fecha) as any[]) {
     if (m.monto < 0) gastos += -m.monto
     const en = m.creado_en >= a && m.creado_en < b ? m.creado_en : enHora(fecha, null, '23:59')
-    momentos.push({ en, tipo: 'gasto', icono: m.monto < 0 ? '💸' : '💰', titulo: `${m.monto < 0 ? '' : '+'}${Math.abs(m.monto).toLocaleString('es-ES', { maximumFractionDigits: 2 })} ${m.moneda === 'EUR' ? '€' : m.moneda}`, sub: [m.descripcion, m.categoria].filter(Boolean).join(' · ') || null })
+    momentos.push({ en, tipo: 'gasto', icono: m.monto < 0 ? '💸' : '💰', titulo: `${m.monto < 0 ? '' : '+'}${Math.abs(m.monto).toLocaleString('es-ES', { maximumFractionDigits: 2 })} ${m.moneda === 'EUR' ? '€' : m.moneda}`, sub: [m.descripcion, m.categoria].filter(Boolean).join(' · ') || null, clave: `movimientos:${m.id}` })
   }
 
   // ─── la música (los temas seguidos, a menos de 15 min, son una tanda) ───
@@ -136,7 +146,7 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
     const cerrar = () => {
       if (!g.length) return
       const artistas = [...new Set(g.map((x) => x.artista))]
-      momentos.push({ en: g[0].fin - g[0].ms, hasta: g.at(-1)!.fin, tipo: 'musica', icono: '🎵', titulo: g.length === 1 ? `${g[0].artista} — ${g[0].tema}` : `${g.length} temas`, sub: g.length === 1 ? null : recorte(artistas.slice(0, 5).join(', '), 160) })
+      momentos.push({ en: g[0].fin - g[0].ms, hasta: g.at(-1)!.fin, tipo: 'musica', icono: '🎵', titulo: g.length === 1 ? `${g[0].artista} — ${g[0].tema}` : `${g.length} temas`, sub: g.length === 1 ? null : recorte(artistas.slice(0, 5).join(', '), 160), clave: `musica:${g[0].fin - g[0].ms}:${g.at(-1)!.fin}` })
       g = []
     }
     for (const x of xs) { if (g.length && x.fin - x.ms - g.at(-1)!.fin > 15 * MIN) cerrar(); g.push(x) }
@@ -148,7 +158,7 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
     const { contextoEntre, tramosBluetooth } = await import('./contexto-telefono.ts')
     for (const t of tramosBluetooth(contextoEntre(db, a, b), Math.min(b, Date.now()))) {
       if (t.hasta - t.desde < 3 * MIN) continue
-      momentos.push({ en: t.desde, hasta: t.hasta, tipo: 'bluetooth', icono: '🎧', titulo: t.nombre, sub: `${hm(t.desde)}–${hm(t.hasta)} · ${dur(Math.round((t.hasta - t.desde) / MIN))}` })
+      momentos.push({ en: t.desde, hasta: t.hasta, tipo: 'bluetooth', icono: '🎧', titulo: t.nombre, sub: `${hm(t.desde)}–${hm(t.hasta)} · ${dur(Math.round((t.hasta - t.desde) / MIN))}`, clave: `bluetooth:${t.desde}:${t.hasta}` })
     }
   }
 
@@ -160,7 +170,7 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
       llamadas++
       const quien = l.nombre ?? l.numero ?? 'Número oculto'
       const icono = l.tipo === 'perdida' || l.tipo === 'rechazada' ? '📵' : l.tipo === 'saliente' ? '📞' : '📲'
-      momentos.push({ en: l.en, hasta: l.en + l.duracionS * 1000, tipo: 'llamada', icono, titulo: quien, sub: l.tipo === 'perdida' ? 'Perdida' : l.tipo === 'rechazada' ? 'Rechazada' : `${l.tipo === 'saliente' ? 'Llamaste' : 'Te llamó'} · ${l.duracionS >= 60 ? dur(Math.round(l.duracionS / 60)) : `${l.duracionS} s`}` })
+      momentos.push({ en: l.en, hasta: l.en + l.duracionS * 1000, tipo: 'llamada', icono, titulo: quien, sub: l.tipo === 'perdida' ? 'Perdida' : l.tipo === 'rechazada' ? 'Rechazada' : `${l.tipo === 'saliente' ? 'Llamaste' : 'Te llamó'} · ${l.duracionS >= 60 ? dur(Math.round(l.duracionS / 60)) : `${l.duracionS} s`}`, clave: `llamada:${l.en}` })
     }
     const xs = recibidosEntre(db, a, b)
     const porHora = new Map<number, typeof xs>()
@@ -171,7 +181,7 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
       for (const m of ms) { const k = m.grupo && m.conversacion ? m.conversacion : m.remitente; cuenta.set(k, (cuenta.get(k) ?? 0) + 1) }
       const quienes = [...cuenta].sort((x, y) => y[1] - x[1]).map(([k, n]) => (n > 1 ? `${k} (${n})` : k))
       const apps = [...new Set(ms.map((m) => m.app))]
-      momentos.push({ en: ms[0].en, hasta: ms.at(-1)!.en, tipo: 'mensajes', icono: '💬', titulo: `${ms.length} mensaje${ms.length === 1 ? '' : 's'} · ${apps.join(', ')}`, sub: recorte(quienes.join(', '), 200) })
+      momentos.push({ en: ms[0].en, hasta: ms.at(-1)!.en, tipo: 'mensajes', icono: '💬', titulo: `${ms.length} mensaje${ms.length === 1 ? '' : 's'} · ${apps.join(', ')}`, sub: recorte(quienes.join(', '), 200), clave: `mensajes:${ms[0].en}:${ms.at(-1)!.en}` })
     }
   }
 
@@ -182,7 +192,7 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
     for (const s of sitiosEntre(db, a, b)) { const h = Math.floor(s.desde / 3_600_000); porHora.set(h, [...(porHora.get(h) ?? []), s]) }
     for (const [, xs] of porHora) {
       const doms = dominiosDe(xs).map((d) => (d.minutos >= 1 ? `${d.dominio} (${dur(d.minutos)})` : d.veces > 1 ? `${d.dominio} (${d.veces})` : d.dominio))
-      momentos.push({ en: xs[0].desde, hasta: Math.max(...xs.map((x) => x.hasta)), tipo: 'sitios', icono: '🌐', titulo: `${xs.length} sitio${xs.length === 1 ? '' : 's'}`, sub: recorte(doms.join(', '), 200) })
+      momentos.push({ en: xs[0].desde, hasta: Math.max(...xs.map((x) => x.hasta)), tipo: 'sitios', icono: '🌐', titulo: `${xs.length} sitio${xs.length === 1 ? '' : 's'}`, sub: recorte(doms.join(', '), 200), clave: `sitios:${xs[0].desde}:${Math.max(...xs.map((x) => x.hasta))}` })
     }
   }
 
@@ -191,9 +201,19 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
     try {
       const { agendaDelDia } = await import('./calendario.ts')
       const ag = await Promise.race([agendaDelDia(fecha), new Promise<null>((ok) => setTimeout(() => ok(null), 4000))])
-      for (const e of ag?.eventos ?? []) if (!e.todoElDia) momentos.push({ en: e.inicio, hasta: e.fin, tipo: 'evento', icono: '📅', titulo: e.titulo, sub: [`${hm(e.inicio)}–${hm(e.fin)}`, e.lugar].filter(Boolean).join(' · ') })
+      for (const e of ag?.eventos ?? []) if (!e.todoElDia) momentos.push({ en: e.inicio, hasta: e.fin, tipo: 'evento', icono: '📅', titulo: e.titulo, sub: [`${hm(e.inicio)}–${hm(e.fin)}`, e.lugar].filter(Boolean).join(' · '), clave: `evento:${e.inicio}:${recorte(e.titulo, 40)}` })
     } catch { /* sin agenda */ }
   }
+
+  // ─── lo sacado del Diario no se ve (Fragua #375); lo que queda dice qué borra ───
+  const q = await import('./diario-quitar.ts')
+  const sacado = q.filtroOcultos(db, fecha)
+  const antes = momentos.length
+  const quedan = momentos.filter((m) => !sacado(m)).map((m) => ({ ...m, borra: m.clave ? q.queBorra(m.clave) : null }))
+  momentos.length = 0
+  momentos.push(...quedan)
+  const ocultos = q.ocultosDe(db, fecha).filter((x) => x.como === 'ocultar').length
+  if (antes !== quedan.length) { fotos = quedan.filter((m) => m.tipo === 'foto').length; charlas = quedan.filter((m) => m.tipo === 'charla') }
 
   // ─── los números ───
   const pasosPorHora = Array.from({ length: 24 }, () => 0)
@@ -212,12 +232,12 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
     gastos: Math.round(gastos * 100) / 100,
     fotos,
     charlas: charlas.length,
-    paradas: paradas.length,
+    paradas: antes !== quedan.length ? quedan.filter((m) => m.tipo === 'parada').length : paradas.length,
     mensajes,
   }
   const paso = Math.max(1, Math.ceil(puntos.length / 1500))
   return {
-    fecha, resumen, pasosPorHora,
+    fecha, resumen, pasosPorHora, ocultos,
     momentos: momentos.sort((x, y) => x.en - y.en),
     mapa: { puntos: puntos.filter((_, i) => i % paso === 0).map((p) => [p.lat, p.lon]), paradas: paradas.map((p) => ({ lat: p.lat, lon: p.lon, n: p.n, lugar: p.lugar })) },
   }

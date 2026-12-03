@@ -1,5 +1,5 @@
 {
-  "version": 18,
+  "version": 19,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -477,9 +477,9 @@
     {
       "ruta": "calendario",
       "metodo": "GET",
-      "para": "La agenda de unos días (Google o .ics, misiones y la Línea)",
-      "pide": "?desde=AAAA-MM-DD&hasta=",
-      "da": "{ items[{id, titulo, fecha, hora, fin, lugar, detalle, capa, url}], aviso, puedeCrear }",
+      "para": "La agenda de unos días por capa (Google o .ics, la Línea, misiones, Radar, horario fijo), sin repetidos: lo mismo en dos capas es uno con «tambien»",
+      "pide": "?desde=AAAA-MM-DD&hasta=&capas=google,linea,mision,radar,horario (sin capas: google, linea y mision)",
+      "da": "{ items[{id, titulo, fecha, hora, fin, lugar, detalle, capa, url, fondo, tambien[]}], aviso, puedeCrear, capas }",
       "desde": "2.14"
     },
     {
@@ -610,10 +610,26 @@
     {
       "ruta": "diario",
       "metodo": "GET",
-      "para": "El Diario del día: todo lo capturado en una línea",
+      "para": "El Diario del día: todo lo capturado en una línea (cada momento con su clave, qué borra y, las charlas, sus turnos; sin lo sacado)",
       "pide": "?fecha=AAAA-MM-DD",
-      "da": "DiarioDia { fecha, resumen, momentos, pasosPorHora, mapa }",
+      "da": "DiarioDia { fecha, resumen, momentos[{…, clave, borra, partes?}], ocultos, pasosPorHora, mapa }",
       "desde": "2.2"
+    },
+    {
+      "ruta": "diario",
+      "metodo": "POST",
+      "para": "Sacar un momento del Diario: ocultarlo (queda registrado) o borrarlo también en su origen; o devolver uno oculto. No vuelve con la sincronización",
+      "pide": "{ que?: quitar|devolver, clave, como: ocultar|borrar, fecha, tipo, titulo, desde?, hasta? }",
+      "da": "{ clave, como, borrado[] } | { clave, devuelto } (422: sin clave, o borrar lo que vive afuera)",
+      "desde": "2.21"
+    },
+    {
+      "ruta": "diario/ocultos",
+      "metodo": "GET",
+      "para": "Lo sacado del Diario de un día (para devolver lo oculto)",
+      "pide": "?fecha=AAAA-MM-DD",
+      "da": "{ ocultos[{clave, tipo, titulo, como, en}] }",
+      "desde": "2.21"
     }
   ]
 }

@@ -29,6 +29,8 @@ export async function agendaParaTelefono(db: Db, ahora = Date.now()): Promise<{ 
   const items = r.items
     .filter((x) => !x.fondo)
     .map((x) => ({ titulo: x.titulo, fecha: x.fecha, hora: x.todoElDia ? null : x.hora, fin: x.todoElDia ? null : x.fin, lugar: x.lugar, capa: x.capa, url: x.url }))
+  // Lo mismo con dos títulos (Google y la misión o la Línea) es uno solo (Fragua #374).
+  const unidos = (await import('./modulos-telefono.ts')).unirRepetidos(items).map(({ tambien: _, ...x }) => x as EventoTablero)
     .sort((a, b) => momento(a) - momento(b))
   // Lo de hoy que no terminó (un evento con hora sigue «de hoy» hasta su fin, o una hora después de empezar).
   const sigue = (e: EventoTablero) => {
@@ -36,8 +38,8 @@ export async function agendaParaTelefono(db: Db, ahora = Date.now()): Promise<{ 
     const fin = e.fin ? new Date(`${e.fecha}T${e.fin}:00`).getTime() : momento(e) + HORA
     return fin > ahora
   }
-  const deHoy = items.filter((e) => e.fecha === hoy && sigue(e)).slice(0, 8)
-  const proximo = items.find((e) => e.hora && momento(e) >= ahora - 5 * 60_000 && sigue(e)) ?? items.find((e) => e.fecha > hoy) ?? null
+  const deHoy = unidos.filter((e) => e.fecha === hoy && sigue(e)).slice(0, 8)
+  const proximo = unidos.find((e) => e.hora && momento(e) >= ahora - 5 * 60_000 && sigue(e)) ?? unidos.find((e) => e.fecha > hoy) ?? null
   return { hoy: deHoy, proximo, aviso: r.aviso }
 }
 
