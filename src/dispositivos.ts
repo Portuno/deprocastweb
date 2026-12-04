@@ -191,10 +191,18 @@ export async function marcaHoy(db: Db, ahora = Date.now()): Promise<{ marca: str
   return { marca: `${c.id}:${ultimo}:${await totalParaValidar(db, ahora)}`, servidorEn: ahora }
 }
 
+/** Los mensajes de antes de uno, en la charla de hoy (Fragua #391: se cargan al subir en el chat del teléfono). */
+export async function mensajesAnteriores(db: Db, antes: number, n = 60) {
+  const { conversacionHoy, ultimosMensajes } = await import('./chat/index.ts')
+  const c = conversacionHoy(db)
+  const r = ultimosMensajes(db, c.id, Math.max(1, Math.min(200, n)), antes)
+  return { conversacion: c.id, hayMas: r.hayMas, mensajes: r.mensajes.filter((m) => (m.rol === 'operador' || m.rol === 'asistente') && m.texto).map((m) => ({ id: m.id, rol: m.rol, texto: m.texto, en: m.en })) }
+}
+
 export async function paqueteHoy(db: Db, o: { mensajes?: number } = {}) {
   const { conversacionHoy, ultimosMensajes } = await import('./chat/index.ts')
   const c = conversacionHoy(db)
-  const ms = ultimosMensajes(db, c.id, o.mensajes ?? 30).mensajes
+  const { mensajes: ms, hayMas } = ultimosMensajes(db, c.id, Math.max(1, Math.min(300, o.mensajes ?? 30)))
   const paraValidar = await totalParaValidar(db)
   const ultimo = (db.prepare(`SELECT COALESCE(MAX(id), 0) AS n FROM mensajes WHERE conversacion_id = ?`).get(c.id) as { n: number }).n
   // servidorEn: con qué hora del servidor salió (el teléfono no pisa algo más nuevo con algo más viejo); marca: la de marcaHoy.
@@ -202,5 +210,5 @@ export async function paqueteHoy(db: Db, o: { mensajes?: number } = {}) {
   const actividad = await import('./territorio.ts').then((t) => t.actividadDelDia(db)).catch(() => null)
   // Mobile 1.3: el uso del teléfono de hoy (pantalla y distracción), para la tarjeta de Hoy.
   const uso = await import('./uso-telefono.ts').then((u) => { const x = u.usoDelDia(db); return x.hayDatos ? { pantallaMin: x.pantallaMin, distraccionMin: x.distraccionMin, desbloqueos: x.desbloqueos, apps: x.apps.slice(0, 5).map((a) => ({ nombre: a.nombre, min: a.min, distraccion: a.distraccion })), foco: x.foco } : null }).catch(() => null)
-  return { conversacion: c.id, mensajes: ms.filter((m) => (m.rol === 'operador' || m.rol === 'asistente') && m.texto).map((m) => ({ id: m.id, rol: m.rol, texto: m.texto, en: m.en })), paraValidar, servidorEn: Date.now(), marca: `${c.id}:${ultimo}:${paraValidar}`, actividad, uso }
+  return { conversacion: c.id, hayMas, mensajes: ms.filter((m) => (m.rol === 'operador' || m.rol === 'asistente') && m.texto).map((m) => ({ id: m.id, rol: m.rol, texto: m.texto, en: m.en })), paraValidar, servidorEn: Date.now(), marca: `${c.id}:${ultimo}:${paraValidar}`, actividad, uso }
 }

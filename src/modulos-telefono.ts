@@ -23,8 +23,8 @@ const PREFIERE = ['google', 'mision', 'linea', 'radar']
  * (o los dos de todo el día) con títulos parecidos (uno contiene al otro o comparten una palabra de 4 letras o más)
  * son uno: queda el de Google (o el de la capa más fuerte) y dice en qué otras capas está. El horario fijo no se une.
  */
-export function unirRepetidos<T extends { titulo: string; fecha: string; hora: string | null; capa: string; url: string | null; tambien?: string[] }>(items: T[]): T[] {
-  const out: T[] = []
+export function unirRepetidos<T extends { titulo: string; fecha: string; hora: string | null; capa: string; url: string | null; tambien?: string[] }>(items: T[]): (T & { tambien?: string[] })[] {
+  const out: (T & { tambien?: string[] })[] = []
   for (const x of [...items].sort((a, b) => PREFIERE.indexOf(a.capa) - PREFIERE.indexOf(b.capa))) {
     const nx = normal(x.titulo), px = palabras(x.titulo)
     const igual = x.capa === 'horario' ? undefined : out.find((y) => y.capa !== 'horario' && y.capa !== x.capa && y.fecha === x.fecha && (y.hora ?? '') === (x.hora ?? '') && (() => {

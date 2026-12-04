@@ -2032,7 +2032,13 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
     if (!(await import('./contrato-dispositivo.ts')).rutaDe(ruta, req.method ?? 'GET')) return responder(404, { error: `No existe ${req.method} /api/dispositivo/${ruta} (mirá docs/api-dispositivo.json)` })
     const disp = d.autenticarDispositivo(db, req.headers.authorization)
     if (!disp) return responder(401, { error: 'Falta el token del dispositivo o no es válido (Authorization: Bearer dpd_…)' })
-    if (ruta === 'hoy' && req.method === 'GET') return responder(200, { dispositivo: disp.nombre, estado: disp.estado, ...(await d.paqueteHoy(db)) })
+    if (ruta === 'hoy' && req.method === 'GET') return responder(200, { dispositivo: disp.nombre, estado: disp.estado, ...(await d.paqueteHoy(db, { mensajes: Number(url.searchParams.get('mensajes')) || undefined })) })
+    // Fragua #391: los mensajes de antes de uno, para cargarlos al subir en el chat.
+    if (ruta === 'mensajes' && req.method === 'GET') {
+      const antes = Number(url.searchParams.get('antes'))
+      if (!Number.isFinite(antes) || antes <= 0) return responder(422, { error: 'Pedí ?antes=<id>' })
+      return responder(200, await d.mensajesAnteriores(db, antes, Number(url.searchParams.get('n')) || 60))
+    }
     // Mobile 2.0: lo adjunto en la charla (fotos, documentos, audios), para verlo en el Hoy del teléfono.
     if (ruta.startsWith('adjunto/') && req.method === 'GET') return servirAdjunto(req, res, url, decodeURIComponent(ruta.slice('adjunto/'.length)))
     // El recorrido (Mobile 1.0.1): los puntos del teléfono (pestaña Mapa, en segundo plano) y el mapa del día.

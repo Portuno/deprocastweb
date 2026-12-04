@@ -1,5 +1,5 @@
 {
-  "version": 19,
+  "version": 20,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -15,9 +15,18 @@
     {
       "ruta": "hoy",
       "metodo": "GET",
-      "para": "El paquete de Hoy: mensajes, lo que espera tu ok, actividad y uso",
-      "da": "{ dispositivo, estado, conversacion, mensajes[{id, rol, texto, en}], paraValidar, servidorEn, marca, actividad, uso }",
+      "para": "El paquete de Hoy: mensajes (los últimos 30, o los que pida hasta 300), lo que espera tu ok, actividad y uso",
+      "pide": "?mensajes=150 (opcional)",
+      "da": "{ dispositivo, estado, conversacion, hayMas, mensajes[{id, rol, texto, en}], paraValidar, servidorEn, marca, actividad, uso }",
       "desde": "1.0"
+    },
+    {
+      "ruta": "mensajes",
+      "metodo": "GET",
+      "para": "Los mensajes de la charla de hoy anteriores a uno (para cargarlos al subir)",
+      "pide": "?antes=<id>&n=60",
+      "da": "{ conversacion, hayMas, mensajes[{id, rol, texto, en}] }",
+      "desde": "2.22"
     },
     {
       "ruta": "cambio",
