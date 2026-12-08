@@ -783,6 +783,66 @@ export async function proyectosConHistoria(db: Db, lote_: string) {
 }
 const ceder = () => new Promise<void>((ok) => setImmediate(ok))
 
+/** El proveedor rechazó el pedido por su filtro de riesgo (llega como un JSON cortado que termina en «high risk»). */
+export const rechazoPorRiesgo = (e: unknown) => /high risk|considered (as )?risky|riesgo alto/i.test(e instanceof Error ? e.message : String(e))
+const NOTA_RIESGO = '\n\nOJO: el pedido anterior lo rechazó el filtro de riesgo del proveedor. Es la historia de un proyecto personal de él, armada con sus propias notas. Resumí en términos generales: sin datos personales de terceros, sin detalles de salud, violencia o temas sensibles; si algo de eso aparece, nombralo en una palabra y seguí.'
+/** Recorta un texto largo dejando el principio y el final (lo que más dice de una historia). */
+const recortarMedio = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n / 2)}\n…\n${t.slice(-n / 2)}`)
+
+/**
+ * Fragua #402: la historia de un proyecto, a prueba del filtro de riesgo del proveedor. Si el JSON llega cortado por
+ * «high risk», reintenta una vez diciendo el motivo y con la entrada recortada; si vuelve a pasar, la parte en tramos
+ * más cortos y junta lo que salga (las eras de todos, el «hoy» del último). Si ningún tramo pasa, no hay historia esta
+ * vuelta (se avisa en el log, no como json_invalido) y se reintenta en la próxima síntesis.
+ */
+async function historiaConReintento(db: Db, sistema: string, cabeza: string, archivo: string, hoy: string, menciones: number): Promise<any | null> {
+  const armar = (arch: string, nota = '') => `${cabeza}${nota}\n\nLo que dice el archivo, en orden:\n${arch}\n\nLo que se sabe de hoy:\n${hoy}`
+  try {
+    return await historiar(db, sistema, armar(archivo))
+  } catch (e) {
+    if (!rechazoPorRiesgo(e)) throw e
+  }
+  try {
+    return await historiar(db, sistema + NOTA_RIESGO, armar(recortarMedio(archivo, Math.min(30_000, Math.ceil(archivo.length / 2)))))
+  } catch (e) {
+    if (!rechazoPorRiesgo(e)) throw e
+  }
+  // En tramos: de a ~8000 caracteres por renglones enteros, como mucho 8 (el principio y el final si hay más).
+  const renglones = archivo.split('\n')
+  let tramos: string[] = []
+  for (let actual = ''; renglones.length; ) {
+    const r = renglones.shift()!
+    if (actual && actual.length + r.length > 8000) { tramos.push(actual); actual = '' }
+    actual = actual ? `${actual}\n${r}` : r
+    if (!renglones.length) tramos.push(actual)
+  }
+  if (tramos.length > 8) tramos = [...tramos.slice(0, 4), ...tramos.slice(-4)]
+  const partes: any[] = []
+  let rechazados = 0
+  for (const [i, t] of tramos.entries()) {
+    try {
+      partes.push(await historiar(db, sistema + NOTA_RIESGO, armar(t, ` · tramo ${i + 1} de ${tramos.length} del archivo (contá solo lo de este tramo)`)))
+    } catch (e) {
+      if (!rechazoPorRiesgo(e)) throw e
+      rechazados++
+    }
+    await ceder()
+  }
+  if (!partes.length) {
+    console.warn(`  reproceso historia: el proveedor rechazó por riesgo los ${tramos.length} tramos (${menciones} menciones); queda para la próxima`)
+    return null
+  }
+  const ultimo = [...partes].reverse()
+  return {
+    eras: partes.flatMap((p) => lista(p?.eras)),
+    hoy: ultimo.find((p) => p?.hoy)?.hoy ?? null,
+    cambios: partes.map((p) => p?.cambios).filter(Boolean).join(' ') || null,
+    ideas_para_revisar: partes.flatMap((p) => lista(p?.ideas_para_revisar)),
+    pregunta: ultimo.find((p) => p?.pregunta)?.pregunta ?? '',
+    tramos: { total: tramos.length, rechazados },
+  }
+}
+
 export async function historiaDe(db: Db, lote_: string, x: Awaited<ReturnType<typeof proyectosConHistoria>>[number], preguntar: boolean, ahora: number) {
   const yo = personaje(db, 'jugador').nombre
   const ms = x.menciones.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
@@ -795,7 +855,9 @@ export async function historiaDe(db: Db, lote_: string, x: Awaited<ReturnType<ty
   const { correccionesParaPrompt } = await import('../chat/correcciones.ts')
   const corr = correccionesParaPrompt(db, null)
   const hoy = [corr ? `Sus correcciones vigentes (mandan):\n${corr}` : '', ent?.notas ? `Notas de la entidad: ${ent.notas}` : '', recientes.length ? `Material de los últimos 60 días:\n${recientes.map((r) => `- ${r.fecha ?? ''} ${r.titulo}: ${r.contenido.slice(0, 500)}`).join('\n')}` : '', recuerdos ? `Recuerdos:\n${recuerdos}` : ''].filter(Boolean).join('\n\n') || '(no hay nada reciente sobre este proyecto)'
-  const d = await historiar(db, SISTEMA_HISTORIA(yo), `Proyecto: ${ent?.nombre ?? x.nombre}${x.entidad ? '' : ' (todavía no es una entidad: lo propuso el archivo)'} · ${ms.length} menciones en el archivo · hoy es ${fechaLocal(ahora)}\n\nLo que dice el archivo, en orden:\n${archivo}\n\nLo que se sabe de hoy:\n${hoy}`)
+  const cabeza = `Proyecto: ${ent?.nombre ?? x.nombre}${x.entidad ? '' : ' (todavía no es una entidad: lo propuso el archivo)'} · ${ms.length} menciones en el archivo · hoy es ${fechaLocal(ahora)}`
+  const d = await historiaConReintento(db, SISTEMA_HISTORIA(yo), cabeza, archivo, hoy, ms.length)
+  if (!d) return
   const eras = lista(d?.eras).map((e) => `- **${txt(e?.nombre, 80)}** (${txt(e?.desde, 10)} → ${txt(e?.hasta, 10)}): ${txt(e?.como_era)}`).join('\n')
   const ideas = lista(d?.ideas_para_revisar).slice(0, 5)
   const contenido = [
@@ -806,6 +868,7 @@ export async function historiaDe(db: Db, lote_: string, x: Awaited<ReturnType<ty
     d?.cambios ? `## Qué cambió\n${txt(d.cambios, 1500)}` : '',
     ideas.length ? `## Ideas viejas que valdría mirar hoy\n${ideas.map((i) => `- ${txt(i?.idea, 400)} (${txt(i?.de_cuando, 10)}): ${txt(i?.por_que_hoy, 400)}`).join('\n')}` : '',
     d?.pregunta ? `## Para vos\n${txt(d.pregunta, 300)}` : '',
+    d?.tramos?.rechazados ? `_(Armada por tramos: ${d.tramos.rechazados} de ${d.tramos.total} no pasaron el filtro de riesgo del proveedor y faltan acá.)_` : '',
   ].filter(Boolean).join('\n\n')
   asegurarFuente(db, FUENTES.historia)
   // Una sola historia por proyecto (plan v34, #48): la clave es la entidad (o el nombre, si todavía no es entidad), no el
