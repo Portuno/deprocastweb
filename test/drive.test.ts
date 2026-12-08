@@ -74,14 +74,18 @@ describe('Drive (plan v35, fase 2)', () => {
   it('lo que manda va a su carpeta Mastropiero (Audios/AAAA-MM), con la transcripción; las carpetas se crean una vez', async () => {
     const db = conectado()
     const g = driveFalso()
-    const ahora = new Date(2026, 10, 5, 10, 30).getTime()
+    // Una fecha de este mes: la cola borra lo subido hace más de 30 días (con la hora real), y con una fecha fija el
+    // test dejaba de pasar un mes después de escrito.
+    const hoy = new Date()
+    const ahora = new Date(hoy.getFullYear(), hoy.getMonth(), Math.min(hoy.getDate(), 5), 10, 30).getTime()
+    const mes = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`
     const id = alDrive(db, { datos: Buffer.from('OggS audio'), nombre: 'nota.ogg', tipo: 'audio', origen: 'WhatsApp', descripcion: 'Comprar pan y llamar a Ana' }, ahora)
     assert.ok(id)
     await trabajarCola(db)
     assert.equal(g.subidas.length, 1)
-    assert.deepEqual(g.carpetas.map((c) => c.nombre), ['Mastropiero', 'Audios', '2026-11'])
+    assert.deepEqual(g.carpetas.map((c) => c.nombre), ['Mastropiero', 'Audios', mes])
     assert.equal(g.carpetas[0].padre, 'root')
-    assert.equal(g.subidas[0].meta.name, '2026-11-05 10.30 · WhatsApp · nota.ogg')
+    assert.equal(g.subidas[0].meta.name, `${mes}-${String(Math.min(hoy.getDate(), 5)).padStart(2, '0')} 10.30 · WhatsApp · nota.ogg`)
     assert.equal(g.subidas[0].meta.description, 'Comprar pan y llamar a Ana')
     assert.equal(g.subidas[0].meta.parents[0], g.carpetas[2].id)
     assert.equal(fs.readdirSync(path.join(tmp, 'drive-cola')).length, 0, 'el archivo sale del disco')
@@ -89,7 +93,7 @@ describe('Drive (plan v35, fase 2)', () => {
     alDrive(db, { datos: Buffer.from('jpg'), nombre: 'foto.jpg', tipo: 'imagen', origen: 'chat' }, ahora)
     alDrive(db, { datos: Buffer.from('ogg 2'), nombre: 'otra.ogg', tipo: 'audio', origen: 'chat' }, ahora)
     await trabajarCola(db)
-    assert.deepEqual(g.carpetas.map((c) => c.nombre), ['Mastropiero', 'Audios', '2026-11', 'Imágenes', '2026-11'], 'Audios ya existía: no se vuelve a crear')
+    assert.deepEqual(g.carpetas.map((c) => c.nombre), ['Mastropiero', 'Audios', mes, 'Imágenes', mes], 'Audios ya existía: no se vuelve a crear')
     assert.equal(estadoDrive(db).cola.subidos, 3)
   })
 
