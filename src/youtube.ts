@@ -233,7 +233,7 @@ async function buscarModeloNuevo(db: Db, retirado: string, aviso = ''): Promise<
  * otro modelo; sin cupo por minuto, espera lo que dice Google; sin cupo del día, otro modelo o espera al reinicio.
  * «transitorio»: no es del video, es de Google ahora; el video espera en la nube (estado «gemini») y vuelve solo.
  */
-async function videoPorGemini(db: Db, id: string): Promise<{ video: VideoLeido } | { motivo: string; transitorio?: boolean }> {
+async function videoPorGemini(db: Db, id: string): Promise<{ video: VideoLeido } | { motivo: string; transitorio?: boolean; vacio?: boolean }> {
   // El panel de gasto: con lo de fondo en pausa, el video espera (se retoma solo).
   try { (await import('./gasto.ts')).puerta(db, 'fondo') } catch (e) { return { motivo: e instanceof Error ? e.message : String(e), transitorio: true } }
   if (!geminiDisponible(db)) return claveGemini() ? { motivo: `sin cupo por ahora (${ajuste(db, 'youtube_gemini_motivo') ?? 'descansa un rato'})`, transitorio: true } : { motivo: 'no está configurado' }
@@ -310,7 +310,8 @@ async function videoPorGemini(db: Db, id: string): Promise<{ video: VideoLeido }
     if (ultimo < fin - 180) break // el último párrafo quedó lejos del final del tramo: el video terminó
     inicio = fin
   }
-  if (!parrafos.length) return { motivo: 'Gemini no devolvió transcripción (¿video sin habla, o que no puede ver?)' }
+  // Fragua #394: Google contestó bien pero sin habla. No es un error del servidor: el video no tiene qué transcribir.
+  if (!parrafos.length) return { motivo: 'Gemini no encontró habla en el video (¿solo música o imágenes?)', vacio: true }
   return {
     video: {
       titulo: cab.titulo?.slice(0, 300) ?? null, canal: cab.canal?.slice(0, 200) ?? null, canalId: null, fecha: null, descripcion: '',
@@ -515,6 +516,11 @@ export async function trabajarYoutube(db: Db): Promise<void> {
         const porServicio = await videoPorServicio(db, item.id).catch(() => null)
         if (porServicio) { const r = await completarVideo(db, item.id, porServicio); if (r.listo && porServicio.transcripcion) void retomarPedido(db, item, r.piezaId).catch(() => {}); continue }
         const motivoGemini = 'motivo' in g ? g.motivo : null
+        // Gemini lo vio y no hay habla (Fragua #394): queda sin transcripción, con aviso, y no suma al registro de errores.
+        if ('vacio' in g && g.vacio) {
+          await completarVideo(db, item.id, { titulo: directo?.titulo ?? null, canal: directo?.canal ?? null, canalId: directo?.canalId ?? null, fecha: directo?.fecha ?? null, descripcion: directo?.descripcion ?? '', transcripcion: null, idioma: null, automatica: false, motivo: g.motivo, rastro: ['gemini'] } as VideoLeido)
+          continue
+        }
         // Google saturado o sin cupo por ahora: no es del video. Espera en la nube (estado «gemini») y vuelve solo cuando
         // Gemini tenga cupo, sin gastar sus intentos ni mandarlo a la compu (todo se resuelve en el servidor).
         if ('transitorio' in g && g.transitorio) {

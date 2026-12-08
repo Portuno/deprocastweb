@@ -153,3 +153,32 @@ test('YouTube por Gemini sin cupo del día (o Google saturado): prueba otro mode
     if (antes == null) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = antes
   }
 })
+
+test('Fragua #394: Gemini contesta sin habla: el video queda sin transcripción con aviso y no suma al registro de errores', async () => {
+  const antes = { g: process.env.GEMINI_API_KEY, s: process.env.SUPADATA_API_KEY }
+  process.env.GEMINI_API_KEY = 'clave-de-prueba'
+  delete process.env.SUPADATA_API_KEY
+  try {
+    const db = abrir(':memory:')
+    yt._probarRetomar(async () => 'ok')
+    yt._probarYoutube({
+      esperar: async () => {},
+      web: async () => new Response('', { status: 429 }),
+      servicio: async () => new Response('', { status: 404 }),
+      // Un video de solo música: Google contesta bien, pero sin un solo renglón de habla.
+      gemini: async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'TITULO: Lluvia\nCANAL: X\nIDIOMA: -' }] }, finishReason: 'STOP' }] })),
+    })
+    const v = await yt.encolarYoutube(db, 'https://www.youtube.com/watch?v=bbbbbbbbbbb')
+    await yt.trabajarYoutube(db)
+    await new Promise((r) => setTimeout(r, 10))
+    const f = db.prepare('SELECT estado, motivo FROM youtube_cola WHERE id = ?').get('bbbbbbbbbbb') as any
+    assert.equal(f.estado, 'sin_subtitulos')
+    assert.match(f.motivo, /no encontró habla/)
+    assert.match((db.prepare('SELECT contenido FROM corpus WHERE id = ?').get(v!.piezaId) as any).contenido, /Sin transcripción \(Gemini no encontró habla/)
+    assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM errores WHERE origen = 'youtube:gemini'`).get() as any).n, 0, 'no es un error del servidor')
+    assert.equal(yt.geminiDisponible(db), true, 'y Gemini sigue disponible')
+  } finally {
+    if (antes.g == null) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = antes.g
+    if (antes.s != null) process.env.SUPADATA_API_KEY = antes.s
+  }
+})
