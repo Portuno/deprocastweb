@@ -192,6 +192,7 @@ export const NO_SON_TAXONOMIA: Record<string, string> = {
   'src/discovery.ts:CATEGORIAS_KPI': 'categorías de un KPI de encargo',
   'src/estudio.ts:TIPOS_CAPA': 'capas del editor de video',
   'src/mapa.ts:CAPAS_MAPA': 'capas del mapa',
+  'src/modulos-telefono.ts:CAPAS_TELEFONO': 'las capas que pide el calendario del teléfono (de dónde sale cada evento): un filtro de vista, no clasifica material',
   'src/mapamundi.ts:LENTES': 'lentes del mapamundi',
   'src/meditacion.ts:TIPOS_FASE': 'fases de una respiración',
   'src/mudanza.ts:RAICES': 'carpetas de archivos',

@@ -12,6 +12,7 @@ import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fijarAjuste, type Db } from './db.ts'
 import { pedirJson } from './modelo.ts'
+import { problemaDeTaxonomia } from './taxonomia-registro.ts'
 import { abrirPullRequest, borrarCopia, cerrarPullRequest, diffDe, githubDisponible, mergearPullRequest, prepararCopia, correrNode, pruebaDeHumo, revertirEnMain } from './fragua-nube.ts'
 import { destinoDeFila, porQueNoSeForjaDestino } from './fragua-destinos.ts'
 import { moduloDeFila, porQueNoSeForjaModulo } from './fragua-modulos.ts'
@@ -174,7 +175,8 @@ Te paso la propuesta y el contenido de los archivos. Escribí los cambios mínim
 Forma: {"resumen": string (qué cambia y por qué, 2-4 oraciones), "cambios": [{"archivo": string, "buscar": string, "reemplazar": string}]}
 - "buscar" es un tramo EXACTO y ÚNICO del archivo actual (copialo tal cual, con su sangría, de 2 a 15 líneas). Para crear un archivo nuevo, "buscar" va vacío y "reemplazar" es el archivo entero.
 - Si tocás algo de src/, traé su test en test/*.test.ts (nuevo o ajustado) que pruebe lo que pide la propuesta: sin test no se acepta.
-- Nada de cambios cosméticos ni refactors que no pidió la propuesta.`
+- Nada de cambios cosméticos ni refactors que no pidió la propuesta.
+- Si agregás una constante exportada de tipos (export const TIPOS_…, ESTADOS_…, NIVELES_…, CLASES_…, CATEGORIAS_…, MODOS_…, etc.) o le sumás valores a una, registrala en src/taxonomia.ts: importala y describila en taxonomia(), o sumala a NO_SON_TAXONOMIA con el motivo. Sin eso no pasa el test de la taxonomía.`
 
 const SISTEMA_CORRECCION = `Sos el herrero de La Fragua. Ya aplicaste cambios para una propuesta, pero algo falló: te paso qué (el error del compilador, los tests que fallan, un tramo que no encontraste, o que falta el test) y cómo están los archivos AHORA, con tus cambios ya aplicados.
 Arreglalo con cambios nuevos sobre los archivos tal como están.
@@ -326,6 +328,8 @@ export async function forjarMejora(db: Db, p: { propuestaId?: number | null; ped
       let problema: string | null = null
       try { aplicarCambios(dir, cambios).forEach((t) => tocados.add(t)) } catch (e) { problema = `Al aplicar los cambios: ${e instanceof Error ? e.message : String(e)}` }
       problema ??= faltaTest([...tocados])
+      // Fragua #404: una enumeración nueva sin registrar en la taxonomía se dice antes del typecheck y los tests (barato y con nombre).
+      problema ??= problemaDeTaxonomia(dir, [...tocados])
       if (!problema) {
         paso(vuelta ? `typecheck y tests, otra vez (corrección ${vuelta})` : 'typecheck y tests (unos minutos)')
         const v = await (o.verificar ?? verificarDefecto)(dir, repo)

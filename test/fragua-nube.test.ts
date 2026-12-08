@@ -186,3 +186,42 @@ test('#277: si el token no puede abrir el pull request, se dice qué permiso dar
   assert.match(faltaPermiso('POST', '/git/blobs'), /«Contents» en Read and write/)
   assert.match(faltaPermiso('PUT', '/pulls/7/merge'), /«Pull requests» y «Contents»/)
 })
+
+test('Fragua #404: una enumeración nueva sin registrar en la taxonomía frena la forja antes de los tests y se le pide al herrero, con el nombre', async () => {
+  await conEntorno({ GITHUB_FRAGUA_TOKEN: 'ghp_prueba', MASTRO_REPO: 'Portuno/depromastro', MASTRO_COMMIT: 'base000' }, async () => {
+    const repo = codigoSinGit()
+    fs.writeFileSync(path.join(repo, 'src', 'taxonomia.ts'), "import { saludo } from './saludo.ts'\n\nexport const NO_SON_TAXONOMIA: Record<string, string> = {\n  'src/otra.ts:MODOS': 'cómo se muestra algo, no clasifica',\n}\n")
+    githubFalso()
+    const vistos: string[] = []
+    let vuelta = 0
+    _probarModelo(async (_l, o) => {
+      const s = String(o.mensajes[0].content)
+      const u = String(o.mensajes.at(-1)!.content)
+      const datos = s.includes('Elegí los archivos') ? { archivos: ['src/saludo.ts'] }
+        : s.includes('verificacion') ? { archivos: ['src/saludo.ts'], cambio: 'Tipos de saludo.', verificacion: 'tests' }
+        : s.includes('algo falló') ? (vistos.push(u), vuelta++ === 0
+          // Primera corrección: lo suma a NO_SON_TAXONOMIA pero sin motivo que diga algo.
+          ? { resumen: 'registro', cambios: [{ archivo: 'src/taxonomia.ts', buscar: "  'src/otra.ts:MODOS'", reemplazar: "  'src/saludo.ts:TIPOS_SALUDO': 'x',\n  'src/otra.ts:MODOS'" }] }
+          : { resumen: 'motivo', cambios: [{ archivo: 'src/taxonomia.ts', buscar: "'src/saludo.ts:TIPOS_SALUDO': 'x'", reemplazar: "'src/saludo.ts:TIPOS_SALUDO': 'formas de saludar en pantalla, no clasifican material'" }] })
+        : { resumen: 'Tipos de saludo.', cambios: [{ archivo: 'src/saludo.ts', buscar: "export const saludo = () => 'hola'", reemplazar: "export const TIPOS_SALUDO = ['hola', 'buenas'] as const\nexport const saludo = () => 'hola'" }, { archivo: 'test/saludo.test.ts', buscar: '', reemplazar: "import '../src/saludo.ts'\n" }] }
+      return { texto: JSON.stringify(datos), llamadas: [], razonamiento: null, modelo: 'falso', tokens: 1 }
+    })
+    const db = abrir(':memory:')
+    db.prepare(`INSERT INTO propuestas (titulo, detalle, estado, origen, prioridad, creada_en) VALUES ('Tipos de saludo', 'Una lista', 'abierta', 'autocritica', 'alta', 1)`).run()
+    let verificaciones = 0
+    const f = await forjarMejora(db, { propuestaId: 1 }, { repo, verificar: () => (verificaciones++, { ok: true, salida: 'ℹ pass 1' }), humo: async () => ({ ok: true, salida: '✔' }) })
+    assert.equal(f.estado, 'lista', f.salida ?? '')
+    assert.match(vistos[0], /src\/saludo\.ts:TIPOS_SALUDO es una enumeración nueva y no está en el registro/)
+    assert.match(vistos[1], /TIPOS_SALUDO está en NO_SON_TAXONOMIA sin un motivo que diga algo/)
+    assert.equal(verificaciones, 1, 'el typecheck y los tests corren recién con el registro en regla')
+  })
+})
+
+test('Fragua #404: el registro leído como texto coincide con el del repo (ninguna suelta en src/)', async () => {
+  const { enumeracionesSueltas, leerRegistro } = await import('../src/taxonomia-registro.ts')
+  const raiz = path.join(import.meta.dirname, '..')
+  assert.deepEqual(enumeracionesSueltas(raiz).map((s) => s.texto), [])
+  const { noSon } = leerRegistro(fs.readFileSync(path.join(raiz, 'src', 'taxonomia.ts'), 'utf8'))
+  const { NO_SON_TAXONOMIA } = await import('../src/taxonomia.ts')
+  assert.deepEqual([...noSon.keys()].sort(), Object.keys(NO_SON_TAXONOMIA).sort(), 'lee todas las entradas de NO_SON_TAXONOMIA')
+})
