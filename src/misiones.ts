@@ -794,7 +794,7 @@ const avisoCiclo = (c: [number, number] | null) => c ? `Ciclos de ${c[0]} minuto
 
 async function generar(
   db: Db, fecha: string, p: PedidoResuelto, o: { desde: number; ocupado: [number, number][]; conservadas: Mision[]; ajuste?: string | null; contexto: string; cantidad: number | null; ahora: number; anterior?: string | null },
-): Promise<{ resumen: string | null; misiones: (Propuesta & { inicio: string; fin: string })[]; modelo: string }> {
+): Promise<{ resumen: string | null; misiones: (Propuesta & { inicio: string; fin: string })[]; modelo: string; propuestas: number }> {
   const semana = semanaDe(o.ahora)
   const primarias = listarMisiones(db, { personaje: 'jugador', nivel: 'primaria', semana, estados: ['activa'] })
   const principal = principalDe(db, 'jugador')
@@ -829,7 +829,34 @@ async function generar(
     dinero: p.dinero != null ? Math.max(0, p.dinero - gastado) : null, excluir: p.excluir ?? null, ciclo,
   })
   const ref = primarias
-  return { resumen: typeof datos.resumen === 'string' ? datos.resumen.trim() : null, misiones: misiones.map((m) => ({ ...m, primaria: m.primaria && ref[m.primaria - 1] ? ref[m.primaria - 1].id : null })), modelo }
+  return { resumen: typeof datos.resumen === 'string' ? datos.resumen.trim() : null, misiones: misiones.map((m) => ({ ...m, primaria: m.primaria && ref[m.primaria - 1] ? ref[m.primaria - 1].id : null })), modelo, propuestas: ps.length }
+}
+
+/**
+ * Fragua #399: la run no se pudo armar porque no quedó ninguna banda (el modelo no propuso nada, o lo que
+ * propuso no entra en el horario libre, la plata o lo excluido). No es un fallo del servidor: es un estado
+ * que se le explica a él, y la propuesta que había sigue en pie.
+ */
+export class RunSinBandas extends Error {
+  readonly sinBandas = true
+  readonly motivo: string
+  readonly avisos: string[]
+  constructor(motivo: string, avisos: string[] = []) {
+    super(motivo)
+    this.name = 'RunSinBandas'
+    this.motivo = motivo
+    this.avisos = avisos
+  }
+}
+
+function motivoSinBandas(propuestas: number, libres: number, p: PedidoResuelto): string {
+  if (!propuestas) return 'El modelo no propuso ninguna banda para esta run, ni pidiéndole una versión más acotada.'
+  const causas = [
+    libres <= 0 ? 'el horario pedido ya está tomado por la agenda o el horario fijo' : null,
+    p.dinero != null ? `el tope de plata (${p.dinero})` : null,
+    p.excluir ? `lo excluido («${recorte(p.excluir, 60)}»)` : null,
+  ].filter(Boolean)
+  return `Propuso ${propuestas} banda${propuestas === 1 ? '' : 's'} pero ninguna entra en la run${causas.length ? `: ${causas.join(', ')}` : ' (no hay hueco libre del largo pedido)'}.`
 }
 
 function eventosOcupados(eventos: Evento[], fecha: string): { inicio: string; fin: string; titulo: string }[] {
@@ -878,6 +905,13 @@ async function runAnterior(db: Db, fecha: string, ahora: number): Promise<{ id: 
 let pasoRun: { paso: string; desde: number } | null = null
 export const pasoDeRun = () => pasoRun
 
+/** Los minutos sin tomar entre desde y hasta, descontando lo ocupado (que puede solaparse). */
+function minutosLibres(desde: number, hasta: number, ocupado: [number, number][]): number {
+  let libres = 0
+  for (let m = desde; m < hasta; m++) if (!ocupado.some(([a, b]) => a <= m && m < b)) libres++
+  return libres
+}
+
 export async function prepararRun(db: Db, pedido: PedidoRun, o: { ahora?: number; conAgentes?: boolean } = {}): Promise<{ run: Run; misiones: Mision[]; avisos: string[] }> {
   try {
     return await prepararRunPasos(db, pedido, o)
@@ -902,13 +936,24 @@ async function prepararRunPasos(db: Db, pedido: PedidoRun, o: { ahora?: number; 
   paso(p.incluir.length ? 'consultando a la liga sobre lo que pediste' : 'juntando tu contexto')
   const ctx = await reunirContexto(db, p.incluir, ahora, { conAgentes: o.conAgentes })
   paso('armando las bandas')
-  // Una propuesta anterior de hoy sin arrancar queda descartada: la nueva la reemplaza.
-  for (const r of listarRuns(db, { fecha, estados: ['propuesta'] })) descartarRun(db, r.id, ahora)
   // La corrida encadenada (#155): la anterior se cierra y lo que quedó es el punto de partida.
   const anterior = await runAnterior(db, fecha, ahora).catch(() => null)
   if (anterior?.pendientes) avisos.push(`Viene de la run del ${anterior.fecha}: ${anterior.pendientes} pendiente${anterior.pendientes === 1 ? '' : 's'} para retomar.`)
-  const g = await generar(db, fecha, p, { desde: aMin(p.inicio), ocupado: fijos.map((f) => [aMin(f.inicio), aMin(f.fin)]), conservadas: [], contexto: ctx.texto, cantidad: p.cantidad ?? null, ahora, anterior: anterior?.texto ?? null })
-  if (!g.misiones.length) throw new Error('El modelo no propuso ninguna misión que entre en la run')
+  const ocupado = fijos.map((f) => [aMin(f.inicio), aMin(f.fin)] as [number, number])
+  const base = { desde: aMin(p.inicio), ocupado, conservadas: [], contexto: ctx.texto, cantidad: p.cantidad ?? null, ahora, anterior: anterior?.texto ?? null }
+  let g = await generar(db, fecha, p, base)
+  if (!g.misiones.length) {
+    // Fragua #399: una segunda vuelta acotada antes de rendirse: pocas bandas, cortas, que entren en lo libre.
+    const libres = minutosLibres(aMin(p.inicio), aMin(p.fin), ocupado)
+    paso('acotando la run para que entre')
+    g = await generar(db, fecha, p, {
+      ...base,
+      ajuste: `La vuelta anterior no dejó ninguna banda que entre${g.propuestas ? ` (propusiste ${g.propuestas})` : ' (no propusiste ninguna)'}. Quedan ${libres} minutos libres entre ${p.inicio} y ${p.fin}. Proponé pocas bandas, cortas, que entren en ese hueco, sin gasto y sin nada de lo excluido.`,
+    })
+    if (!g.misiones.length) throw new RunSinBandas(motivoSinBandas(g.propuestas, libres, p), avisos)
+  }
+  // Una propuesta anterior de hoy sin arrancar queda descartada: la nueva la reemplaza (solo si la nueva salió).
+  for (const r of listarRuns(db, { fecha, estados: ['propuesta'] })) descartarRun(db, r.id, ahora)
   const r = db.prepare(
     `INSERT INTO runs (fecha, inicio, fin, estado, pedido, fijos, agentes, resumen, modelo, creada_en, viene_de) VALUES (?, ?, ?, 'propuesta', ?, ?, ?, ?, ?, ?, ?)`,
   ).run(fecha, p.inicio, p.fin, JSON.stringify(p), JSON.stringify(fijos), JSON.stringify(ctx.agentes), g.resumen, g.modelo, ahora, anterior?.id ?? null)
@@ -975,6 +1020,12 @@ export function arrancarRun(db: Db, id: number, ahora = Date.now(), o: { correr?
   }
   db.prepare(`UPDATE runs SET estado = 'en_curso', iniciada_en = ?, ultima_hora = 0 WHERE id = ?`).run(ahora, id)
   return leerRun(db, id)!
+}
+
+/** La propuesta más nueva sin arrancar (la de hoy primero): lo que «descartá la propuesta» quiere decir. */
+export function propuestaViva(db: Db, ahora = Date.now()): Run | null {
+  const r = db.prepare(`SELECT * FROM runs WHERE estado = 'propuesta' ORDER BY (fecha = ?) DESC, fecha DESC, id DESC LIMIT 1`).get(fechaLocal(ahora))
+  return r ? deRun(r) : null
 }
 
 export function descartarRun(db: Db, id: number, ahora = Date.now()) {

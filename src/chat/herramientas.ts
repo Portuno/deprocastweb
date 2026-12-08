@@ -25,7 +25,7 @@ import { guardarYo } from '../yo.ts'
 import { archivar, corregir, HORIZONTES, memoriaVigente, recordar, TIPOS_MEMORIA } from '../memoria.ts'
 import { leerJornada, progreso } from '../jornada.ts'
 import {
-  actualizarMision, anotarSideQuest, arrancarRun, bandaPedida, asignarMision, avanceDe, cerrarRun, conAvance, crearMision, descartarRun, enCurso, fijarPrincipal,
+  actualizarMision, anotarSideQuest, arrancarRun, bandaPedida, propuestaViva, RunSinBandas, asignarMision, avanceDe, cerrarRun, conAvance, crearMision, descartarRun, enCurso, fijarPrincipal,
   leerRun, listarMisiones, listarPlantillas, listarReportes, marcarSecundaria, misionesDeRun, NIVELES_MISION, prepararRun, principalDe,
   procesarJugador, proponerPrimarias, rehacerRun, reporteSemana, runActual, semanaDe, type Mision,
 } from '../misiones.ts'
@@ -2380,10 +2380,18 @@ ${a.detalle ?? ''}`)
       excluir: str('Lo que no quiere'), formato: str('Cómo quiere ver las tareas'),
     }),
     ejecutar: async (a, { db }) => {
-      const { run, misiones, avisos } = await prepararRun(db, a)
+      let armada: Awaited<ReturnType<typeof prepararRun>>
+      try {
+        armada = await prepararRun(db, a)
+      } catch (e) {
+        // Fragua #399: sin bandas no es un fallo: se le dice por qué y la propuesta que había queda.
+        if (e instanceof RunSinBandas) return { sin_bandas: true, motivo: e.motivo, avisos: e.avisos, sigue: runActual(db) ? { run: runActual(db)!.id, estado: runActual(db)!.estado } : null, sugerencia: 'Preguntale si achica el pedido, corre el horario o saca alguna exclusión.' }
+        throw e
+      }
+      const { run, misiones, avisos } = armada
       return { run: run.id, estado: run.estado, de: run.inicio, a: run.fin, resumen: run.resumen, agentes: run.agentes.map((x) => x.nombre), avisos, bandas: misiones.map((m) => `${m.inicio} ${m.titulo}`) }
     },
-    resumen: (_, r) => (r?.run ? `preparó una run de ${r.de} a ${r.a} (${r.bandas.length} bandas)` : 'intentó preparar una run'),
+    resumen: (_, r) => (r?.run ? `preparó una run de ${r.de} a ${r.a} (${r.bandas.length} bandas)` : r?.sin_bandas ? 'no le entró ninguna banda a la run' : 'intentó preparar una run'),
   },
   {
     nombre: 'rehacer_run', familia: 'accion', descripcion: 'Rehace la run viva con un cambio en palabras («más corta», «sacá lo de X», «más creativas»). Conserva lo fijado, lo marcado y lo que ya pasó.',
@@ -2411,13 +2419,24 @@ ${a.detalle ?? ''}`)
     nombre: 'cerrar_run', familia: 'accion', descripcion: 'Cierra la run en curso y escribe su reporte (va al corpus y calibra la próxima). Si la propuesta no se va a usar, descartala.',
     parametros: S({ id: int('id; vacío = la viva'), descartar: bool('true para descartar una propuesta sin arrancar') }),
     ejecutar: async (a, { db }) => {
+      // Fragua #398: descartar apunta a una propuesta, nunca a la run en curso. Sin id, busca la propuesta
+      // (aunque haya otra corriendo); si el id es de una en curso, no la toca y lo dice.
+      if (a.descartar) {
+        const prop = a.id ? leerRun(db, a.id) : propuestaViva(db)
+        if (!prop) return { aviso: 'No hay ninguna propuesta para descartar; la run en curso sigue como estaba.', en_curso: runActual(db)?.estado === 'en_curso' ? runActual(db)!.id : null }
+        if (prop.estado !== 'propuesta') return { aviso: `La run ${prop.id} está ${prop.estado.replace('_', ' ')}, no es una propuesta: no la toqué. Para terminarla se cierra (sin «descartar»).`, run: prop.id, estado: prop.estado }
+        descartarRun(db, prop.id)
+        const sigue = runActual(db)
+        return { descartada: prop.id, ...(sigue?.estado === 'en_curso' ? { sigue_en_curso: sigue.id } : {}) }
+      }
       const run = a.id ? leerRun(db, a.id) : runActual(db)
       if (!run) return { error: 'No hay run viva' }
-      if (a.descartar || run.estado === 'propuesta') return (descartarRun(db, run.id), { descartada: run.id })
+      if (run.estado === 'propuesta') return (descartarRun(db, run.id), { descartada: run.id })
+      if (run.estado !== 'en_curso') return { aviso: `La run ${run.id} ya está ${run.estado}.`, run: run.id, estado: run.estado }
       const r = await cerrarRun(db, run.id)
       return { cerrada: run.id, reporte: r.texto }
     },
-    resumen: (_, r) => (r?.descartada ? 'descartó la run propuesta' : r?.cerrada ? 'cerró la run con su reporte' : 'intentó cerrar la run'),
+    resumen: (_, r) => (r?.descartada ? 'descartó la run propuesta' : r?.cerrada ? 'cerró la run con su reporte' : r?.aviso ? 'no tocó la run' : 'intentó cerrar la run'),
   },
   {
     nombre: 'reporte_semanal', familia: 'accion', descripcion: 'Escribe el reporte de la semana (lo hecho, avance de primarias, runs, métricas, lo que otros deben).',
