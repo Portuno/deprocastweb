@@ -2,13 +2,18 @@
 // Librería: lo que leés, mirás, jugás y estudiás. Se carga (vos y Mastropiero), se revisa y se usa:
 // cada obra puede traer su fuente al corpus, abrirse como cuaderno, y el Mentor la vuelve tarea.
 
-const TIPOS_LIB = [['libro', 'Libros', '📖'], ['pelicula', 'Películas', '🎬'], ['serie', 'Series', '📺'], ['videojuego', 'Videojuegos', '🎮'], ['paper', 'Papers', '📄'], ['repositorio', 'Repos', '⌥']]
+const TIPOS_LIB = [['libro', 'Libros', '📖'], ['pelicula', 'Películas', '🎬'], ['serie', 'Series', '📺'], ['videojuego', 'Videojuegos', '🎮'], ['paper', 'Papers y tratados', '📄'], ['repositorio', 'Repos', '⌥'], ['album', 'Álbumes', '💿']]
+// Fragua #407: «Papers y tratados» abarca artículos, manuales, tratados, compendios, bibliotecas y leyes (subtipo opcional).
+const SUBTIPOS_LIB = [['articulo', 'Artículo'], ['manual', 'Manual'], ['tratado', 'Tratado'], ['compendio', 'Compendio'], ['biblioteca', 'Biblioteca'], ['ley', 'Ley']]
+// En singular, para la tarjeta del Mentor.
+const UNA_LIB = { libro: 'libro', pelicula: 'película', serie: 'serie', videojuego: 'videojuego', paper: 'paper o tratado', repositorio: 'repo', album: 'álbum' }
 const ESTADOS_LIB = [['quiero', 'Quiero'], ['en_curso', 'En curso'], ['terminado', 'Terminado'], ['abandonado', 'Abandonado'], ['referencia', 'Referencia']]
-const AUTOR_LIB = { libro: 'Autor', pelicula: 'Dirección', serie: 'Creador', videojuego: 'Estudio', paper: 'Autores', repositorio: 'Owner' }
+const AUTOR_LIB = { libro: 'Autor', pelicula: 'Dirección', serie: 'Creador', videojuego: 'Estudio', paper: 'Autores', repositorio: 'Owner', album: 'Artista / grupo' }
 let libTipo = 'libro'
 let libFiltro = ''
 let libEstado = ''
 let libSoloRevisar = false
+let libSubtipo = ''
 let libEspera = null
 
 function montarLibreria() {
@@ -21,8 +26,9 @@ function montarLibreria() {
     <section class="seccion">
       <div class="tabs" id="lib-tabs"></div>
       <div class="lib-barra">
-        <form class="fila" id="lib-nueva"><input name="titulo" placeholder="Título" required autocomplete="off" style="flex:2;min-width:12em"><input name="autor" placeholder="Autor" autocomplete="off" style="flex:1;min-width:8em"><input name="anio" placeholder="Año" style="width:5em"><button class="btn btn-primario">＋ Sumar</button></form>
+        <form class="fila" id="lib-nueva"><input name="titulo" placeholder="Título" required autocomplete="off" style="flex:2;min-width:12em"><input name="autor" placeholder="Autor" autocomplete="off" style="flex:1;min-width:8em"><input name="anio" placeholder="Año" style="width:5em"><span id="lib-extra"></span><button class="btn btn-primario">＋ Sumar</button></form>
         <div class="fila"><input id="lib-q" placeholder="Buscar…" value="${esc(libFiltro)}" style="width:11em">
+          <select id="lib-subtipo" hidden title="Qué clase de paper o tratado"><option value="">Todo tipo</option>${SUBTIPOS_LIB.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select>
           <select id="lib-estado"><option value="">Todos los estados</option>${ESTADOS_LIB.map(([k, n]) => `<option value="${k}" ${libEstado === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
           <label class="tenue chico"><input type="checkbox" id="lib-revisar" ${libSoloRevisar ? 'checked' : ''}> solo por revisar</label></div>
       </div>
@@ -31,11 +37,13 @@ function montarLibreria() {
   $('#lib-nueva').onsubmit = async (ev) => {
     ev.preventDefault()
     const f = Object.fromEntries(new FormData(ev.target))
+    for (const k of Object.keys(f)) if (f[k] === '') delete f[k]
     try { const r = await api('/libreria', { ...f, tipo: libTipo }); if (!r.nueva) toast('Ya estaba en la Librería'); ev.target.reset(); ev.target.titulo.focus(); refrescarLibreria() } catch (e) { error(e) }
   }
   let t
   $('#lib-q').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { libFiltro = e.target.value; refrescarLibreria() }, 250) }
   $('#lib-estado').onchange = (e) => { libEstado = e.target.value; refrescarLibreria() }
+  $('#lib-subtipo').onchange = (e) => { libSubtipo = e.target.value; refrescarLibreria() }
   $('#lib-revisar').onchange = (e) => { libSoloRevisar = e.target.checked; refrescarLibreria() }
   pintarMentor()
   refrescarLibreria()
@@ -76,7 +84,7 @@ async function pintarMentor() {
   if (!cont) return
   let rs
   try { rs = await api('/mentor') } catch { return }
-  const TIPO = Object.fromEntries(TIPOS_LIB.map(([k, n, i]) => [k, `${i} ${n.toLowerCase().replace(/s$/, '')}`]))
+  const TIPO = Object.fromEntries(TIPOS_LIB.map(([k, , i]) => [k, `${i} ${UNA_LIB[k]}`]))
   cont.innerHTML = rs.length ? `<section class="seccion">
     <div class="seccion-cab"><h3>🧭 El Mentor recomienda</h3><span class="tenue">De tu Librería, para lo que estás empujando esta semana. Aceptar la deja como side quest y pone la obra «en curso».</span></div>
     <div class="tarjetas">${rs.map((r) => `<article class="tarjeta" data-reco="${r.id}">
@@ -97,12 +105,21 @@ async function refrescarLibreria() {
   const tabla = $('#lib-tabla')
   if (!tabla) return
   let d
-  try { d = await api(`/libreria?tipo=${libTipo}${libFiltro ? `&q=${encodeURIComponent(libFiltro)}` : ''}${libEstado ? `&estado=${libEstado}` : ''}`) } catch (e) { return error(e) }
+  const sub = libTipo === 'paper' ? libSubtipo : ''
+  try { d = await api(`/libreria?tipo=${libTipo}${libFiltro ? `&q=${encodeURIComponent(libFiltro)}` : ''}${libEstado ? `&estado=${libEstado}` : ''}${sub ? `&subtipo=${sub}` : ''}`) } catch (e) { return error(e) }
   pintarFlujo(d)
   $('#lib-tabs').innerHTML = TIPOS_LIB.map(([k, n, i]) => `<button data-tab="${k}" class="${libTipo === k ? 'on' : ''}">${i} ${n} <small class="tenue">${d.conteos[k].total}${d.conteos[k].sinRevisar ? ` · ${d.conteos[k].sinRevisar}✦` : ''}</small></button>`).join('')
   $$('#lib-tabs [data-tab]').forEach((b) => (b.onclick = () => { libTipo = b.dataset.tab; refrescarLibreria() }))
   $('#lib-csv').href = `/api/libreria.csv?tipo=${libTipo}`
   $('#lib-nueva').autor.placeholder = AUTOR_LIB[libTipo]
+  // Lo propio de cada tipo: el subtipo de un paper (Fragua #407) y el sello de un álbum (Fragua #406).
+  const extra = libTipo === 'paper' ? 'subtipo' : libTipo === 'album' ? 'sello' : ''
+  if ($('#lib-extra').dataset.tipo !== libTipo) {
+    $('#lib-extra').dataset.tipo = libTipo
+    $('#lib-extra').innerHTML = extra === 'subtipo' ? `<select name="subtipo" title="Qué es"><option value="">Qué es…</option>${SUBTIPOS_LIB.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select>`
+      : extra === 'sello' ? '<input name="sello" placeholder="Sello" autocomplete="off" style="width:8em">' : ''
+  }
+  $('#lib-subtipo').hidden = libTipo !== 'paper'
   clearTimeout(libEspera)
   if (d.poblando || d.expandiendo) libEspera = setTimeout(() => cuandoSeVea(() => { if (vista === 'libreria') refrescarLibreria() }), 4000)
 
@@ -112,16 +129,19 @@ async function refrescarLibreria() {
     ? `<span class="estado-chip ok" title="${esc(o.resumen ?? 'Su fuente está en el corpus')}">en corpus</span>${o.piezas.length ? `<button class="btn btn-chico" data-cuaderno title="Abrir un cuaderno con esta obra para preguntarle">Cuaderno</button>` : ''}`
     : o.expansion ? `<span class="estado-chip" title="Probá con un link en la columna Link">${esc(o.expansion)}</span><button class="btn btn-chico" data-expandir title="Volver a buscar su fuente">↻</button>`
       : `<button class="btn btn-chico" data-expandir title="Traer su fuente (README, abstract, Wikipedia) a tu corpus">⇣ Al corpus</button>`
-  tabla.innerHTML = `<thead><tr><th>Título</th><th>${AUTOR_LIB[libTipo]}</th><th>Año</th><th>Estado</th><th>Valor</th><th>Etiquetas</th><th>Notas</th><th>Link</th><th>Usar</th><th></th></tr></thead>
+  const colExtra = (o) => extra === 'subtipo'
+    ? `<td><select data-campo="subtipo" class="lib-subtipo"><option value="">—</option>${SUBTIPOS_LIB.map(([k, n]) => `<option value="${k}" ${o.subtipo === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td>`
+    : extra === 'sello' ? celda('sello', o.sello) : ''
+  tabla.innerHTML = `<thead><tr><th>Título</th><th>${AUTOR_LIB[libTipo]}</th><th>Año</th>${extra === 'subtipo' ? '<th>Qué es</th>' : extra === 'sello' ? '<th>Sello</th>' : ''}<th>Estado</th><th>Valor</th><th>Etiquetas</th><th>Notas</th><th>Link</th><th>Usar</th><th></th></tr></thead>
     <tbody>${obras.map((o) => `<tr data-id="${o.id}" class="${o.revisada ? '' : 'sin-revisar'}" title="${o.revisada ? '' : 'La cargó Mastropiero: revisala'}">
-      ${celda('titulo', o.titulo, o.resumen ? `title="${esc(o.resumen)}"` : '')}${celda('autor', o.autor)}${celda('anio', o.anio)}
+      ${celda('titulo', o.titulo, o.resumen ? `title="${esc(o.resumen)}"` : '')}${celda('autor', o.autor)}${celda('anio', o.anio)}${colExtra(o)}
       <td><select data-campo="estado" class="lib-estado ${o.estado}">${ESTADOS_LIB.map(([k, n]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
       <td><select data-campo="valoracion" class="lib-valor"><option value="">—</option>${Array.from({ length: 12 }, (_, i) => `<option ${o.valoracion === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></td>
       ${celda('etiquetas', o.etiquetas.join(', '))}${celda('notas', o.notas)}
       <td class="lib-link">${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer" title="${esc(o.url)}">↗</a>` : ''}<span contenteditable="true" data-campo="url" class="tenue" title="Pegá un link"></span></td>
       <td class="lib-usar">${usoDe(o)}</td>
       <td class="lib-acc">${o.piezas.length ? `<a href="#" data-pieza="${o.piezas[0]}" title="De dónde salió (${o.piezas.length} pieza${o.piezas.length > 1 ? 's' : ''})">❦</a>` : ''}${o.revisada ? '' : '<button class="btn btn-chico" data-ok title="Está bien así">✓</button>'}<button class="btn btn-chico" data-borrar title="Borrar">✕</button></td>
-    </tr>`).join('') || `<tr><td colspan="10" class="vacio">${libSoloRevisar ? 'No queda nada por revisar acá. 🎉' : 'Nada todavía. Sumá arriba, o «Buscar más en mi corpus».'}</td></tr>`}</tbody>`
+    </tr>`).join('') || `<tr><td colspan="${extra ? 11 : 10}" class="vacio">${libSoloRevisar ? 'No queda nada por revisar acá. 🎉' : 'Nada todavía. Sumá arriba, o «Buscar más en mi corpus».'}</td></tr>`}</tbody>`
   const guardar = async (tr, cambio) => { try { await api(`/libreria/${tr.dataset.id}`, cambio); tr.classList.remove('sin-revisar'); tr.querySelector('[data-ok]')?.remove() } catch (e) { error(e); refrescarLibreria() } }
   $$('[contenteditable][data-campo]', tabla).forEach((td) => {
     const antes = td.textContent

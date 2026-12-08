@@ -2545,7 +2545,10 @@ const COLUMNAS_NUEVAS: Record<string, [string, string][]> = {
   ],
   obras: [
     ['resumen', 'TEXT'], ['expandida_en', 'INTEGER'], ['expansion', 'TEXT'],
+    ['subtipo', 'TEXT'], // solo paper: articulo | manual | tratado | compendio | biblioteca | ley (Fragua #407)
+    ['sello', 'TEXT'], // solo album: el sello discográfico (Fragua #406)
   ],
+  obras_propuestas: [['subtipo', 'TEXT']], // Fragua #407: «tengo este manual» propone un paper con su subtipo
   memoria: [
     ['pieza_id', 'INTEGER'], // la pieza del corpus de la que salió, si salió de una
   ],

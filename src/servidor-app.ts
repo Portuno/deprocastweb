@@ -878,7 +878,7 @@ const rutas: [string, RegExp, Ruta][] = [
 
   // Librería
   ['GET', /^\/api\/libreria$/, (_, __, q) => ({
-    obras: listarObras(db, { tipo: q.get('tipo') || null, q: q.get('q') || null, estado: q.get('estado') || null }), conteos: conteosLibreria(db), panorama: panorama(db),
+    obras: listarObras(db, { tipo: q.get('tipo') || null, q: q.get('q') || null, estado: q.get('estado') || null, subtipo: q.get('subtipo') || null }), conteos: conteosLibreria(db), panorama: panorama(db),
     poblando: poblando.activo ? poblando.paso : null, expandiendo: expandiendo.activo ? { ...expandiendo } : null,
   })],
   ['POST', /^\/api\/libreria\/expandir$/, (b) => {

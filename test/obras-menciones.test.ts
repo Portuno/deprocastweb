@@ -31,3 +31,17 @@ test('altas en la Librería desde lo que menciona (Fragua #181): propuesta para 
   assert.deepEqual({ ...obra }, { titulo: 'Dune', autor: 'Frank Herbert', estado: 'quiero' })
   assert.equal(propuestasPendientes(db).length, 0)
 })
+
+test('Fragua #406 y #407: «quiero oír X» y «tengo este manual» suenan a obra; el álbum y el subtipo llegan a la Librería', async () => {
+  const { PARECE_OBRA } = await import('../src/obras-menciones.ts')
+  for (const t of ['quiero oír Artaud de Spinetta', 'este disco está bueno', 'tengo este manual de Python', 'esta ley me sirve', 'el tratado de Kant']) assert.ok(PARECE_OBRA.test(t), t)
+  const db = abrir(':memory:')
+  _probarObras(async () => ({ obras: [
+    { tipo: 'album', titulo: 'Artaud', autor: 'Pescado Rabioso', estado: 'quiero', ambigua: false },
+    { tipo: 'paper', subtipo: 'manual', titulo: 'Manual de Python', autor: null, estado: 'en_curso', ambigua: false },
+  ] }))
+  const ps = await detectarObras(db, 'quiero oír Artaud y tengo este manual de Python')
+  assert.deepEqual(ps.map((p) => [p.tipo, p.subtipo, p.titulo]), [['album', null, 'Artaud'], ['paper', 'manual', 'Manual de Python']])
+  for (const p of ps) await resolverPropuestaObra(db, p.id, 'aceptar')
+  assert.deepEqual(db.prepare('SELECT tipo, subtipo, autor FROM obras ORDER BY id').all().map((r: any) => [r.tipo, r.subtipo, r.autor]), [['album', null, 'Pescado Rabioso'], ['paper', 'manual', null]])
+})

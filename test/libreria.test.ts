@@ -90,3 +90,45 @@ test('librería: expandir trae la fuente al corpus (README del repo, o la págin
   assert.deepEqual(leerCuaderno(db, c.id)!.fuentes.map((f) => f.id), [r2.piezaId])
   await assert.rejects(cuadernoDeObra(db, nada.id), /expandila primero/)
 })
+
+test('Fragua #406: el álbum es un tipo más (artista, año, sello, estado y valoración 1–12), con su filtro y sin duplicar', () => {
+  const db = abrir(':memory:')
+  const a = agregarObra(db, { tipo: 'album', titulo: 'Clics modernos', autor: 'Charly García', anio: 1983, sello: 'Interdisc', estado: 'terminado', valoracion: 12 })
+  assert.equal(a.nueva, true)
+  assert.deepEqual([a.obra.tipo, a.obra.autor, a.obra.anio, a.obra.sello, a.obra.estado, a.obra.valoracion], ['album', 'Charly García', 1983, 'Interdisc', 'terminado', 12])
+  assert.equal(agregarObra(db, { tipo: 'album', titulo: 'clics modernos', autor: 'charly garcia' }).nueva, false, 'el mismo disco del mismo artista')
+  assert.equal(agregarObra(db, { tipo: 'album', titulo: 'Greatest Hits', autor: 'Queen' }).nueva, true)
+  assert.equal(agregarObra(db, { tipo: 'album', titulo: 'Greatest Hits', autor: 'ABBA' }).nueva, true, 'mismo título, otro artista: otro disco')
+  assert.equal(listarObras(db, { tipo: 'album' }).length, 3)
+  assert.equal(conteos(db).album.total, 3)
+  assert.equal(listarObras(db, { q: 'Interdisc' })[0].titulo, 'Clics modernos', 'se busca también por sello')
+  // El sello es del álbum: en otro tipo no se guarda.
+  assert.equal(agregarObra(db, { tipo: 'libro', titulo: 'Rayuela', sello: 'Sudamericana' }).obra.sello, null)
+  const e = editarObra(db, a.obra.id, { sello: 'Sony' })!
+  assert.equal(e.sello, 'Sony')
+  assert.match(aCsv(listarObras(db, { tipo: 'album', q: 'Clics' })), /album,Clics modernos,Charly García,1983,terminado,12,.*,,Sony$/m)
+})
+
+test('Fragua #407: «Papers y tratados»: el tipo interno sigue siendo paper, con subtipo opcional (manual, tratado, ley…) y su filtro', async () => {
+  const db = abrir(':memory:')
+  const viejo = agregarObra(db, { tipo: 'paper', titulo: 'Attention Is All You Need' }).obra
+  assert.equal(viejo.subtipo, null, 'lo ya cargado queda sin subtipo')
+  const ley = agregarObra(db, { tipo: 'paper', titulo: 'Ley de Contrato de Trabajo 20.744', subtipo: 'Ley' }).obra
+  assert.equal(ley.subtipo, 'ley')
+  assert.equal(agregarObra(db, { tipo: 'paper', titulo: 'Manual de estilo', subtipo: 'manuales' }).obra.subtipo, 'manual')
+  assert.equal(agregarObra(db, { tipo: 'paper', titulo: 'Leyes de Indias', subtipo: 'leyes' }).obra.subtipo, 'ley')
+  assert.throws(() => agregarObra(db, { tipo: 'paper', titulo: 'X', subtipo: 'receta' }), /Subtipo desconocido/)
+  assert.equal(agregarObra(db, { tipo: 'libro', titulo: 'Y', subtipo: 'manual' }).obra.subtipo, null, 'el subtipo es solo de paper')
+  assert.deepEqual(listarObras(db, { tipo: 'paper', subtipo: 'ley' }).map((o) => o.titulo).sort(), ['Ley de Contrato de Trabajo 20.744', 'Leyes de Indias'])
+  assert.equal(editarObra(db, viejo.id, { subtipo: 'articulo' })!.subtipo, 'articulo')
+  assert.equal(editarObra(db, viejo.id, { subtipo: '' })!.subtipo, null, 'se puede dejar sin subtipo')
+  const { NOMBRE_TIPO_OBRA } = await import('../src/libreria.ts')
+  assert.equal(NOMBRE_TIPO_OBRA.paper, 'Papers y tratados')
+  assert.equal(NOMBRE_TIPO_OBRA.album, 'Álbumes')
+  // El chat los reconoce: el tipo «album» y el subtipo están en las herramientas.
+  const { HERRAMIENTAS } = await import('../src/chat/herramientas.ts')
+  const agregar = HERRAMIENTAS.find((h) => h.nombre === 'agregar_obra')!.parametros as any
+  assert.ok(agregar.properties.tipo.enum.includes('album'))
+  assert.deepEqual(agregar.properties.subtipo.enum, ['articulo', 'manual', 'tratado', 'compendio', 'biblioteca', 'ley'])
+  assert.match(HERRAMIENTAS.find((h) => h.nombre === 'agregar_obra')!.descripcion, /este disco está bueno/)
+})

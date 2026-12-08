@@ -7,20 +7,22 @@
 import type { Db } from './db.ts'
 
 /** Solo se mira (y se gasta) si el texto suena a una obra. */
-export const PARECE_OBRA = /\b(quiero (leer|ver|jugar|mirar)|tengo que (leer|ver)|estoy (leyendo|viendo|jugando)|termin[eé] (de (leer|ver)|el libro|la (serie|peli|pel[ií]cula)|el juego)|me (recomendaron|pasaron)|(el|un|este) (libro|paper|repo|repositorio|ensayo)|(la|una|esta) (peli|pel[ií]cula|serie|novela)|(el|un|este) (juego|videojuego|documental)|abandon[eé] (el libro|la serie)|github\.com\/)/i
+export const PARECE_OBRA = /\b(quiero (leer|ver|jugar|mirar|o[ií]r|escuchar)|tengo que (leer|ver|o[ií]r|escuchar)|estoy (leyendo|viendo|jugando|escuchando)|termin[eé] (de (leer|ver|escuchar)|el libro|la (serie|peli|pel[ií]cula)|el juego|el disco)|me (recomendaron|pasaron)|(el|un|este|tengo este) (libro|paper|repo|repositorio|ensayo|manual|tratado|compendio|disco|[aá]lbum)|(la|una|esta) (peli|pel[ií]cula|serie|novela|ley|biblioteca)|(el|un|este) (juego|videojuego|documental)|abandon[eé] (el libro|la serie)|github\.com\/)/i
 
-export type Propuesta = { id: number; tipo: string; titulo: string; autor: string | null; estado: string; texto: string; fuente: string | null; creada: number }
+export type Propuesta = { id: number; tipo: string; subtipo: string | null; titulo: string; autor: string | null; estado: string; texto: string; fuente: string | null; creada: number }
 
 let modelo = async (db: Db, sistema: string, usuario: string): Promise<any> =>
   (await (await import('./modelo.ts')).pedirJson<any>({ db, clase: 'mastropiero', agenteId: 'libreria' }, sistema, usuario, { temperatura: 0.1, maxTokens: 900 })).datos
 export function _probarObras(f: typeof modelo) { modelo = f }
 
-const SISTEMA = `Detectás obras que él menciona en lo que dice: libros, películas, series, videojuegos, papers y repositorios. Solo las que nombra con título (no «un libro de historia»).
-Para cada una: tipo (libro | pelicula | serie | videojuego | paper | repositorio), el título tal cual, el autor/director/owner SOLO si lo dijo, y el estado según el verbo: quiero (quiere leer/ver, se la recomendaron), en_curso (está leyendo/viendo), terminado (terminó), abandonado (la dejó).
+const SISTEMA = `Detectás obras que él menciona en lo que dice: libros, películas, series, videojuegos, papers y tratados, repositorios y álbumes. Solo las que nombra con título (no «un libro de historia»).
+«paper» es en sentido amplio: artículos, manuales, tratados, compendios, bibliotecas y leyes; decí cuál en "subtipo" (articulo | manual | tratado | compendio | biblioteca | ley), o null. Un «album» es un disco que nombra («quiero oír X», «este disco está bueno»), con el artista o grupo en "autor".
+Para cada una: tipo (libro | pelicula | serie | videojuego | paper | repositorio | album), el título tal cual, el autor/director/owner/artista SOLO si lo dijo, y el estado según el verbo: quiero (quiere leer/ver, se la recomendaron), en_curso (está leyendo/viendo), terminado (terminó), abandonado (la dejó).
 Si el título es ambiguo (hay varias obras conocidas con ese nombre y no se sabe cuál, o no queda claro si es libro o película), marcá "ambigua": true y escribí la pregunta corta para aclararlo.
-Forma: {"obras": [{"tipo": "...", "titulo": "...", "autor": null, "estado": "...", "ambigua": false, "pregunta": null}]}`
+Forma: {"obras": [{"tipo": "...", "subtipo": null, "titulo": "...", "autor": null, "estado": "...", "ambigua": false, "pregunta": null}]}`
 
-const TIPOS = ['libro', 'pelicula', 'serie', 'videojuego', 'paper', 'repositorio']
+const TIPOS = ['libro', 'pelicula', 'serie', 'videojuego', 'paper', 'repositorio', 'album']
+const SUBTIPOS = ['articulo', 'manual', 'tratado', 'compendio', 'biblioteca', 'ley']
 const ESTADOS = ['quiero', 'en_curso', 'terminado', 'abandonado']
 const normal = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
 
@@ -42,8 +44,9 @@ export async function detectarObras(db: Db, texto: string, fuente: string | null
     const n = normal(titulo)
     if ((db.prepare('SELECT titulo FROM obras WHERE tipo = ?').all(tipo) as { titulo: string }[]).some((x) => normal(x.titulo) === n)) continue
     if ((db.prepare(`SELECT titulo FROM obras_propuestas WHERE tipo = ? AND estado = 'pendiente'`).all(tipo) as { titulo: string }[]).some((x) => normal(x.titulo) === n)) continue
-    const r = db.prepare(`INSERT INTO obras_propuestas (tipo, titulo, autor, estado_obra, texto, fuente, estado, creada) VALUES (?, ?, ?, ?, ?, ?, 'pendiente', ?)`)
-      .run(tipo, titulo, o?.autor ? String(o.autor).trim().slice(0, 200) : null, ESTADOS.includes(String(o?.estado)) ? String(o.estado) : 'quiero', texto.slice(0, 600), fuente, ahora)
+    const subtipo = tipo === 'paper' && SUBTIPOS.includes(String(o?.subtipo)) ? String(o.subtipo) : null
+    const r = db.prepare(`INSERT INTO obras_propuestas (tipo, subtipo, titulo, autor, estado_obra, texto, fuente, estado, creada) VALUES (?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)`)
+      .run(tipo, subtipo, titulo, o?.autor ? String(o.autor).trim().slice(0, 200) : null, ESTADOS.includes(String(o?.estado)) ? String(o.estado) : 'quiero', texto.slice(0, 600), fuente, ahora)
     nuevas.push(Number(r.lastInsertRowid))
   }
   return nuevas.map((id) => leer(db, id)!)
@@ -51,7 +54,7 @@ export async function detectarObras(db: Db, texto: string, fuente: string | null
 
 function leer(db: Db, id: number): Propuesta | null {
   const r = db.prepare('SELECT * FROM obras_propuestas WHERE id = ?').get(id) as any
-  return r ? { id: r.id, tipo: r.tipo, titulo: r.titulo, autor: r.autor, estado: r.estado_obra, texto: r.texto, fuente: r.fuente, creada: r.creada } : null
+  return r ? { id: r.id, tipo: r.tipo, subtipo: r.subtipo ?? null, titulo: r.titulo, autor: r.autor, estado: r.estado_obra, texto: r.texto, fuente: r.fuente, creada: r.creada } : null
 }
 
 export const propuestasPendientes = (db: Db, limite = 12) =>
@@ -64,5 +67,5 @@ export async function resolverPropuestaObra(db: Db, id: number, accion: 'aceptar
   if (!p) throw new Error(`No existe la propuesta ${id}`)
   db.prepare(`UPDATE obras_propuestas SET estado = ? WHERE id = ?`).run(accion === 'aceptar' ? 'aceptada' : 'descartada', id)
   if (accion === 'descartar') return { ok: true }
-  return (await import('./libreria.ts')).agregarObra(db, { tipo: p.tipo, titulo: p.titulo, autor: p.autor, estado: p.estado, notas: `Lo mencionaste: «${p.texto.slice(0, 200)}»`, origen: 'operador' }, ahora)
+  return (await import('./libreria.ts')).agregarObra(db, { tipo: p.tipo, subtipo: p.subtipo, titulo: p.titulo, autor: p.autor, estado: p.estado, notas: `Lo mencionaste: «${p.texto.slice(0, 200)}»`, origen: 'operador' }, ahora)
 }

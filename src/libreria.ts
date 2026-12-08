@@ -1,5 +1,5 @@
 /**
- * Librería: sus obras como planillas. Libros, películas, series, videojuegos, papers y repositorios, cada uno con su
+ * Librería: sus obras como planillas. Libros, películas, series, videojuegos, papers y tratados, repositorios y álbumes, cada uno con su
  * estado (quiero, en curso, terminado, abandonado, referencia), su valoración en la escala de la criba (1–12), notas,
  * etiquetas y de qué piezas del corpus sale. Él carga a mano; Mastropiero también la puebla desde el corpus (repos y
  * papers por su URL; el resto, leyendo lo que él dijo o guardó, solo obras nombradas con todas las letras) y esas
@@ -11,13 +11,26 @@ import { asegurarFuente, insertar } from './corpus.ts'
 import { buscarWeb, hayBuscadorWeb, leerPagina } from './web.ts'
 import { crearCuaderno, sumarFuentes } from './cuadernos.ts'
 
-export const TIPOS_OBRA = ['libro', 'pelicula', 'serie', 'videojuego', 'paper', 'repositorio'] as const
+export const TIPOS_OBRA = ['libro', 'pelicula', 'serie', 'videojuego', 'paper', 'repositorio', 'album'] as const
 export type TipoObra = (typeof TIPOS_OBRA)[number]
 export const ESTADOS_OBRA = ['quiero', 'en_curso', 'terminado', 'abandonado', 'referencia'] as const
+/**
+ * Fragua #407: «paper» es en sentido amplio (manuales, tratados, compendios, bibliotecas, leyes). El tipo interno no
+ * cambia; el subtipo es opcional y dice cuál de ellos es.
+ */
+export const SUBTIPOS_PAPER = ['articulo', 'manual', 'tratado', 'compendio', 'biblioteca', 'ley'] as const
+/** Cómo se nombra cada tipo en la pantalla y en el chat (el tipo interno no cambia). */
+export const NOMBRE_TIPO_OBRA: Record<TipoObra, string> = {
+  libro: 'Libros', pelicula: 'Películas', serie: 'Series', videojuego: 'Videojuegos', paper: 'Papers y tratados', repositorio: 'Repos', album: 'Álbumes',
+}
 
 export type Obra = {
   id: number; tipo: TipoObra; titulo: string; autor: string | null; anio: number | null; estado: string; valoracion: number | null
   url: string | null; notas: string | null; etiquetas: string[]; piezas: number[]; origen: 'operador' | 'mastropiero'; revisada: boolean
+  /** Solo paper: artículo, manual, tratado, compendio, biblioteca o ley (Fragua #407). */
+  subtipo: string | null
+  /** Solo álbum: el sello (Fragua #406). */
+  sello: string | null
   resumen: string | null; expandidaEn: number | null; expansion: string | null
   creadaEn: number; editadaEn: number
 }
@@ -25,37 +38,52 @@ export type Obra = {
 const deFila = (r: any): Obra => ({
   id: r.id, tipo: r.tipo, titulo: r.titulo, autor: r.autor, anio: r.anio, estado: r.estado, valoracion: r.valoracion, url: r.url, notas: r.notas,
   etiquetas: r.etiquetas ? JSON.parse(r.etiquetas) : [], piezas: r.piezas ? JSON.parse(r.piezas) : [], origen: r.origen, revisada: !!r.revisada,
+  subtipo: r.subtipo ?? null, sello: r.sello ?? null,
   resumen: r.resumen ?? null, expandidaEn: r.expandida_en ?? null, expansion: r.expansion ?? null,
   creadaEn: r.creada_en, editadaEn: r.editada_en,
 })
 
 const norm = (s: string | null | undefined) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/^(el|la|los|las|the|a|an)\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim()
-/** La misma obra no entra dos veces: por URL si la tiene; si no, por tipo + título (+ autor si lo hay). */
+/** La misma obra no entra dos veces: por URL si la tiene; si no, por tipo + título (un álbum, + artista: hay muchos «Greatest Hits»). */
 const huella = (o: { tipo: string; titulo: string; autor?: string | null; url?: string | null }) =>
-  o.url && /github\.com|arxiv\.org|doi\.org/.test(o.url) ? `url:${o.url.toLowerCase().replace(/[#?].*$/, '').replace(/\/+$/, '')}` : `${o.tipo}:${norm(o.titulo)}`
+  o.url && /github\.com|arxiv\.org|doi\.org/.test(o.url) ? `url:${o.url.toLowerCase().replace(/[#?].*$/, '').replace(/\/+$/, '')}`
+    : o.tipo === 'album' && norm(o.autor) ? `album:${norm(o.titulo)}|${norm(o.autor)}` : `${o.tipo}:${norm(o.titulo)}`
+
+/** El subtipo vale solo para un paper y solo si es uno de los conocidos (acepta «artículo», «Ley»…). */
+export function subtipoDe(tipo: string, v: unknown): string | null {
+  if (tipo !== 'paper' || v == null || v === '') return null
+  const k = norm(String(v)).replace(/\s+/g, '')
+  const sub = SUBTIPOS_PAPER.find((x) => k === x || k === `${x}s` || k === `${x}es`)
+  if (!sub) throw new Error(`Subtipo desconocido: ${v} (${SUBTIPOS_PAPER.join(', ')})`)
+  return sub
+}
+const selloDe = (tipo: string, v: unknown) => (tipo === 'album' ? String(v ?? '').trim().slice(0, 200) || null : null)
 
 export function agregarObra(db: Db, o: {
   tipo: string; titulo: string; autor?: string | null; anio?: number | string | null; estado?: string | null; valoracion?: number | string | null
   url?: string | null; notas?: string | null; etiquetas?: string[]; piezas?: number[]; origen?: 'operador' | 'mastropiero'
+  subtipo?: string | null; sello?: string | null
 }, ahora = Date.now()): { obra: Obra; nueva: boolean } {
   if (!TIPOS_OBRA.includes(o.tipo as TipoObra)) throw new Error(`Tipo desconocido: ${o.tipo} (${TIPOS_OBRA.join(', ')})`)
   const titulo = String(o.titulo ?? '').trim().slice(0, 300)
   if (!titulo) throw new Error('La obra necesita un título')
   const origen = o.origen ?? 'operador'
+  const subtipo = subtipoDe(o.tipo, o.subtipo)
+  const sello = selloDe(o.tipo, o.sello)
   const h = huella({ ...o, titulo })
   const ya = db.prepare('SELECT * FROM obras WHERE huella = ?').get(h) as any
   if (ya) {
     // Ya estaba: suma las piezas donde aparece (y lo que faltaba), sin pisar lo que él escribió.
     const piezas = [...new Set([...(ya.piezas ? JSON.parse(ya.piezas) : []), ...(o.piezas ?? [])])]
-    db.prepare('UPDATE obras SET piezas = ?, autor = COALESCE(autor, ?), anio = COALESCE(anio, ?), url = COALESCE(url, ?) WHERE id = ?')
-      .run(JSON.stringify(piezas), o.autor || null, anioDe(o.anio), o.url || null, ya.id)
+    db.prepare('UPDATE obras SET piezas = ?, autor = COALESCE(autor, ?), anio = COALESCE(anio, ?), url = COALESCE(url, ?), subtipo = COALESCE(subtipo, ?), sello = COALESCE(sello, ?) WHERE id = ?')
+      .run(JSON.stringify(piezas), o.autor || null, anioDe(o.anio), o.url || null, subtipo, sello, ya.id)
     return { obra: leerObra(db, ya.id)!, nueva: false }
   }
-  const r = db.prepare(`INSERT INTO obras (tipo, titulo, autor, anio, estado, valoracion, url, notas, etiquetas, piezas, origen, revisada, huella, creada_en, editada_en)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+  const r = db.prepare(`INSERT INTO obras (tipo, titulo, autor, anio, estado, valoracion, url, notas, etiquetas, piezas, origen, revisada, huella, creada_en, editada_en, subtipo, sello)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     o.tipo, titulo, o.autor?.trim() || null, anioDe(o.anio), ESTADOS_OBRA.includes(o.estado as any) ? o.estado! : (origen === 'operador' ? 'quiero' : 'referencia'),
     valoracionDe(o.valoracion), o.url?.trim() || null, o.notas?.trim() || null, JSON.stringify(o.etiquetas ?? []), JSON.stringify(o.piezas ?? []),
-    origen, origen === 'operador' ? 1 : 0, h, ahora, ahora)
+    origen, origen === 'operador' ? 1 : 0, h, ahora, ahora, subtipo, sello)
   return { obra: leerObra(db, Number(r.lastInsertRowid))!, nueva: true }
 }
 
@@ -64,12 +92,13 @@ const valoracionDe = (v: unknown) => (v == null || v === '' ? null : Math.max(1,
 
 export const leerObra = (db: Db, id: number): Obra | null => { const r = db.prepare('SELECT * FROM obras WHERE id = ?').get(id); return r ? deFila(r) : null }
 
-export function listarObras(db: Db, f: { tipo?: string | null; q?: string | null; estado?: string | null; limite?: number } = {}): Obra[] {
+export function listarObras(db: Db, f: { tipo?: string | null; q?: string | null; estado?: string | null; subtipo?: string | null; limite?: number } = {}): Obra[] {
   const w: string[] = []
   const a: (string | number)[] = []
   if (f.tipo) w.push('tipo = ?'), a.push(f.tipo)
+  if (f.subtipo) w.push('subtipo = ?'), a.push(subtipoDe('paper', f.subtipo)!)
   if (f.estado) w.push('estado = ?'), a.push(f.estado)
-  if (f.q) w.push('(titulo LIKE ? OR autor LIKE ? OR notas LIKE ? OR etiquetas LIKE ?)'), a.push(...Array(4).fill(`%${f.q}%`))
+  if (f.q) w.push('(titulo LIKE ? OR autor LIKE ? OR notas LIKE ? OR etiquetas LIKE ? OR sello LIKE ?)'), a.push(...Array(5).fill(`%${f.q}%`))
   return db.prepare(`SELECT * FROM obras ${w.length ? `WHERE ${w.join(' AND ')}` : ''} ORDER BY revisada, editada_en DESC, id DESC LIMIT ?`).all(...a, f.limite ?? 2000).map(deFila)
 }
 
@@ -80,12 +109,17 @@ export function conteos(db: Db): Record<string, { total: number; sinRevisar: num
 }
 
 /** Él edita una celda: lo que toca queda revisado. */
-export function editarObra(db: Db, id: number, c: Partial<{ tipo: string; titulo: string; autor: string | null; anio: number | string | null; estado: string; valoracion: number | string | null; url: string | null; notas: string | null; etiquetas: string[] | string; revisada: boolean; borrar: boolean }>, ahora = Date.now()): Obra | null {
+export function editarObra(db: Db, id: number, c: Partial<{ subtipo: string | null; sello: string | null; tipo: string; titulo: string; autor: string | null; anio: number | string | null; estado: string; valoracion: number | string | null; url: string | null; notas: string | null; etiquetas: string[] | string; revisada: boolean; borrar: boolean }>, ahora = Date.now()): Obra | null {
   const o = leerObra(db, id)
   if (!o) throw new Error(`No existe la obra ${id}`)
   if (c.borrar) { db.prepare('DELETE FROM obras WHERE id = ?').run(id); return null }
   const sets: [string, unknown][] = []
   if (c.tipo !== undefined) { if (!TIPOS_OBRA.includes(c.tipo as TipoObra)) throw new Error(`Tipo desconocido: ${c.tipo}`); sets.push(['tipo', c.tipo]) }
+  const tipo = c.tipo ?? o.tipo
+  if (c.subtipo !== undefined) sets.push(['subtipo', subtipoDe(tipo, c.subtipo)])
+  else if (c.tipo !== undefined && tipo !== 'paper') sets.push(['subtipo', null])
+  if (c.sello !== undefined) sets.push(['sello', selloDe(tipo, c.sello)])
+  else if (c.tipo !== undefined && tipo !== 'album') sets.push(['sello', null])
   if (c.titulo !== undefined) { if (!String(c.titulo).trim()) throw new Error('El título no puede quedar vacío'); sets.push(['titulo', String(c.titulo).trim()]) }
   if (c.autor !== undefined) sets.push(['autor', String(c.autor ?? '').trim() || null])
   if (c.anio !== undefined) sets.push(['anio', anioDe(c.anio)])
@@ -102,7 +136,7 @@ export function editarObra(db: Db, id: number, c: Partial<{ tipo: string; titulo
 /** La planilla en CSV (para abrirla en Excel o Sheets). */
 export function aCsv(obras: Obra[]): string {
   const c = (v: unknown) => { const s = String(v ?? ''); return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
-  return ['tipo,titulo,autor,anio,estado,valoracion,url,etiquetas,notas,origen', ...obras.map((o) => [o.tipo, o.titulo, o.autor, o.anio, o.estado, o.valoracion, o.url, o.etiquetas.join(' | '), o.notas, o.origen].map(c).join(','))].join('\n')
+  return ['tipo,titulo,autor,anio,estado,valoracion,url,etiquetas,notas,origen,subtipo,sello', ...obras.map((o) => [o.tipo, o.titulo, o.autor, o.anio, o.estado, o.valoracion, o.url, o.etiquetas.join(' | '), o.notas, o.origen, o.subtipo, o.sello].map(c).join(','))].join('\n')
 }
 
 // ─── poblar desde el corpus ─────────────────────────────────────────────
@@ -124,8 +158,9 @@ export function obrasPorUrl(db: Db, ahora = Date.now(), titulos: string[] = []):
   return nuevas
 }
 
-const SISTEMA_OBRAS = `Encontrás obras culturales NOMBRADAS en textos de un archivo personal: libros, películas, series, videojuegos, papers.
-Forma: {"obras": [{"tipo": "libro"|"pelicula"|"serie"|"videojuego"|"paper", "titulo": string, "autor": string|null, "anio": number|null, "texto": number}]}
+const SISTEMA_OBRAS = `Encontrás obras culturales NOMBRADAS en textos de un archivo personal: libros, películas, series, videojuegos, papers y tratados (artículos, manuales, tratados, compendios, bibliotecas, leyes) y álbumes de música.
+Forma: {"obras": [{"tipo": "libro"|"pelicula"|"serie"|"videojuego"|"paper"|"album", "subtipo": "articulo"|"manual"|"tratado"|"compendio"|"biblioteca"|"ley"|null, "titulo": string, "autor": string|null, "anio": number|null, "texto": number}]}
+- "subtipo" solo para paper. Un álbum es un disco declarado por su título (no una canción suelta ni lo que sonó): "autor" es el artista o grupo.
 - Solo obras con título propio dicho o escrito en el texto (no «un libro de marketing», no temas, no personas solas, no cuentas de redes).
 - "autor": autor, director o estudio, solo si aparece o es inequívoco por el título. "anio" solo si aparece.
 - "texto" es el número del texto donde aparece. Si no hay ninguna, {"obras": []}.`
@@ -162,7 +197,9 @@ export async function poblarLibreria(db: Db, o: { limite?: number; ahora?: numbe
       for (const ob of Array.isArray(datos.obras) ? datos.obras : []) {
         const pieza = tanda[Number(ob.texto) - 1]?.id
         if (!TIPOS_OBRA.includes(ob.tipo) || !ob.titulo) continue
-        const r = agregarObra(db, { tipo: ob.tipo, titulo: ob.titulo, autor: ob.autor ?? null, anio: ob.anio ?? null, piezas: pieza ? [pieza] : [], origen: 'mastropiero' }, ahora)
+        let subtipo: string | null = null
+        try { subtipo = subtipoDe(ob.tipo, ob.subtipo) } catch { /* uno raro: sin subtipo */ }
+        const r = agregarObra(db, { tipo: ob.tipo, titulo: ob.titulo, autor: ob.autor ?? null, anio: ob.anio ?? null, subtipo, piezas: pieza ? [pieza] : [], origen: 'mastropiero' }, ahora)
         if (r.nueva) (nuevas++, titulos.push(r.obra.titulo))
       }
       const ins = db.prepare('INSERT OR IGNORE INTO libreria_leidas (pieza_id, en) VALUES (?, ?)')
@@ -183,7 +220,7 @@ export function libreriaParaPrompt(db: Db): string {
 
 // ─── usar la Librería: expandir el corpus con cada obra ─────────────────
 
-const TIPO_LEGIBLE: Record<string, string> = { libro: 'libro', pelicula: 'película', serie: 'serie', videojuego: 'videojuego', paper: 'paper', repositorio: 'repositorio' }
+const TIPO_LEGIBLE: Record<string, string> = { libro: 'libro', pelicula: 'película', serie: 'serie', videojuego: 'videojuego', paper: 'paper', repositorio: 'repositorio', album: 'álbum' }
 
 /** Inyectables (tests): bajar una URL y buscar en la web. */
 let bajarTexto = async (url: string): Promise<{ titulo: string; texto: string } | null> => {
