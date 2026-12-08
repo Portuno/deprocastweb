@@ -29,6 +29,24 @@ test('PDF desde Markdown (Fragua #204): estructura válida, tildes, varias pági
   assert.match(s, /\(1 de \d+\)/, 'el pie con el número de página')
 })
 
+test('Fragua #392: el PDF se lee en el teléfono sin zoom: cuerpo de 12 pt con interlineado 1,4, márgenes de 42 pt y títulos marcados', async () => {
+  const { TIPO } = await import('../src/pdf.ts')
+  assert.equal(TIPO.cuerpo, 12)
+  assert.equal(TIPO.interlineado, 1.4)
+  assert.ok(TIPO.titulo >= 2 * TIPO.cuerpo && TIPO.h2 > TIPO.h3 && TIPO.h3 > TIPO.cuerpo, 'jerarquía marcada')
+  const s = pdfDesdeMarkdown('# Informe\n\n## Sección\n\nUn párrafo de prueba.\n\nOtro párrafo, en otra línea.\n\n- un ítem', { pie: 'Deprocast' }).toString('latin1')
+  const renglones = [...s.matchAll(/BT \/F1 12 Tf ([\d.]+) ([\d.]+) Td/g)].map((m) => [Number(m[1]), Number(m[2])])
+  assert.ok(renglones.length >= 3, 'el cuerpo va a 12 pt')
+  assert.equal(renglones[0][0], 42, 'el margen izquierdo, más ajustado')
+  assert.match(s, /BT \/F2 24 Tf/, 'el título a 24')
+  assert.match(s, /BT \/F2 17 Tf/, 'la sección a 17')
+  assert.doesNotMatch(s, /\/F1 11 Tf/, 'ya no queda cuerpo a 11')
+  // Dos renglones de un mismo párrafo largo van a 16,8 pt (12 × 1,4).
+  const largo = pdfDesdeMarkdown(`${'palabra '.repeat(120)}`).toString('latin1')
+  const ys = [...largo.matchAll(/BT \/F1 12 Tf [\d.]+ ([\d.]+) Td/g)].map((m) => Number(m[1]))
+  assert.ok(Math.abs(ys[0] - ys[1] - 16.8) < 0.01, `interlineado ${ys[0] - ys[1]}`)
+})
+
 test('armar_pdf: por WhatsApp sale como documento; desde la pantalla queda como archivo con su marca', async () => {
   const h = HERRAMIENTAS.find((x) => x.nombre === 'armar_pdf')!
   assert.ok(GRUPOS.crear.includes('armar_pdf') && gruposDelMensaje('armame un PDF con las ideas de la semana').includes('crear'))

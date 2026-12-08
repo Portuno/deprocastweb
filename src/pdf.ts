@@ -10,8 +10,19 @@
 import type { ImagenPdf } from './pdf-imagen.ts'
 
 const A4 = { ancho: 595.28, alto: 841.89 }
-const MARGEN = 56
+/**
+ * La tipografía (Fragua #392): se lee en el teléfono sin zoom. Cuerpo de 12 pt con interlineado 1,4, márgenes algo más
+ * ajustados (42 pt, 1,5 cm) para no inflar páginas, y títulos con jerarquía marcada (24 / 17 / 14).
+ */
+export const TIPO = {
+  cuerpo: 12, interlineado: 1.4,
+  titulo: 24, h2: 17, h3: 14,
+  pie: 10,
+} as const
+const MARGEN = 42
 const ANCHO_UTIL = A4.ancho - 2 * MARGEN
+const RENGLON = Math.round(TIPO.cuerpo * TIPO.interlineado * 10) / 10 // 16,8 pt
+const renglon = (tam: number, k = 1.25) => Math.round(tam * k * 10) / 10
 
 // Anchos de Helvetica (de su AFM, en milésimas de em) para ASCII 32–126; lo demás se mide como su letra base.
 const ANCHOS = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584]
@@ -107,18 +118,19 @@ export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string;
     y -= alto
     pagina().push(`BT /${fuente} ${tam} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td (${aWinAnsi(t)}) Tj ET`)
   }
+  const C = TIPO.cuerpo
   for (const b of bloques) {
-    if (b.tipo === 'titulo') { for (const l of cortar(b.texto, 20, ANCHO_UTIL, true)) linea(l, MARGEN, 20, 'F2', 26); y -= 10 }
-    else if (b.tipo === 'h2') { y -= 8; for (const l of cortar(b.texto, 14, ANCHO_UTIL, true)) linea(l, MARGEN, 14, 'F2', 19); y -= 2 }
-    else if (b.tipo === 'h3') { y -= 4; for (const l of cortar(b.texto, 12, ANCHO_UTIL, true)) linea(l, MARGEN, 12, 'F2', 16) }
-    else if (b.tipo === 'parrafo') { for (const l of cortar(b.texto, 11, ANCHO_UTIL)) linea(l, MARGEN, 11, 'F1', 15); y -= 6 }
-    else if (b.tipo === 'cita') { for (const l of cortar(b.texto, 11, ANCHO_UTIL - 18)) linea(l, MARGEN + 18, 11, 'F3', 15); y -= 6 }
+    if (b.tipo === 'titulo') { for (const l of cortar(b.texto, TIPO.titulo, ANCHO_UTIL, true)) linea(l, MARGEN, TIPO.titulo, 'F2', renglon(TIPO.titulo)); y -= 12 }
+    else if (b.tipo === 'h2') { y -= 12; for (const l of cortar(b.texto, TIPO.h2, ANCHO_UTIL, true)) linea(l, MARGEN, TIPO.h2, 'F2', renglon(TIPO.h2)); y -= 4 }
+    else if (b.tipo === 'h3') { y -= 6; for (const l of cortar(b.texto, TIPO.h3, ANCHO_UTIL, true)) linea(l, MARGEN, TIPO.h3, 'F2', renglon(TIPO.h3)); y -= 2 }
+    else if (b.tipo === 'parrafo') { for (const l of cortar(b.texto, C, ANCHO_UTIL)) linea(l, MARGEN, C, 'F1', RENGLON); y -= 7 }
+    else if (b.tipo === 'cita') { for (const l of cortar(b.texto, C, ANCHO_UTIL - 18)) linea(l, MARGEN + 18, C, 'F3', RENGLON); y -= 7 }
     else if (b.tipo === 'item') {
-      const sangria = 16
-      const ls = cortar(b.texto, 11, ANCHO_UTIL - sangria)
+      const sangria = 18
+      const ls = cortar(b.texto, C, ANCHO_UTIL - sangria)
       ls.forEach((l, i) => {
-        if (i === 0) { if (y - 15 < MARGEN + 24) nueva(); pagina().push(`BT /F1 11 Tf ${MARGEN.toFixed(2)} ${(y - 15).toFixed(2)} Td (${aWinAnsi(b.marca ?? '•')}) Tj ET`) }
-        linea(l, MARGEN + sangria, 11, 'F1', 15)
+        if (i === 0) { if (y - RENGLON < MARGEN + 24) nueva(); pagina().push(`BT /F1 ${C} Tf ${MARGEN.toFixed(2)} ${(y - RENGLON).toFixed(2)} Td (${aWinAnsi(b.marca ?? '•')}) Tj ET`) }
+        linea(l, MARGEN + sangria, C, 'F1', RENGLON)
       })
       y -= 3
     } else if (b.tipo === 'imagen') {
@@ -127,11 +139,11 @@ export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string;
       const escala = Math.min(ANCHO_UTIL / img.ancho, 360 / img.alto, 1.5)
       const w = img.ancho * escala
       const h = img.alto * escala
-      const pie = b.texto ? cortar(b.texto, 9, ANCHO_UTIL) : []
-      if (y - h - pie.length * 12 - 12 < MARGEN + 24) nueva()
+      const pie = b.texto ? cortar(b.texto, TIPO.pie, ANCHO_UTIL) : []
+      if (y - h - pie.length * 13 - 12 < MARGEN + 24) nueva()
       y -= 6 + h
       pagina().push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${(MARGEN + (ANCHO_UTIL - w) / 2).toFixed(2)} ${y.toFixed(2)} cm /${nombreDe(img)} Do Q`)
-      for (const l of pie) { y -= 12; pagina().push(`BT /F3 9 Tf ${(MARGEN + (ANCHO_UTIL - anchoTexto(l, 9)) / 2).toFixed(2)} ${y.toFixed(2)} Td 0.35 g (${aWinAnsi(l)}) Tj ET`) }
+      for (const l of pie) { y -= 13; pagina().push(`BT /F3 ${TIPO.pie} Tf ${(MARGEN + (ANCHO_UTIL - anchoTexto(l, TIPO.pie)) / 2).toFixed(2)} ${y.toFixed(2)} Td 0.35 g (${aWinAnsi(l)}) Tj ET`) }
       y -= 10
     } else if (b.tipo === 'separador') {
       if (y - 18 < MARGEN + 24) nueva()
@@ -145,8 +157,8 @@ export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string;
   const pie = o.pie ?? ''
   paginas.forEach((p, i) => {
     const num = `${i + 1} de ${total}`
-    if (pie) p.push(`BT /F1 9 Tf ${MARGEN} ${MARGEN - 20} Td 0.4 g (${aWinAnsi(pie)}) Tj ET`)
-    p.push(`BT /F1 9 Tf ${(A4.ancho - MARGEN - anchoTexto(num, 9)).toFixed(2)} ${MARGEN - 20} Td 0.4 g (${aWinAnsi(num)}) Tj ET`)
+    if (pie) p.push(`BT /F1 ${TIPO.pie} Tf ${MARGEN} ${MARGEN - 20} Td 0.4 g (${aWinAnsi(pie)}) Tj ET`)
+    p.push(`BT /F1 ${TIPO.pie} Tf ${(A4.ancho - MARGEN - anchoTexto(num, TIPO.pie)).toFixed(2)} ${MARGEN - 20} Td 0.4 g (${aWinAnsi(num)}) Tj ET`)
   })
   // Los objetos: 1 catálogo, 2 páginas, 3–5 fuentes, después cada página con su contenido.
   const objetos: string[] = []
