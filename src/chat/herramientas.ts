@@ -575,10 +575,20 @@ export const HERRAMIENTAS: Herramienta[] = [
   },
   {
     nombre: 'crear_hoja', familia: 'accion',
-    descripcion: 'Crea una planilla nueva en su Google Drive, con encabezados y filas si se las pasás (la primera fila = encabezados). Devuelve el link.',
-    parametros: S({ titulo: str('El nombre de la planilla'), filas: { type: 'array', items: { type: 'array', items: { type: ['string', 'number', 'boolean'] } }, description: 'Encabezados y filas, opcional' } }, ['titulo']),
-    ejecutar: async (a, { db }) => (await import('../google/sheets.ts')).crearHoja(db, a.titulo, a.filas ?? []),
-    resumen: (_, r) => `creó la planilla «${r?.titulo ?? ''}»`,
+    descripcion: 'Crea una planilla nueva en su Google Drive, con encabezados y filas si se las pasás (la primera fila = encabezados). Para un archivo con varias pestañas (bruto, una por persona…), pasalas en «pestanas», cada una con sus filas. Devuelve el link.',
+    parametros: S({
+      titulo: str('El nombre de la planilla'), filas: { type: 'array', items: { type: 'array', items: { type: ['string', 'number', 'boolean'] } }, description: 'Encabezados y filas de la primera pestaña, opcional' },
+      pestanas: { type: 'array', items: { type: 'object', properties: { nombre: { type: 'string' }, filas: { type: 'array', items: { type: 'array', items: { type: ['string', 'number', 'boolean'] } } } }, required: ['nombre'] }, description: 'Las pestañas con que nace, en orden, cada una con sus filas (opcional)' },
+    }, ['titulo']),
+    ejecutar: async (a, { db }) => (await import('../google/sheets.ts')).crearHoja(db, a.titulo, a.filas ?? [], a.pestanas ?? []),
+    resumen: (_, r) => `creó la planilla «${r?.titulo ?? ''}»${r?.pestanas?.length > 1 ? ` con ${r.pestanas.length} pestañas` : ''}`,
+  },
+  {
+    nombre: 'crear_pestana', familia: 'accion',
+    descripcion: 'Agrega una pestaña a una planilla de Google Sheets que ya existe (link o id), con filas si se las pasás. Si ya hay una con ese nombre, la usa. (escribir_hoja y agregar_filas también crean la pestaña si el rango nombra una que no existe.)',
+    parametros: S({ hoja: str('Link o id de la planilla'), nombre: str('El nombre de la pestaña'), filas: { type: 'array', items: { type: 'array', items: { type: ['string', 'number', 'boolean'] } }, description: 'Encabezados y filas, opcional' } }, ['hoja', 'nombre']),
+    ejecutar: async (a, { db }) => (await import('../google/sheets.ts')).crearPestana(db, a.hoja, a.nombre, a.filas ?? []),
+    resumen: (_, r) => (r?.yaExistia ? `usó la pestaña «${r?.pestana ?? ''}», que ya estaba` : `agregó la pestaña «${r?.pestana ?? ''}» a tu planilla`),
   },
   {
     nombre: 'archivar_evento', familia: 'accion',
@@ -3321,7 +3331,7 @@ export const GRUPOS: Record<string, string[]> = {
   clientes: ['ver_encargos', 'crear_encargo', 'puntuar_area', 'guia_de_entrevista', 'armar_asis', 'armar_tobe', 'hoja_de_valor', 'extraccion_cliente', 'plan_extraccion', 'correo_extraccion', 'hoja_citable', 'ver_ficha', 'investigar_ficha', 'preguntar_a_logos', 'ver_posicion_ias', 'pregunta_posicion_ias', 'medir_posicion_ias'],
   programados: ['programar_encargo', 'ver_programados', 'cambiar_programado', 'borrar_programado'],
   correo: ['ver_mails', 'buscar_mails', 'leer_mail', 'borrador_mail', 'marcar_correo_atendido', 'buscar_contacto', 'ordenar_mails', 'regla_de_correo', 'aplicar_reglas_correo'],
-  drive: ['buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja'],
+  drive: ['buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'crear_pestana'],
   web: ['ver_ranking_feed', 'ver_censo_canal', 'aprobar_censo_canal', 'seguir_en_feed', 'ver_feed', 'buscar_web', 'buscar_en', 'explorar', 'usar_alexandria', 'leer_pagina', 'guardar_link', 'importar_youtube', 'ver_youtube', 'buscar_oportunidades', 'ver_oportunidades', 'triar_oportunidades', 'redactar_oportunidad'],
   grafo: ['ver_grafo', 'conectar_conceptos', 'preguntar_al_corpus', 'ver_suenos_noche'],
   mapamundi: ['ver_mapamundi', 'disputar'],

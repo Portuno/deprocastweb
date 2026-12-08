@@ -166,6 +166,57 @@ describe('Google y Gmail (plan v35, fase 1)', () => {
     assert.deepEqual(pedidos.at(-1)!.cuerpo, { values: [['a', 'b'], [1, 2]] })
   })
 
+  it('Fragua #403: pestañas en una planilla que ya existe; escribir en una que no existe la crea en vez de fallar; nacer con varias', async () => {
+    const { crearPestana, escribirHoja, pestanaDe } = await import('../src/google/sheets.ts')
+    assert.equal(pestanaDe("'Por persona'!A1"), 'Por persona')
+    assert.equal(pestanaDe("'Lo de O''Brien'!B2"), "Lo de O'Brien")
+    assert.equal(pestanaDe('Bruto!A1:C9'), 'Bruto')
+    assert.equal(pestanaDe('A1:C9'), null)
+    const db = abrir(':memory:')
+    db.prepare(`INSERT INTO ajustes (clave, valor) VALUES ('google_refresh', 'r1')`).run()
+    const id = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'
+    const pestanas = new Set(['Hoja 1'])
+    const pedidos: { url: string; metodo: string; cuerpo: any }[] = []
+    _probarGoogle((async (u: string, init: RequestInit = {}) => {
+      const url = String(u)
+      if (url.includes('oauth2.googleapis.com/token')) return json({ access_token: 'a', expires_in: 3600 })
+      const cuerpo = init.body ? JSON.parse(String(init.body)) : null
+      pedidos.push({ url, metodo: init.method ?? 'GET', cuerpo })
+      if (url.endsWith(':batchUpdate')) {
+        const t = cuerpo.requests[0].addSheet.properties.title
+        if (pestanas.has(t)) return json({ error: { message: `Invalid requests[0].addSheet: A sheet with the name "${t}" already exists. Please enter another name.` } }, 400)
+        pestanas.add(t)
+        return json({ replies: [{ addSheet: { properties: { sheetId: 42, title: t } } }] })
+      }
+      if (url.endsWith('/spreadsheets')) { for (const s of cuerpo.sheets ?? []) pestanas.add(s.properties.title); return json({ spreadsheetId: 'nuevo-id-de-planilla-123456', sheets: (cuerpo.sheets ?? [{ properties: { title: 'Hoja 1' } }]) }) }
+      if (url.includes('/values/')) {
+        const m = /^'?(.+?)'?!/.exec(decodeURIComponent(url.split('/values/')[1]))
+        const t = m ? m[1].replace(/''/g, "'") : ''
+        if (!pestanas.has(t)) return json({ error: { message: `Unable to parse range: '${t}'!A1` } }, 400)
+        return url.includes(':append') ? json({ updates: { updatedRange: `${t}!A1:B1`, updatedRows: 1 } }) : json({ updatedRange: `${t}!A1:B2`, updatedCells: 4 })
+      }
+      return json({}, 404)
+    }) as typeof fetch)
+    const p = await crearPestana(db, id, 'Damnificados', [['Nombre', 'Monto'], ['Ana', 10]])
+    assert.deepEqual([p.pestana, p.yaExistia, p.celdas], ['Damnificados', false, 4])
+    assert.match(p.link, /#gid=42$/)
+    assert.equal((await crearPestana(db, id, 'Damnificados')).yaExistia, true, 'el mismo nombre no se duplica')
+    // Escribir en una pestaña que no existe: la crea y escribe (antes, «Unable to parse range»).
+    const e = await escribirHoja(db, id, "'Por persona'!A1", [['Ana', 1]])
+    assert.equal(e.pestanaCreada, 'Por persona')
+    assert.equal(e.celdas, 4)
+    const f = await agregarFilas(db, id, "'Bitácora'!A1", [['hoy', 'algo']])
+    assert.deepEqual([f.pestanaCreada, f.filas], ['Bitácora', 1])
+    // Otro error de Google no se tapa.
+    await assert.rejects(escribirHoja(db, id, 'A1:B2', [[1]]), /Unable to parse range/)
+    // Nacer con varias pestañas, cada una con sus filas.
+    const c = await crearHoja(db, 'Relevamiento', [], [{ nombre: 'Bruto', filas: [['a']] }, { nombre: 'Ana', filas: [['b']] }, { nombre: 'Damnificados' }])
+    assert.deepEqual(c.pestanas, ['Bruto', 'Ana', 'Damnificados'])
+    const creada = pedidos.find((x) => x.url.endsWith('/spreadsheets'))!
+    assert.deepEqual(creada.cuerpo.sheets.map((s: any) => s.properties.title), ['Bruto', 'Ana', 'Damnificados'])
+    assert.equal(pedidos.filter((x) => x.url.includes('nuevo-id-de-planilla') && x.metodo === 'PUT').length, 2, 'escribe en las dos que traen filas')
+  })
+
   it('el correo en la web: triaje, lo que pide respuesta primero, una respuesta en su voz y el borrador (sale de pendientes)', async () => {
     const db = abrir(':memory:')
     db.prepare(`INSERT INTO ajustes (clave, valor) VALUES ('google_refresh', 'r1')`).run()
