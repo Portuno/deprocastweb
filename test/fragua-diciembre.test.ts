@@ -113,3 +113,22 @@ test('#394: un video sin habla (Gemini contesta sin párrafos) queda con su moti
     if (antes == null) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = antes
   }
 })
+
+// ─── #397: los avisos del teléfono no esperan al calendario ────────────
+
+test('#397: con la caché vencida, /avisos contesta en el acto con lo guardado y renueva el calendario de fondo', async () => {
+  const av = await import('../src/avisos-movil.ts')
+  const db = abrir(':memory:')
+  const t0 = new Date(2026, 11, 9, 9, 0).getTime()
+  let version = 1
+  av._probarAvisos(async () => { await new Promise((ok) => setTimeout(ok, 300)); return [{ titulo: `Reunión v${version}`, inicio: t0 + 3 * 3_600_000, lugar: null, todoElDia: false }] as any })
+  const a1 = await av.proximosAvisos(db, t0)
+  assert.match(a1.avisos[0].titulo, /v1/, 'la primera vez espera al calendario')
+  version = 2
+  const t = performance.now()
+  const a2 = await av.proximosAvisos(db, t0 + 11 * 60_000)
+  assert.ok(performance.now() - t < 150, `contesta sin esperar a la red (${Math.round(performance.now() - t)} ms)`)
+  assert.match(a2.avisos[0].titulo, /v1/, 'con lo guardado')
+  await new Promise((ok) => setTimeout(ok, 800)) // hoy y mañana: dos pedidos de 300 ms
+  assert.match((await av.proximosAvisos(db, t0 + 12 * 60_000)).avisos[0].titulo, /v2/, 'la renovación de fondo ya llegó')
+})

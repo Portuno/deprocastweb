@@ -16,7 +16,7 @@ function asegurar(db: Db) {
 
 /** Para las pruebas: de dónde salen los eventos. */
 let eventosDe = async (fecha: string) => (await import('./calendario.ts')).agendaDelDia(fecha).then((a) => a.eventos)
-export function _probarAvisos(f: typeof eventosDe) { eventosDe = f; cache = null }
+export function _probarAvisos(f: typeof eventosDe) { eventosDe = f; cache = null; renovando = null }
 
 /**
  * «2026-11-16 18:30», «2026-11-16T18:30», «18:30» (hoy, o mañana si ya pasó), o en minutos. Devuelve el instante o null.
@@ -105,19 +105,31 @@ export function ahoraEnDosLineas(db: Db, ahora = Date.now()): { titulo: string; 
   return { titulo: 'Nada agendado', sub: 'Armá una run o contale a Mastropiero qué querés hacer.' }
 }
 
-/** Lo que el teléfono tiene que programar: eventos (unos minutos antes) y recordatorios, de ahora a 36 horas. */
-export async function proximosAvisos(db: Db, ahora = Date.now()): Promise<{ minutosAntes: number; avisos: Aviso[] }> {
-  await cargarMisiones().catch(() => {})
-  const antes = Math.max(0, Math.min(120, Number(ajuste(db, 'aviso_evento_min') ?? 10) || 0))
-  const hasta = ahora + 36 * 3_600_000
-  // El calendario se pregunta como mucho cada 10 minutos (el teléfono pregunta seguido).
-  if (!cache || ahora - cache.en > 10 * 60_000) {
+/** Trae hoy y mañana del calendario (una sola vez aunque lo pidan dos a la vez). */
+let renovando: Promise<void> | null = null
+function renovarAgenda(ahora: number): Promise<void> {
+  renovando ??= (async () => {
     const eventos: NonNullable<typeof cache>['eventos'] = []
     for (const f of [fechaLocal(ahora), fechaLocal(ahora + 86_400_000)]) {
       try { for (const e of await eventosDe(f)) eventos.push({ titulo: e.titulo, inicio: e.inicio, lugar: e.lugar ?? null, todoElDia: !!e.todoElDia }) } catch { /* sin calendario */ }
     }
     cache = { en: ahora, eventos }
-  }
+  })().finally(() => { renovando = null })
+  return renovando
+}
+
+/** Lo que el teléfono tiene que programar: eventos (unos minutos antes) y recordatorios, de ahora a 36 horas. */
+export async function proximosAvisos(db: Db, ahora = Date.now()): Promise<{ minutosAntes: number; avisos: Aviso[] }> {
+  await cargarMisiones().catch(() => {})
+  const antes = Math.max(0, Math.min(120, Number(ajuste(db, 'aviso_evento_min') ?? 10) || 0))
+  const hasta = ahora + 36 * 3_600_000
+  // El calendario se pregunta como mucho cada 10 minutos (el teléfono pregunta seguido). Fragua #397: el teléfono pide cada
+  // ~15 min, así que casi siempre encontraba la caché vencida y esperaba a la red (1 a 1,3 s). Ahora contesta con lo que
+  // hay y lo renueva de fondo; solo espera la primera vez (o si lo guardado es de otro día).
+  const vencida = !cache || ahora - cache.en > 10 * 60_000
+  if (!cache || fechaLocal(cache.en) !== fechaLocal(ahora)) await renovarAgenda(ahora)
+  else if (vencida) void renovarAgenda(ahora).catch(() => {})
+  if (!cache) cache = { en: ahora, eventos: [] }
   const hm = (t: number) => new Date(t).toTimeString().slice(0, 5)
   const avisos: Aviso[] = []
   const vistos = new Set<string>()
