@@ -183,10 +183,16 @@ let tic = performance.now()
 let cpuTic = process.cpuUsage()
 // Fragua #393: el muestreo de CPU que dice qué código trabó (en la nube; los pasos «en marcha» solo dicen qué esperaba).
 let trabas: typeof import('./trabas.ts') | null = null
+/** Las últimas trabas con su código (para /version: se ven desde afuera sin entrar a la base). */
+const trabasVistas: { en: string; ms: number; codigo: string[]; entrada: string | null }[] = []
 if (process.env.MASTRO_NUBE === '1' || process.env.MASTRO_PERFIL_TRABAS === '1') {
   void import('./trabas.ts').then(async (m) => {
     trabas = m
-    await m.muestrear((ts) => { try { anotarTrabas(db, ts) } catch { /* medir no rompe nada */ } })
+    await m.muestrear((ts) => {
+      for (const t of ts) trabasVistas.push({ en: new Date().toISOString(), ms: t.ms, codigo: t.codigo.slice(0, 4).map((c) => `${c.donde} (${c.pct}%)`), entrada: t.entrada })
+      trabasVistas.splice(0, Math.max(0, trabasVistas.length - 30))
+      try { anotarTrabas(db, ts) } catch { /* medir no rompe nada */ }
+    })
   }).catch((e) => console.error('  muestreo de trabas:', e instanceof Error ? e.message : e))
 }
 setInterval(() => {
@@ -2575,7 +2581,7 @@ const servidor = http.createServer(async (req, res) => {
   }
   // Qué versión de la pantalla sirve (pública: para saber si un deploy llegó, sin datos de nadie).
   // vias: qué integraciones tiene cargadas este servidor (solo sí/no, nunca el valor): para saber si una variable nueva de NaN llegó.
-  if (url.pathname === '/version') return void res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ web: VERSION_WEB, commit: process.env.MASTRO_COMMIT ?? null, arranco: ARRANCO, caliente, activo: fondoActivo, vias: { gemini: !!process.env.GEMINI_API_KEY?.trim(), fragua: !!process.env.GITHUB_FRAGUA_TOKEN?.trim(), supadata: !!process.env.SUPADATA_API_KEY?.trim() }, bloqueos: bloqueos.slice(url.searchParams.has('todos') ? 0 : -8) }))
+  if (url.pathname === '/version') return void res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ web: VERSION_WEB, commit: process.env.MASTRO_COMMIT ?? null, arranco: ARRANCO, caliente, activo: fondoActivo, vias: { gemini: !!process.env.GEMINI_API_KEY?.trim(), fragua: !!process.env.GITHUB_FRAGUA_TOKEN?.trim(), supadata: !!process.env.SUPADATA_API_KEY?.trim() }, bloqueos: bloqueos.slice(url.searchParams.has('todos') ? 0 : -8), trabas: trabasVistas.slice(url.searchParams.has('todos') ? 0 : -8) }))
   if (!autorizado(req) && !['/manifest.webmanifest', '/icono.svg'].includes(url.pathname)) {
     if (url.pathname.startsWith('/api/')) return void res.writeHead(401, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: 'Falta la clave' }))
     return void res.writeHead(303, { location: '/entrar' }).end()
