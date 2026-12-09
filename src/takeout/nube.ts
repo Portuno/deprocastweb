@@ -554,16 +554,29 @@ function catalogo(db: Db, ahora = Date.now()): ReturnType<typeof armarCatalogo> 
   catalogos.set(db, { firma, en: ahora, c })
   return c
 }
-function armarCatalogo(db: Db): { texto: string; buscar: (nombre: string) => { id: number; tipo: string } | null } {
+type Catalogo = { texto: string; buscar: (nombre: string) => { id: number; tipo: string } | null; entradas: { tipo: string; linea: string; claves: string[] }[] }
+/**
+ * Fragua #401: el catálogo que va con un tramo, solo con las entidades que el tramo nombra (por nombre o alias). Mandar
+ * el catálogo entero (hasta 24 mil caracteres) en cada tramo inflaba cada llamada; las que no aparecen no sirven ahí.
+ */
+export function catalogoPara(cat: Catalogo, texto: string): string {
+  const t = ` ${claveDe(texto)} `
+  const porTipo = new Map<string, string[]>()
+  for (const e of cat.entradas) if (e.claves.some((k) => k.length >= 3 && t.includes(` ${k} `))) porTipo.set(e.tipo, [...(porTipo.get(e.tipo) ?? []), e.linea])
+  return [...porTipo].map(([tipo, xs]) => `${tipo}: ${xs.join('; ')}`).join('\n').slice(0, 24_000)
+}
+function armarCatalogo(db: Db): Catalogo {
   const filas = db.prepare(`SELECT id, tipo, nombre, alias FROM entidades WHERE tipo IN ('persona', 'proyecto', 'agrupacion', 'lugar') ORDER BY tipo, nombre`).all() as { id: number; tipo: string; nombre: string; alias: string | null }[]
   const mapa = new Map<string, { id: number; tipo: string }>()
   for (const f of filas) for (const n of [f.nombre, ...(json<string[]>(f.alias, []) ?? [])]) if (claveDe(n)) mapa.set(claveDe(n), { id: f.id, tipo: f.tipo })
   const yo = (db.prepare(`SELECT id FROM entidades WHERE json_extract(meta, '$.operador') = 1`).all() as { id: number }[]).map((r) => r.id)
+  const linea = (f: (typeof filas)[number]) => `${f.nombre}${f.alias ? ` (${json<string[]>(f.alias, [])!.slice(0, 3).join(', ')})` : ''}`
   const texto = ['persona', 'proyecto', 'agrupacion', 'lugar'].map((t) => {
     const xs = filas.filter((f) => f.tipo === t && !yo.includes(f.id))
-    return xs.length ? `${t}: ${xs.map((f) => `${f.nombre}${f.alias ? ` (${json<string[]>(f.alias, [])!.slice(0, 3).join(', ')})` : ''}`).join('; ')}` : ''
+    return xs.length ? `${t}: ${xs.map(linea).join('; ')}` : ''
   }).filter(Boolean).join('\n')
-  return { texto: texto.slice(0, 24_000), buscar: (n) => mapa.get(claveDe(n)) ?? null }
+  const entradas = filas.filter((f) => !yo.includes(f.id)).map((f) => ({ tipo: f.tipo, linea: linea(f), claves: [f.nombre, ...(json<string[]>(f.alias, []) ?? [])].map(claveDe).filter(Boolean) }))
+  return { texto: texto.slice(0, 24_000), buscar: (n) => mapa.get(claveDe(n)) ?? null, entradas }
 }
 
 /** El texto a destilar de una unidad: la pieza y, si es un chat o un cuaderno, lo que vino con ella (adjuntos, fuentes, artefactos). */
@@ -604,7 +617,18 @@ function origenDe(p: { titulo: string; nivel: string; fuente: string }): string 
   return 'algo que guardó o investigó'
 }
 
-export async function destilarUnidad(db: Db, fila: { pieza_id: number; lote: string }, ahora: number) {
+/** Fragua #401: el paso usó su tiempo; lo que falta de la unidad sigue en la próxima vuelta (no es un fallo). */
+export class SigueDespues extends Error {
+  constructor(hechos: number, total: number) { super(`Sigue después: ${hechos} de ${total} tramos hechos`); this.name = 'SigueDespues' }
+}
+
+/**
+ * o.presupuestoMs (el reproceso): pasado ese tiempo no se empieza otro tramo; lo hecho queda guardado y la unidad vuelve a
+ * la cola con SigueDespues. o.tramo: el largo de cada tramo (el reproceso usa tramos más cortos: llamadas más cortas).
+ */
+export async function destilarUnidad(db: Db, fila: { pieza_id: number; lote: string }, ahora: number, o: { presupuestoMs?: number; tramo?: number } = {}) {
+  const t0 = Date.now()
+  let pedidosAhora = 0
   const r = db.prepare('SELECT id, titulo, contenido, fuente, nivel, fecha, meta, entidades FROM corpus WHERE id = ?').get(fila.pieza_id) as any
   if (!r) return
   const p = { ...r, meta: json<any>(r.meta, {}) }
@@ -614,7 +638,7 @@ export async function destilarUnidad(db: Db, fila: { pieza_id: number; lote: str
   const enCarpeta = p.meta?.carpeta ? `${p.meta.clase === 'imagen' ? 'una imagen (o la página escaneada de un cuaderno)' : p.meta.clase === 'audio' ? 'un audio' : 'un documento'} de su carpeta «${p.meta.carpeta}»${p.meta.proyecto ? `, en «${p.meta.proyecto}»` : ''}${p.meta.autor ? ` (lo armó su bot «${p.meta.autor}», a pedido suyo)` : ''}` : null
   const deVideo = p.meta?.youtube ? `un video de YouTube${p.meta.canal ? ` del canal «${p.meta.canal}»` : ''}${p.meta.publicado ? `, publicado el ${p.meta.publicado}` : ''}` : p.meta?.recomendadoPor ? `una fuente que recomendó un video de YouTube («${p.meta.recomendadoPor}»)` : null
   const origen = deVideo ? deVideo : enCarpeta ? enCarpeta : p.meta?.chat ? `${p.meta.grupo ? 'un chat grupal' : 'una conversación'} con ${p.meta.ia ?? 'Gemini'}` : p.titulo.startsWith('Contexto · ') ? 'el contexto entero de un cuaderno de NotebookLM (sus fuentes, notas, chats y lo que generó)' : deArchivo ? origenDe(p) : p.nivel === 'propia' ? 'una nota de voz suya (transcripta)' : 'una pieza de su archivo'
-  const tramos = tramosDeTexto(textoDeUnidad(db, p))
+  const tramos = tramosDeTexto(textoDeUnidad(db, p), o.tramo)
   const salidas: any[] = []
   // Cada tramo, con su salida guardada (Fragua #196): un reintento rehace solo los que fallaron, con el motivo del error
   // anterior en el pedido; al tercer fallo el tramo queda «no entendido» y la unidad sigue con lo que sí salió.
@@ -632,9 +656,12 @@ export async function destilarUnidad(db: Db, fila: { pieza_id: number; lote: str
     const donde = `tramo ${i + 1} de ${tramos.length}${tramos.length > 1 ? ` («${t.replace(/\s+/g, ' ').trim().slice(0, 50)}…»)` : ''}`
     if (mismo && ya.estado === 'no_entendido') { noEntendidos.push(`${donde}: ${ya.error}`); continue }
     const intentos = mismo ? ya.intentos : 0
+    // Al menos un tramo por vuelta (si no, una pieza lenta de armar no avanzaría nunca).
+    if (o.presupuestoMs != null && pedidosAhora > 0 && Date.now() - t0 > o.presupuestoMs) throw new SigueDespues(salidas.length, tramos.length)
+    pedidosAhora++
     const previo = mismo && ya.error ? `\n\nLa vez anterior este tramo falló así: ${ya.error}. Devolvé SOLO el objeto JSON con la forma pedida, completo.` : ''
     try {
-      const salida = await destilar(db, SISTEMA_DESTILADO(yo, deQue(fila.lote), fila.lote.startsWith('youtube-') ? EXTRA_YOUTUBE : ''), `Unidad: ${origen} · «${p.titulo}» · fecha ${p.fecha ?? 'sin fecha'}${tramos.length > 1 ? ` · tramo ${i + 1} de ${tramos.length}` : ''}\n\nCatálogo de entidades que ya conoce:\n${cat.texto || '(vacío)'}\n\nTexto:\n${t}${previo}`, deArchivo ? 'reproceso' : 'takeout')
+      const salida = await destilar(db, SISTEMA_DESTILADO(yo, deQue(fila.lote), fila.lote.startsWith('youtube-') ? EXTRA_YOUTUBE : ''), `Unidad: ${origen} · «${p.titulo}» · fecha ${p.fecha ?? 'sin fecha'}${tramos.length > 1 ? ` · tramo ${i + 1} de ${tramos.length}` : ''}\n\nEntidades que ya conoce (las que nombra este texto):\n${catalogoPara(cat, t) || '(ninguna)'}\n\nTexto:\n${t}${previo}`, deArchivo ? 'reproceso' : 'takeout')
       salidas.push(salida)
       guardarTramo.run(p.id, i, h, 'hecho', intentos + 1, JSON.stringify(salida), null)
     } catch (e) {

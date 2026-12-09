@@ -47,7 +47,7 @@ export function trabasDe(p: Perfil, minMs = 1000): Traba[] {
       const hoja = nodos.get(id)!
       for (let x: number | undefined = id; x !== undefined; x = padre.get(x)) {
         const m = nodos.get(x)!.callFrame
-        if (!propio(m.url)) { if (!ajeno && /^file:/.test(m.url)) ajeno = `${m.functionName || '(anónima)'} (${m.url.split(/[\/]/).pop()}:${m.lineNumber + 1})`; continue }
+        if (!propio(m.url)) { if (!ajeno && /^file:/.test(m.url)) ajeno = `${m.functionName || '(anónima)'} (${m.url.split(/[\\/]/).pop()}:${m.lineNumber + 1})`; continue }
         hondo ??= lugar(m)
         arriba = lugar(m)
       }

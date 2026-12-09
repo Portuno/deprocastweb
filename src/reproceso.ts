@@ -12,7 +12,7 @@ import { ajuste, fijarAjuste, json, type Db } from './db.ts'
 import { nanConfigurado, tokensReproceso } from './nan.ts'
 import { pasajesDe, vectorizarItems } from './semantica.ts'
 import { estadoYoutube } from './youtube.ts'
-import { destilarImportadoSiguiente, destilarUnidad, historiaDe, importadoPendiente, proyectosConHistoria, REPROCESO, takeoutTrabajando } from './takeout/nube.ts'
+import { destilarImportadoSiguiente, destilarUnidad, SigueDespues, historiaDe, importadoPendiente, proyectosConHistoria, REPROCESO, takeoutTrabajando } from './takeout/nube.ts'
 import { cronicaDelMes, mesesSinCronica } from './linea.ts'
 import { cuantasFaltan, tarjetasDeLoConsumido } from './consumido.ts'
 import { marcarNovedad } from './quantomos.ts'
@@ -152,15 +152,23 @@ function importadoEsperando(db: Db, ahora = Date.now()): boolean {
   return si
 }
 
-async function hacerDestilado(db: Db): Promise<boolean> {
+/**
+ * Fragua #401: un paso de destilado tardaba 30 a 224 s (piezas largas: varios tramos de 80 mil caracteres seguidos, con el
+ * catálogo entero en cada uno). Ahora: tramos de 30 mil, el catálogo de lo que el tramo nombra, y pasados 40 s no se
+ * empieza otro tramo (lo hecho queda guardado; el resto, en la vuelta siguiente, sin gastar un intento).
+ */
+const PRESUPUESTO_DESTILADO = 40_000
+const TRAMO_DESTILADO = 30_000
+export async function hacerDestilado(db: Db): Promise<boolean> {
   const fila = siguienteDestilado(db)
   if (!fila) return false
   // Tomarla de forma atómica: si otro carril la agarró primero, no se repite.
   if (!db.prepare(`UPDATE takeout_destilado SET estado = 'procesando', intentos = intentos + 1 WHERE pieza_id = ? AND estado = 'pendiente'`).run(fila.pieza_id).changes) return true
   estado.paso = 'destilado'
   try {
-    await destilarUnidad(db, fila, Date.now())
+    await destilarUnidad(db, fila, Date.now(), { presupuestoMs: PRESUPUESTO_DESTILADO, tramo: TRAMO_DESTILADO })
   } catch (e) {
+    if (e instanceof SigueDespues) { db.prepare(`UPDATE takeout_destilado SET estado = 'pendiente', intentos = MAX(0, intentos - 1) WHERE pieza_id = ?`).run(fila.pieza_id); return true }
     db.prepare(`UPDATE takeout_destilado SET estado = ?, error = ? WHERE pieza_id = ?`).run(fila.intentos + 1 >= 3 ? 'fallo' : 'pendiente', e instanceof Error ? e.message.slice(0, 500) : String(e), fila.pieza_id)
   }
   return true

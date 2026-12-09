@@ -24,7 +24,7 @@ test('#402: rechazada entera, se reintenta con lo reciente y sin lo crudo; si si
   const ms = Array.from({ length: 8 }, (_, i) => ({ fecha: `2025-0${i + 1}-01`, titulo: `m${i}`, estado: i === 1 ? 'PROBLEMA' : 'ok', ideas: [], decisiones: [], pieza: i }))
   const pedidos: { n: number; hoy: string; nota?: string }[] = []
   // El proveedor rechaza todo lo que incluye la mención «PROBLEMA» (la segunda) y lo que lleva el material crudo.
-  const pedir = async (xs: typeof ms, hoy: string, nota?: string) => {
+  const pedir = async (xs: { fecha: string | null; estado: string; titulo: string }[], hoy: string, nota?: string) => {
     pedidos.push({ n: xs.length, hoy, nota })
     if (xs.some((m) => m.estado === 'PROBLEMA') || hoy.includes('crudo:')) throw new RechazoPorRiesgo('considered high risk')
     return { eras: [{ nombre: `de ${xs[0].fecha}` }], ideas_para_revisar: [{ idea: xs[0].titulo }], hoy: `hoy ${xs.at(-1)!.fecha}`, cambios: null, pregunta: '¿y?' }
@@ -46,4 +46,30 @@ test('#402: rechazada entera, se reintenta con lo reciente y sin lo crudo; si si
   await assert.rejects(historiaSinRechazo(ms.map((m) => ({ ...m, estado: 'PROBLEMA' })), 'x', pedir), (e) => e instanceof RechazoPorRiesgo)
   // Otro error no se tapa.
   await assert.rejects(historiaSinRechazo(ms, 'x', async () => { throw new Error('402 sin saldo') }), /sin saldo/)
+})
+
+// ─── #401: el destilado no se queda minutos en un paso ──────────────────
+
+test('#401: pasado el tiempo del paso no se empieza otro tramo (lo hecho queda) y el catálogo va solo con lo que el tramo nombra', async () => {
+  const { insertar } = await import('../src/corpus.ts')
+  const { asegurarEntidad } = await import('../src/entidades.ts')
+  const { _probarTakeout, destilarUnidad, SigueDespues, REPROCESO } = await import('../src/takeout/nube.ts')
+  const db = abrir(':memory:')
+  asegurarEntidad(db, { tipo: 'persona', nombre: 'Ana Prueba' })
+  asegurarEntidad(db, { tipo: 'proyecto', nombre: 'Huerta Norte' })
+  asegurarEntidad(db, { tipo: 'lugar', nombre: 'Lisboa' })
+  const bloque = (quien: string) => `${`Charla con ${quien} sobre el plan. `.repeat(30)}`
+  const id = insertar(db, { fuente: 'operador', titulo: 'Larga', nivel: 'propia', origenId: 'r:larga', contenido: [bloque('Ana Prueba'), bloque('alguien'), bloque('Huerta Norte')].join('\n\n') })!
+  const pedidos: string[] = []
+  _probarTakeout({ destilar: async (_db, _s, usuario) => { pedidos.push(usuario); await new Promise((ok) => setTimeout(ok, 30)); return { resumen: 'ok', valor: 1, temas: [], proyectos: [], personas: [], ideas: [], decisiones: [], abierto: [] } } })
+  const fila = { pieza_id: id, lote: REPROCESO }
+  await assert.rejects(destilarUnidad(db, fila, Date.now(), { presupuestoMs: 10, tramo: 1200 }), (e) => e instanceof SigueDespues)
+  assert.equal(pedidos.length, 1, 'un tramo por vuelta con este presupuesto')
+  assert.match(pedidos[0], /persona: Ana Prueba/)
+  assert.doesNotMatch(pedidos[0], /Huerta Norte|Lisboa/, 'lo que el tramo no nombra no va')
+  await assert.rejects(destilarUnidad(db, fila, Date.now(), { presupuestoMs: 10, tramo: 1200 }), (e) => e instanceof SigueDespues)
+  await destilarUnidad(db, fila, Date.now(), { presupuestoMs: 10, tramo: 1200 })
+  assert.equal(pedidos.length, 3, 'cada vuelta siguió donde quedó: ningún tramo se pidió dos veces')
+  assert.match(pedidos[2], /proyecto: Huerta Norte/)
+  assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM takeout_tramos WHERE pieza_id = ? AND estado = 'hecho'`).get(id) as { n: number }).n, 3)
 })
