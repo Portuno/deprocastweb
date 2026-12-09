@@ -166,6 +166,50 @@ describe('Google y Gmail (plan v35, fase 1)', () => {
     assert.deepEqual(pedidos.at(-1)!.cuerpo, { values: [['a', 'b'], [1, 2]] })
   })
 
+  it('Fragua #403: pestañas en una planilla que ya existe; escribir en una que falta la crea; una planilla nueva con varias', async () => {
+    const db = abrir(':memory:')
+    db.prepare(`INSERT INTO ajustes (clave, valor) VALUES ('google_refresh', 'r1')`).run()
+    const id = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'
+    const pestanas = new Set(['Bruto'])
+    const pedidos: { url: string; metodo: string; cuerpo: any }[] = []
+    _probarGoogle((async (u: string, init: RequestInit = {}) => {
+      const url = decodeURIComponent(String(u))
+      if (url.includes('oauth2.googleapis.com/token')) return json({ access_token: 'a', expires_in: 3600 })
+      const cuerpo = init.body ? JSON.parse(String(init.body)) : null
+      pedidos.push({ url, metodo: init.method ?? 'GET', cuerpo })
+      if (url.endsWith(':batchUpdate')) {
+        const t = cuerpo.requests[0].addSheet.properties.title
+        if (pestanas.has(t)) return json({ error: { message: `Invalid requests[0].addSheet: A sheet with the name "${t}" already exists. Please enter another name.` } }, 400)
+        pestanas.add(t)
+        return json({ replies: [{ addSheet: { properties: { sheetId: 77, title: t } } }] })
+      }
+      if (url.endsWith('/spreadsheets')) return json({ spreadsheetId: 'nuevo-id-de-planilla-123456', sheets: (cuerpo.sheets ?? [{ properties: { title: 'Hoja 1' } }]) })
+      const p = /\/values\/'?((?:[^'!]|'')+)'?!/.exec(url)?.[1]
+      if (p && !pestanas.has(p) && !url.includes('nuevo-id')) return json({ error: { message: `Unable to parse range: '${p}'!A1` } }, 400)
+      if (url.includes(':append')) return json({ updates: { updatedRange: `${p}!A1:B1`, updatedRows: 1 } })
+      if (init.method === 'PUT') return json({ updatedRange: `${p}!A1:B2`, updatedCells: 4 })
+      return json({}, 404)
+    }) as typeof fetch)
+    const { crearPestana, escribirHoja, pestanaDe } = await import('../src/google/sheets.ts')
+    assert.equal(pestanaDe("'Por persona'!A1"), 'Por persona')
+    assert.equal(pestanaDe('Damnificados!B2'), 'Damnificados')
+    assert.equal(pestanaDe('A1:B2'), null)
+    assert.equal((await crearPestana(db, id, 'Ana')).nueva, true)
+    assert.equal((await crearPestana(db, id, 'Ana')).nueva, false, 'ya estaba: no falla')
+    // Escribir en una que no existe: la crea y escribe (antes: «Unable to parse range»).
+    const w = await escribirHoja(db, id, "'Damnificados'!A1", [['a', 'b'], [1, 2]])
+    assert.equal(w.celdas, 4)
+    assert.ok(pestanas.has('Damnificados'))
+    assert.equal((await agregarFilas(db, id, "'Luis'!A1", [['x', 1]])).filas, 1)
+    assert.ok(pestanas.has('Luis'))
+    // Una planilla nueva con tres pestañas, cada una con sus filas.
+    pedidos.length = 0
+    const c = await crearHoja(db, 'Relevamiento', [], [{ nombre: 'Bruto', filas: [['n'], [1]] }, { nombre: 'Ana', filas: [['n'], [2]] }, { nombre: 'Vacía' }])
+    assert.deepEqual(c.pestanas, ['Bruto', 'Ana', 'Vacía'])
+    assert.deepEqual(pedidos[0].cuerpo.sheets.map((s: any) => s.properties.title), ['Bruto', 'Ana', 'Vacía'])
+    assert.deepEqual(pedidos.filter((p) => p.metodo === 'PUT').map((p) => /\/values\/'([^']+)'/.exec(p.url)?.[1]), ['Bruto', 'Ana'])
+  })
+
   it('el correo en la web: triaje, lo que pide respuesta primero, una respuesta en su voz y el borrador (sale de pendientes)', async () => {
     const db = abrir(':memory:')
     db.prepare(`INSERT INTO ajustes (clave, valor) VALUES ('google_refresh', 'r1')`).run()

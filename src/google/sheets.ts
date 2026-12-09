@@ -46,25 +46,64 @@ export async function leerHoja(db: Db, hoja: string, r?: string) {
   return { id, titulo: meta.properties?.title, link: link(id), pestanas, rango: v.range, valores: v.values ?? [] }
 }
 
-/** Escribir un rango (reemplaza lo que había ahí). */
+/** La pestaña que nombra un rango A1 («'Por persona'!A1» o «Damnificados!B2»), o null si no nombra ninguna. */
+export function pestanaDe(r: string): string | null {
+  const m = /^'((?:[^']|'')+)'!/.exec(r) ?? /^([^!']+)!/.exec(r)
+  return m ? m[1].replace(/''/g, "'") : null
+}
+/** Fragua #403: el nombre de una pestaña en un rango, con comillas (y las comillas de adentro dobladas). */
+export const enPestana = (nombre: string, celda = 'A1') => `'${nombre.replace(/'/g, "''")}'!${celda}`
+
+/** Fragua #403: suma una pestaña a una planilla que ya existe. Si ya estaba, no falla: la devuelve. */
+export async function crearPestana(db: Db, hoja: string, nombre: string) {
+  const id = idDeHoja(hoja)
+  const n = nombre.trim().slice(0, 100)
+  if (!n) throw new Error('Falta el nombre de la pestaña.')
+  try {
+    const x = await llamarGoogle<any>(db, `${SHEETS}/${id}:batchUpdate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requests: [{ addSheet: { properties: { title: n } } }] }) })
+    return { id, link: link(id), pestana: n, nueva: true, gid: x.replies?.[0]?.addSheet?.properties?.sheetId ?? null }
+  } catch (e) {
+    if (/already exists|ya existe/i.test(e instanceof Error ? e.message : String(e))) return { id, link: link(id), pestana: n, nueva: false, gid: null }
+    throw e
+  }
+}
+
+/** Si Google no entiende el rango porque la pestaña no existe, se crea y se vuelve a pedir (una vez). */
+async function conPestana<T>(db: Db, hoja: string, r: string, pedir: () => Promise<T>): Promise<T> {
+  try { return await pedir() } catch (e) {
+    const p = pestanaDe(r)
+    if (!p || !/unable to parse range/i.test(e instanceof Error ? e.message : String(e))) throw e
+    await crearPestana(db, hoja, p)
+    return pedir()
+  }
+}
+
+/** Escribir un rango (reemplaza lo que había ahí). Si la pestaña del rango no existe, la crea. */
 export async function escribirHoja(db: Db, hoja: string, r: string, valores: unknown[][]) {
   const id = idDeHoja(hoja)
-  const x = await llamarGoogle<any>(db, `${SHEETS}/${id}/values/${rango(r)}?valueInputOption=USER_ENTERED`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: valores }) })
+  const x = await conPestana(db, hoja, r, () => llamarGoogle<any>(db, `${SHEETS}/${id}/values/${rango(r)}?valueInputOption=USER_ENTERED`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: valores }) }))
   return { id, link: link(id), rango: x.updatedRange, celdas: x.updatedCells ?? 0 }
 }
 
-/** Agregar filas al final de una tabla (o de una pestaña). */
+/** Agregar filas al final de una tabla (o de una pestaña). Si la pestaña no existe, la crea. */
 export async function agregarFilas(db: Db, hoja: string, r: string, filas: unknown[][]) {
   const id = idDeHoja(hoja)
-  const x = await llamarGoogle<any>(db, `${SHEETS}/${id}/values/${rango(r)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: filas }) })
+  const x = await conPestana(db, hoja, r, () => llamarGoogle<any>(db, `${SHEETS}/${id}/values/${rango(r)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: filas }) }))
   return { id, link: link(id), rango: x.updates?.updatedRange, filas: x.updates?.updatedRows ?? 0 }
 }
 
-/** Una planilla nueva en su Drive, con encabezados y filas si las hay. */
-export async function crearHoja(db: Db, titulo: string, filas: unknown[][] = []) {
+/**
+ * Una planilla nueva en su Drive, con encabezados y filas si las hay. pestanas (Fragua #403): varias de una vez («bruto»,
+ * una por persona…), cada una con sus filas; la primera de la lista es la primera pestaña.
+ */
+export async function crearHoja(db: Db, titulo: string, filas: unknown[][] = [], pestanas: { nombre: string; filas?: unknown[][] }[] = []) {
   if (!titulo.trim()) throw new Error('Falta el nombre de la planilla.')
-  const x = await llamarGoogle<any>(db, SHEETS, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ properties: { title: titulo.trim() } }) })
+  const conNombre = pestanas.map((p) => ({ nombre: String(p.nombre ?? '').trim().slice(0, 100), filas: Array.isArray(p.filas) ? p.filas : [] })).filter((p) => p.nombre)
+  const cuerpo: any = { properties: { title: titulo.trim() } }
+  if (conNombre.length) cuerpo.sheets = conNombre.map((p) => ({ properties: { title: p.nombre } }))
+  const x = await llamarGoogle<any>(db, SHEETS, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) })
   const id = x.spreadsheetId as string
-  if (filas.length) await escribirHoja(db, id, `'${x.sheets?.[0]?.properties?.title ?? 'Hoja 1'}'!A1`, filas)
-  return { id, titulo: titulo.trim(), link: link(id), filas: filas.length }
+  if (filas.length) await escribirHoja(db, id, enPestana(conNombre[0]?.nombre ?? x.sheets?.[0]?.properties?.title ?? 'Hoja 1'), filas)
+  for (const p of conNombre) if (p.filas.length) await escribirHoja(db, id, enPestana(p.nombre), p.filas)
+  return { id, titulo: titulo.trim(), link: link(id), filas: filas.length, pestanas: conNombre.map((p) => p.nombre) }
 }
