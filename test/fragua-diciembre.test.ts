@@ -73,3 +73,21 @@ test('#401: pasado el tiempo del paso no se empieza otro tramo (lo hecho queda) 
   assert.match(pedidos[2], /proyecto: Huerta Norte/)
   assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM takeout_tramos WHERE pieza_id = ? AND estado = 'hecho'`).get(id) as { n: number }).n, 3)
 })
+
+// ─── #386: lo de fondo en pausa no es un error, y se reanuda desde el chat ─
+
+test('#386: modo_gasto reanuda (o pausa) una categoría desde el chat', async () => {
+  const { HERRAMIENTAS, NUCLEO } = await import('../src/chat/herramientas.ts')
+  const g = await import('../src/gasto.ts')
+  const db = abrir(':memory:')
+  g.fijarModo(db, 'fondo', 'pausa')
+  assert.throws(() => g.puerta(db, 'fondo'), /De fondo está en pausa/)
+  const h = HERRAMIENTAS.find((x) => x.nombre === 'modo_gasto')!
+  assert.ok(NUCLEO.includes('modo_gasto'), 'a mano en cada vuelta')
+  assert.equal(((await h.ejecutar({}, { db } as any)) as any).modos.fondo.modo, 'pausa')
+  await h.ejecutar({ categoria: 'fondo', modo: 'normal' }, { db } as any)
+  assert.doesNotThrow(() => g.puerta(db, 'fondo'))
+  const r = (await h.ejecutar({ categoria: 'liga', modo: 'pausa', horas: 2 }, { db } as any)) as any
+  assert.equal(r.modos.liga.modo, 'pausa')
+  assert.ok(r.modos.liga.hasta > Date.now())
+})

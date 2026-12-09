@@ -878,6 +878,19 @@ export const HERRAMIENTAS: Herramienta[] = [
     resumen: (a) => (a.tipo ? `${a.apagado === false ? 'prendió' : 'apagó'} el aviso de ${a.tipo}` : 'miró los avisos'),
   },
   {
+    // Fragua #386: lo que estaba en pausa se reanuda desde el chat, sin salir a la app.
+    nombre: 'modo_gasto', familia: 'accion',
+    descripcion: 'El gasto de IA por categoría (chat, directo, liga, fondo, taller): cómo está cada una (pausa, normal, potente) y cambiarla. Si te dice «reanudá lo de fondo», «pausá la liga», «poné el Taller en potente», hacelo con esto. Sin categoría ni modo, dice cómo están.',
+    parametros: S({ categoria: str('Cuál', { enum: ['chat', 'directo', 'liga', 'fondo', 'taller', 'todo'] }), modo: str('pausa | normal | potente', { enum: ['pausa', 'normal', 'potente'] }), horas: int('Solo para pausa: por cuántas horas (sin esto, hasta que la reanude)') }),
+    ejecutar: async (a, { db }) => {
+      const g = await import('../gasto.ts')
+      if (!a.categoria || !a.modo) return { modos: g.modos(db) }
+      const hasta = a.modo === 'pausa' && Number(a.horas) > 0 ? Date.now() + Number(a.horas) * 3_600_000 : null
+      return { modos: g.fijarModo(db, a.categoria, a.modo, { hasta }) }
+    },
+    resumen: (a) => (a.categoria && a.modo ? `${a.modo === 'normal' ? 'reanudó' : a.modo === 'pausa' ? 'pausó' : 'potenció'} ${a.categoria === 'todo' ? 'todo' : a.categoria}` : 'miró el gasto'),
+  },
+  {
     nombre: 'ver_mercados', familia: 'lectura',
     descripcion: 'Encuestas y cuotas de un evento (una elección, un partido): por mercado (nunca mezclados), el consenso de las casas sin su margen, cuánto se movió, quién paga más, el margen de cada casa y las que se apartan del resto; y el promedio de las últimas 5 encuestas con su dispersión. Sin evento: los mercados abiertos. informe: true da el texto del día. Es información: no recomiendes apostar; apostar va por el Monedero con su tope.',
     parametros: S({ evento: str('El evento («29N»)'), mercado: str('Un mercado (nombre o id): su análisis completo'), informe: bool('true: el informe del día') }),
@@ -3286,7 +3299,7 @@ ${a.detalle ?? ''}`)
 export const NUCLEO = [
   'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_dia', 'ver_agenda', 'ver_linea', 'archivar_evento', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
   'corregir_memoria', 'listar_entidades', 'ver_entidad', 'ver_misiones', 'crear_mision', 'actualizar_mision', 'anotar_side_quest', 'ver_run', 'traer_banda', 'preparar_run',
-  'marcar_mision', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'silenciar_aviso', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
+  'marcar_mision', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'silenciar_aviso', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
 ]
 export const GRUPOS: Record<string, string[]> = {
   liga: ['ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],

@@ -224,7 +224,11 @@ async function hacerSintesis(db: Db): Promise<boolean> {
     for (const [i, x] of proyectos.entries()) {
       if (!estado.trabajando) return true
       estado.paso = `historia de ${x.nombre} (${i + 1} de ${proyectos.length})`
-      try { await historiaDe(db, REPROCESO, x, false, Date.now()) } catch (e) { console.error('  reproceso historia:', e instanceof Error ? e.message : e) }
+      try { await historiaDe(db, REPROCESO, x, false, Date.now()) } catch (e) {
+        // Fragua #386: en pausa desde Gasto, las demás historias tampoco salen: se corta (y se rehacen al reanudar).
+        if (e instanceof Error && e.name === 'EnPausa') { estado.paso = 'en pausa (gasto)'; return true }
+        console.error('  reproceso historia:', e instanceof Error ? e.message : e)
+      }
     }
     fijarAjuste(db, 'reproceso_historia_n', String(hechos))
     return proyectos.length > 0

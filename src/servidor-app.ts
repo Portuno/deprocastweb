@@ -3114,7 +3114,8 @@ deFondo(() => setInterval(async () => {
     try {
       await (await import('./google/gmail.ts')).sincronizarGmail(db)
       // Lo que llegó, ordenado para atender (si no corre solo con tope alcanzado).
-      if (!topeAlcanzado(db)) await (await import('./google/correo.ts')).triarCorreos(db)
+      // Fragua #386: con lo de fondo en pausa no se tría (gasta modelo); se sincroniza igual.
+      if (!topeAlcanzado(db) && (await import('./gasto.ts')).modoDe(db, 'fondo') !== 'pausa') await (await import('./google/correo.ts')).triarCorreos(db)
     } finally { fin() }
   } catch (e) { console.error('  gmail:', e instanceof Error ? e.message : e) }
 }, 5 * 60_000).unref())
@@ -3172,7 +3173,10 @@ if (!enVercel()) {
   const consola = console.error.bind(console)
   console.error = (...xs: unknown[]) => {
     consola(...xs)
-    registrarError(db, 'servidor', xs.map((x) => (x instanceof Error ? x.message : String(x))).join(' '))
+    const texto = xs.map((x) => (x instanceof Error ? x.message : String(x))).join(' ')
+    // Fragua #386: una categoría en pausa desde Gasto es lo que él pidió, no un error (sumaba cientos por día).
+    if (xs.some((x) => x instanceof Error && x.name === 'EnPausa') || /está en pausa(?: hasta las \d\d:\d\d)? \(lo reanudás desde Gasto/.test(texto)) return
+    registrarError(db, 'servidor', texto)
   }
 }
 
