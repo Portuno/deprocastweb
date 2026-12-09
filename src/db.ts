@@ -2459,6 +2459,9 @@ CREATE INDEX IF NOT EXISTS quantomos_etapa ON quantomos(etapa);
 
 /** Columnas que se sumaron después de la primera versión: se agregan sin tocar los datos. */
 const COLUMNAS_NUEVAS: Record<string, [string, string][]> = {
+  bloqueos: [
+    ['codigo', 'TEXT'], // Fragua #393: dónde estaba el código propio durante la traba (el muestreo de CPU, src/trabas.ts)
+  ],
   // Los créditos de NaN (nov 2026): cuánto entró cacheado y cuánto costó cada llamada.
   // Los fallos estructurados (Fragua #191): código, huella, dónde, entrada/salida, causa, acción y banderas.
   // Qué versión del banco de pruebas se corrió (Fragua #236): la tendencia no mezcla bancos distintos.

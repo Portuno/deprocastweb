@@ -58,7 +58,7 @@ import { perfilDeRendimiento, textoDeRendimiento } from './rendimiento.ts'
 import { listarRecomendaciones, recomendar, resolverRecomendacion } from './mentor.ts'
 import { listarPuentes, proponerPuentes, resolverPuente } from './puentes.ts'
 import { aCsv, agregarObra, avisoLibreria, conteos as conteosLibreria, cuadernoDeObra, editarObra, expandiendo, expandirObra, expandirTanda, listarObras, panorama, poblando, poblarLibreria } from './libreria.ts'
-import { anotarBloqueo, esErrorDeCodigo, pasosEnMarcha, registrarError } from './autocritica.ts'
+import { anotarBloqueo, anotarTrabas, esErrorDeCodigo, pasosEnMarcha, registrarError } from './autocritica.ts'
 import { aplicarForja, descartarForja, estadoReal, forjarMejora, leerForja, listarForjas, pasoDeForja, porQueNoSePuedeForjar, ramaActual, retomarFragua, type Forja } from './fragua.ts'
 import { borrarCuaderno, charla, componentesDeEntidad, crearCuaderno, guia, haciendo, leerCuaderno, listarCuadernos, notas, preguntar, quitarFuente, sumarFuentes } from './cuadernos.ts'
 import { buscarHibrido, estadoVectores, nivelesDe, vectorizarPendientes } from './semantica.ts'
@@ -181,6 +181,14 @@ let tic = performance.now()
 // Cuánta CPU usó el proceso en el hueco: una traba nuestra la consume; si casi no usó, al proceso lo frenaron de afuera
 // (el contenedor sin CPU, la compu ocupada con otra cosa). Va con cada bloqueo para no confundir una cosa con la otra.
 let cpuTic = process.cpuUsage()
+// Fragua #393: el muestreo de CPU que dice qué código trabó (en la nube; los pasos «en marcha» solo dicen qué esperaba).
+let trabas: typeof import('./trabas.ts') | null = null
+if (process.env.MASTRO_NUBE === '1' || process.env.MASTRO_PERFIL_TRABAS === '1') {
+  void import('./trabas.ts').then(async (m) => {
+    trabas = m
+    await m.muestrear((ts) => { try { anotarTrabas(db, ts) } catch { /* medir no rompe nada */ } })
+  }).catch((e) => console.error('  muestreo de trabas:', e instanceof Error ? e.message : e))
+}
 setInterval(() => {
   const ahora = performance.now()
   const atraso = ahora - tic - TIC_VIGIA
@@ -194,6 +202,7 @@ setInterval(() => {
     if (bloqueos.length > 15) bloqueos.shift()
     try { registrarError(db, 'lento', `bloqueo de ${Math.round(atraso)} ms (${durante.join(', ') || 'nada anotado'})`) } catch { /* medir no rompe nada */ }
     anotarBloqueo(db, atraso, durante, t) // Fragua #212: la autocrítica los junta por hora
+    trabas?.huboBloqueo() // Fragua #393: que el muestreo mire esta ventana
   }
   for (let i = enMarcha.length - 1; i >= 0; i--) if (enMarcha[i].hasta !== null && t - enMarcha[i].hasta! > 10_000) enMarcha.splice(i, 1)
 }, TIC_VIGIA).unref()

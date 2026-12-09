@@ -179,7 +179,29 @@ export function anotarBloqueo(db: Db, ms: number, durante: string[], ahora = Dat
   } catch { /* medir no rompe nada */ }
 }
 
-type Hora = { fecha: string; bloqueos: number; peor: number; pasos: { paso: string; veces: number; peor: number }[] }
+/**
+ * Fragua #393: el muestreo de CPU (src/trabas.ts) vio, en la última ventana, en qué código propio estuvo cada tramo
+ * ocupado. Cada bloqueo de esa ventana sin código se empareja con la traba de duración más parecida.
+ */
+export function anotarTrabas(db: Db, trabas: { ms: number; codigo: { donde: string; pct: number }[]; entrada: string | null }[], ahora = Date.now()) {
+  const filas = db.prepare('SELECT id, ms FROM bloqueos WHERE en >= ? AND codigo IS NULL ORDER BY ms DESC').all(ahora - 150_000) as { id: number; ms: number }[]
+  const libres = [...trabas]
+  const poner = db.prepare('UPDATE bloqueos SET codigo = ? WHERE id = ?')
+  for (const f of filas) {
+    if (!libres.length) break
+    let k = 0
+    for (let i = 1; i < libres.length; i++) if (Math.abs(libres[i].ms - f.ms) < Math.abs(libres[k].ms - f.ms)) k = i
+    const [t] = libres.splice(k, 1)
+    poner.run(JSON.stringify(t), f.id)
+  }
+}
+
+/** El lugar del código que más pesó en una traba («src/reproceso.ts:243 alEmpezarReproceso»), o null. */
+const culpable = (codigo: string | null) => {
+  try { const t = codigo ? JSON.parse(codigo) as { codigo?: { donde: string }[] } : null; return t?.codigo?.[0]?.donde ?? null } catch { return null }
+}
+
+type Hora = { fecha: string; bloqueos: number; peor: number; pasos: { paso: string; veces: number; peor: number }[]; codigo?: { donde: string; veces: number; peor: number }[] }
 const SEMANA = 7 * DIA
 
 /**
@@ -190,7 +212,7 @@ const SEMANA = 7 * DIA
 export function propuestaPorBloqueos(db: Db, ahora = Date.now()): { id: number; nueva: boolean } | null {
   // Solo los bloqueos con el código de ahora (Fragua #308): los de antes del último arranque no abren ni reabren nada.
   const desde = Math.max(ahora - 3_600_000, Number(ajusteDe(db, 'bloqueos_revisado_hasta') || 0), arranqueAntesDe(ahora))
-  const filas = (db.prepare('SELECT en, ms, durante FROM bloqueos WHERE en > ? AND en <= ? AND ms > 2000 AND ms < 60000').all(desde, ahora) as { en: number; ms: number; durante: string }[])
+  const filas = (db.prepare('SELECT en, ms, durante, codigo FROM bloqueos WHERE en > ? AND en <= ? AND ms > 2000 AND ms < 60000').all(desde, ahora) as { en: number; ms: number; durante: string; codigo: string | null }[])
   if (filas.length <= 3) return null
   fijarAjusteDe(db, 'bloqueos_revisado_hasta', String(ahora))
   const pasos = new Map<string, { veces: number; peor: number }>()
@@ -199,8 +221,17 @@ export function propuestaPorBloqueos(db: Db, ahora = Date.now()): { id: number; 
     pasos.set(p, { veces: x.veces + 1, peor: Math.max(x.peor, f.ms) })
   }
   const lista = [...pasos].map(([paso, x]) => ({ paso, ...x })).sort((a, b) => b.veces - a.veces || b.peor - a.peor)
-  const hora: Hora = { fecha: new Date(ahora).toISOString(), bloqueos: filas.length, peor: Math.max(...filas.map((f) => f.ms)), pasos: lista.slice(0, 8) }
-  const principal = lista[0].paso
+  // Fragua #393: con el muestreo de CPU, el culpable es el código que corría, no el paso que estaba esperando a la red.
+  const codigos = new Map<string, { veces: number; peor: number }>()
+  for (const f of filas) {
+    const c = culpable(f.codigo)
+    if (!c) continue
+    const x = codigos.get(c) ?? { veces: 0, peor: 0 }
+    codigos.set(c, { veces: x.veces + 1, peor: Math.max(x.peor, f.ms) })
+  }
+  const codigo = [...codigos].map(([donde, x]) => ({ donde, ...x })).sort((a, b) => b.veces - a.veces || b.peor - a.peor)
+  const hora: Hora = { fecha: new Date(ahora).toISOString(), bloqueos: filas.length, peor: Math.max(...filas.map((f) => f.ms)), pasos: lista.slice(0, 8), ...(codigo.length ? { codigo: codigo.slice(0, 6) } : {}) }
+  const principal = codigo[0]?.donde ?? lista[0].paso
   const clave = `bloqueo:${principal}`
   const previa = db.prepare(`SELECT id, estado, creada_en, evidencia FROM propuestas WHERE clave = ? ORDER BY id DESC LIMIT 1`).get(clave) as { id: number; estado: string; creada_en: number; evidencia: string | null } | undefined
   const historia = previa ? (JSON.parse(previa.evidencia ?? '[]') as Hora[]) : []
@@ -208,7 +239,7 @@ export function propuestaPorBloqueos(db: Db, ahora = Date.now()): { id: number; 
   const tendencia = !antes ? null
     : hora.peor > antes.peor * 1.25 || hora.bloqueos > antes.bloqueos * 1.25 ? 'empeoró'
     : hora.peor < antes.peor * 0.8 && hora.bloqueos <= antes.bloqueos ? 'mejoró' : 'sigue igual'
-  const evidencia = (h: Hora) => `${h.fecha.slice(0, 16).replace('T', ' ')} UTC: ${h.bloqueos} bloqueos, el peor de ${h.peor} ms. Pasos en marcha: ${h.pasos.map((p) => `${p.paso} ×${p.veces} (peor ${p.peor} ms)`).join(' · ')}`
+  const evidencia = (h: Hora) => `${h.fecha.slice(0, 16).replace('T', ' ')} UTC: ${h.bloqueos} bloqueos, el peor de ${h.peor} ms.${h.codigo?.length ? ` Código que corría: ${h.codigo.map((c) => `${c.donde} ×${c.veces} (peor ${c.peor} ms)`).join(' · ')}.` : ''} Pasos en marcha: ${h.pasos.map((p) => `${p.paso} ×${p.veces} (peor ${p.peor} ms)`).join(' · ')}`
   if (previa && previa.creada_en >= ahora - SEMANA) {
     historia.push(hora)
     const cambio = `\n\nOTRA HORA CON BLOQUEOS — ${evidencia(hora)}.${antes ? ` Desde la vez anterior (${antes.bloqueos} bloqueos, peor ${antes.peor} ms): ${tendencia}.` : ''}`
