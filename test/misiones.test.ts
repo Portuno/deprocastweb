@@ -415,3 +415,35 @@ test('primarias (Fragua #319): el % sale solo de sus bandas y arranca en 0; lo d
   assert.equal(avanceDe(db, p.id).progreso, 100)
   assert.ok(progresoInferido({ bandas: 50, aportes: 0, misiones: 0, piezas: 0, movimientos: 0 }) <= 95, 'sin cerrarla, nunca llega solo a 100')
 })
+
+test('Fragua #399: sin ninguna banda que entre, se pide una revisión acotada; si tampoco, la herramienta lo dice sin error y no queda run', async () => {
+  const db = abrir(':memory:')
+  const { HERRAMIENTAS } = await import('../src/chat/herramientas.ts')
+  let vueltas = 0
+  const vistos = modelo({ run: () => (++vueltas === 1 ? { resumen: 'nada', misiones: [] } : bandas(2)) })
+  const { misiones } = await prepararRun(db, {}, { ahora: a(9) })
+  assert.equal(misiones.length, 2, 'la segunda vuelta, acotada, sí trajo')
+  assert.match(vistos.filter((v) => v.sistema.includes('armás una run')).at(-1)!.usuario, /no propusiste ninguna banda/)
+  modelo({ run: { resumen: 'nada', misiones: [] } })
+  const prep = HERRAMIENTAS.find((h) => h.nombre === 'preparar_run')!
+  const r = (await prep.ejecutar({}, { db } as any)) as any
+  assert.equal(r.run, null)
+  assert.match(r.aviso, /No salió ninguna banda que entre/)
+})
+
+test('Fragua #398: «descartar» con una run en curso descarta la propuesta (si hay) y nunca cierra la run viva', async () => {
+  const db = abrir(':memory:')
+  const { HERRAMIENTAS } = await import('../src/chat/herramientas.ts')
+  const cerrar = HERRAMIENTAS.find((h) => h.nombre === 'cerrar_run')!
+  modelo({ run: bandas(3) })
+  const { run } = await prepararRun(db, {}, { ahora: a(9) })
+  arrancarRun(db, run.id, a(9))
+  const sinNada = (await cerrar.ejecutar({ descartar: true }, { db } as any)) as any
+  assert.equal(sinNada.sin_cambios, true)
+  assert.equal(leerRun(db, run.id)!.estado, 'en_curso', 'la run viva sigue')
+  const otra = await prepararRun(db, { inicio: '15:00' }, { ahora: a(10) }) // el mismo día: la en curso no se toca
+  const r = (await cerrar.ejecutar({ descartar: true }, { db } as any)) as any
+  assert.equal(r.descartada, otra.run.id)
+  assert.equal(leerRun(db, run.id)!.estado, 'en_curso')
+  assert.equal(leerRun(db, otra.run.id)!.estado, 'descartada')
+})

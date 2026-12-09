@@ -878,6 +878,14 @@ async function runAnterior(db: Db, fecha: string, ahora: number): Promise<{ id: 
 let pasoRun: { paso: string; desde: number } | null = null
 export const pasoDeRun = () => pasoRun
 
+/** Fragua #399: ni con la revisión salió una banda que entre: no es un error del sistema, es un día sin hueco (o un pedido que no cierra). */
+export class RunSinMisiones extends Error {
+  constructor(inicio: string, fin: string, ocupados: number) {
+    super(`No salió ninguna banda que entre de ${inicio} a ${fin}${ocupados ? ` (hay ${ocupados} cosa${ocupados === 1 ? '' : 's'} fija${ocupados === 1 ? '' : 's'} en ese rato)` : ''}: no armé la run. Probá con otra franja, menos bandas o sin algo de lo pedido.`)
+    this.name = 'RunSinMisiones'
+  }
+}
+
 export async function prepararRun(db: Db, pedido: PedidoRun, o: { ahora?: number; conAgentes?: boolean } = {}): Promise<{ run: Run; misiones: Mision[]; avisos: string[] }> {
   try {
     return await prepararRunPasos(db, pedido, o)
@@ -907,8 +915,14 @@ async function prepararRunPasos(db: Db, pedido: PedidoRun, o: { ahora?: number; 
   // La corrida encadenada (#155): la anterior se cierra y lo que quedó es el punto de partida.
   const anterior = await runAnterior(db, fecha, ahora).catch(() => null)
   if (anterior?.pendientes) avisos.push(`Viene de la run del ${anterior.fecha}: ${anterior.pendientes} pendiente${anterior.pendientes === 1 ? '' : 's'} para retomar.`)
-  const g = await generar(db, fecha, p, { desde: aMin(p.inicio), ocupado: fijos.map((f) => [aMin(f.inicio), aMin(f.fin)]), conservadas: [], contexto: ctx.texto, cantidad: p.cantidad ?? null, ahora, anterior: anterior?.texto ?? null })
-  if (!g.misiones.length) throw new Error('El modelo no propuso ninguna misión que entre en la run')
+  const base = { desde: aMin(p.inicio), ocupado: fijos.map((f) => [aMin(f.inicio), aMin(f.fin)] as [number, number]), conservadas: [], contexto: ctx.texto, cantidad: p.cantidad ?? null, ahora, anterior: anterior?.texto ?? null }
+  let g = await generar(db, fecha, p, base)
+  // Fragua #399: sin ninguna que entre, una revisión acotada (bandas cortas en lo libre) antes de darse por vencido.
+  if (!g.misiones.length) {
+    paso('rearmando con bandas más cortas')
+    g = await generar(db, fecha, p, { ...base, ajuste: `La vez anterior no propusiste ninguna banda que entre de ${p.inicio} a ${p.fin} entre lo ya ocupado. Proponé al menos una, aunque sea corta (15 a 30 minutos), en el hueco libre más grande.` })
+  }
+  if (!g.misiones.length) throw new RunSinMisiones(p.inicio, p.fin, fijos.length)
   const r = db.prepare(
     `INSERT INTO runs (fecha, inicio, fin, estado, pedido, fijos, agentes, resumen, modelo, creada_en, viene_de) VALUES (?, ?, ?, 'propuesta', ?, ?, ?, ?, ?, ?, ?)`,
   ).run(fecha, p.inicio, p.fin, JSON.stringify(p), JSON.stringify(fijos), JSON.stringify(ctx.agentes), g.resumen, g.modelo, ahora, anterior?.id ?? null)

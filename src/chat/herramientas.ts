@@ -26,7 +26,7 @@ import { archivar, corregir, HORIZONTES, memoriaVigente, recordar, TIPOS_MEMORIA
 import { leerJornada, progreso } from '../jornada.ts'
 import {
   actualizarMision, anotarSideQuest, arrancarRun, bandaPedida, asignarMision, avanceDe, cerrarRun, conAvance, crearMision, descartarRun, enCurso, fijarPrincipal,
-  leerRun, listarMisiones, listarPlantillas, listarReportes, marcarSecundaria, misionesDeRun, NIVELES_MISION, prepararRun, principalDe,
+  leerRun, listarMisiones, listarPlantillas, listarReportes, listarRuns, marcarSecundaria, misionesDeRun, NIVELES_MISION, prepararRun, principalDe,
   procesarJugador, proponerPrimarias, rehacerRun, reporteSemana, runActual, semanaDe, type Mision,
 } from '../misiones.ts'
 import { aportes, ayudantesDe, CLASES_AYUDANTE, pedirAportes, quitarAyudante, sumarAyudante } from '../ayudantes.ts'
@@ -2393,7 +2393,10 @@ ${a.detalle ?? ''}`)
       excluir: str('Lo que no quiere'), formato: str('Cómo quiere ver las tareas'),
     }),
     ejecutar: async (a, { db }) => {
-      const { run, misiones, avisos } = await prepararRun(db, a)
+      // Fragua #399: un día sin hueco no es un error de la herramienta: se dice, y no queda run a medias.
+      const hecho = await prepararRun(db, a).catch((e) => { if (e instanceof Error && e.name === 'RunSinMisiones') return { sinBandas: e.message }; throw e })
+      if ('sinBandas' in hecho) return { run: null, sin_bandas: true, aviso: hecho.sinBandas }
+      const { run, misiones, avisos } = hecho
       return { run: run.id, estado: run.estado, de: run.inicio, a: run.fin, resumen: run.resumen, agentes: run.agentes.map((x) => x.nombre), avisos, bandas: misiones.map((m) => `${m.inicio} ${m.titulo}`) }
     },
     resumen: (_, r) => (r?.run ? `preparó una run de ${r.de} a ${r.a} (${r.bandas.length} bandas)` : 'intentó preparar una run'),
@@ -2424,8 +2427,14 @@ ${a.detalle ?? ''}`)
     nombre: 'cerrar_run', familia: 'accion', descripcion: 'Cierra la run en curso y escribe su reporte (va al corpus y calibra la próxima). Si la propuesta no se va a usar, descartala.',
     parametros: S({ id: int('id; vacío = la viva'), descartar: bool('true para descartar una propuesta sin arrancar') }),
     ejecutar: async (a, { db }) => {
-      const run = a.id ? leerRun(db, a.id) : runActual(db)
+      let run = a.id ? leerRun(db, a.id) : runActual(db)
       if (!run) return { error: 'No hay run viva' }
+      // Fragua #398: «descartá la propuesta» con una run en curso apunta a la propuesta (si hay), nunca a la run viva.
+      if (a.descartar && run.estado !== 'propuesta') {
+        const propuesta = a.id ? null : listarRuns(db, { estados: ['propuesta'], limite: 1 })[0]
+        if (!propuesta) return { sin_cambios: true, run: run.id, estado: run.estado, aviso: run.estado === 'en_curso' ? 'No hay ninguna propuesta para descartar; la run en curso sigue igual (si querés terminarla, se cierra con su reporte).' : `La run ${run.id} ya está ${run.estado}: no hay nada que descartar.` }
+        run = propuesta
+      }
       if (a.descartar || run.estado === 'propuesta') return (descartarRun(db, run.id), { descartada: run.id })
       const r = await cerrarRun(db, run.id)
       return { cerrada: run.id, reporte: r.texto }
