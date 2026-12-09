@@ -325,3 +325,135 @@ test('#382: la despensa da autonomía en días por calorías y agua, cobertura p
   assert.equal(r.aCompras, true)
   assert.ok(listarCompras(db).some((c) => c.item === 'Bidón de agua 5 L'), 'una sola lista: Suministros alimenta Compras')
 })
+
+// ─── #410: cuadernos a NotebookLM por Drive ─────────
+
+test('#410: un cuaderno sale a su Drive como carpeta con un Doc por fuente y un índice; rehacerlo no duplica y el notebook queda vinculado', async () => {
+  const db = abrir(':memory:')
+  const { fijarAjuste } = await import('../src/db.ts')
+  const { _probarGoogle } = await import('../src/google/oauth.ts')
+  const { crearCuaderno } = await import('../src/cuadernos.ts')
+  const { ingerir } = await import('../src/mastropiero.ts')
+  const { exportarANotebookLM, vincularNotebook, vinculos } = await import('../src/notebooklm.ts')
+  fijarAjuste(db, 'google_refresh', 'r1')
+  fijarAjuste(db, 'google_alcances', 'https://www.googleapis.com/auth/drive.file')
+  const env = { id: process.env.GOOGLE_OAUTH_ID, s: process.env.GOOGLE_OAUTH_SECRETO }
+  process.env.GOOGLE_OAUTH_ID = 'id'; process.env.GOOGLE_OAUTH_SECRETO = 'secreto'
+  const carpetas: { id: string; nombre: string }[] = []
+  const archivos: { id: string; name: string; padre: string; mimeType: string }[] = []
+  const reemplazos: string[] = []
+  const json = (x: unknown) => new Response(JSON.stringify(x), { status: 200, headers: { 'content-type': 'application/json' } })
+  _probarGoogle((async (u: string, init: RequestInit = {}) => {
+    const url = String(u); const metodo = init.method ?? 'GET'
+    if (url.includes('oauth2.googleapis.com/token')) return json({ access_token: 'a', expires_in: 3600 })
+    if (metodo === 'POST' && url.startsWith('https://www.googleapis.com/drive/v3/files?fields=id')) { const b = JSON.parse(String(init.body)); const id = `c${carpetas.length + 1}`; carpetas.push({ id, nombre: b.name }); return json({ id }) }
+    if (metodo === 'POST' && url.includes('uploadType=multipart')) {
+      const meta = JSON.parse(Buffer.from(init.body as Uint8Array).toString('utf8').split(/\r\n\r\n/)[1].split('\r\n--')[0])
+      const id = `a${archivos.length + 1}`; archivos.push({ id, name: meta.name, padre: meta.parents[0], mimeType: meta.mimeType }); return json({ id, webViewLink: `https://docs/${id}` })
+    }
+    if (metodo === 'PATCH') { reemplazos.push(url); return json({ id: 'x' }) }
+    if (metodo === 'GET' && url.includes('/drive/v3/files?')) { const padre = /'([^']+)'(?:\+|%20| )in(?:\+|%20| )parents/.exec(decodeURIComponent(url))?.[1]; return json({ files: archivos.filter((f) => f.padre === padre).map((f) => ({ ...f, webViewLink: `https://docs/${f.id}` })) }) }
+    return json({})
+  }) as any)
+  try {
+    const c = crearCuaderno(db, 'Arquetipo 12 · El Juez')
+    const a = ingerir(db, { fuente: 'operador', nivel: 'propia', titulo: 'Sobre la justicia', contenido: 'Lo que pienso de la justicia.' }).corpusId
+    const b = ingerir(db, { fuente: 'operador', nivel: 'propia', titulo: 'El juicio', contenido: 'Juzgar sin apuro.' }).corpusId
+    db.prepare('INSERT INTO cuaderno_fuentes (cuaderno_id, pieza_id) VALUES (?, ?), (?, ?)').run(c.id, a, c.id, b)
+    const r = await exportarANotebookLM(db, 'el juez')
+    assert.equal(r.fuentes, 2)
+    assert.equal(r.documentos, 3, 'dos fuentes y el índice')
+    assert.deepEqual(carpetas.map((x) => x.nombre).slice(-2), ['NotebookLM', 'Arquetipo 12 · El Juez'])
+    assert.deepEqual(archivos.map((x) => x.name).sort(), ['000 · Índice', '001 · Sobre la justicia', '002 · El juicio'])
+    assert.ok(archivos.every((x) => x.mimeType === 'application/vnd.google-apps.document'))
+    await exportarANotebookLM(db, c.id)
+    assert.equal(archivos.length, 3, 'rehacerlo reescribe, no duplica')
+    assert.ok(reemplazos.length >= 3)
+    assert.throws(() => vincularNotebook(db, c.id, 'https://otra.cosa/x'), /notebooklm/)
+    vincularNotebook(db, c.id, 'https://notebooklm.google.com/notebook/abc')
+    const v = vinculos(db).find((x) => x.cuadernoId === c.id)!
+    assert.equal(v.notebookUrl, 'https://notebooklm.google.com/notebook/abc')
+    assert.match(v.carpetaLink!, /drive\.google\.com\/drive\/folders\//)
+  } finally {
+    _probarGoogle(fetch)
+    if (env.id === undefined) delete process.env.GOOGLE_OAUTH_ID; else process.env.GOOGLE_OAUTH_ID = env.id
+    if (env.s === undefined) delete process.env.GOOGLE_OAUTH_SECRETO; else process.env.GOOGLE_OAUTH_SECRETO = env.s
+  }
+})
+
+// ─── #379 y #380: la compuerta antes del gasto y su matriz de valores ─────────
+
+test('#379/#380: sin evidencia todo pasa; con lo cribado, la matriz deja pasar lo parecido a lo sellado, guarda lo parecido a lo descartado y respeta el tope del día', async () => {
+  const db = abrir(':memory:')
+  const { ingerir } = await import('../src/mastropiero.ts')
+  const { leerTarea, reanudarIngesta } = await import('../src/bus.ts')
+  const c = await import('../src/compuerta.ts')
+  const { fijarAjuste } = await import('../src/db.ts')
+  const T = Date.UTC(2026, 11, 9, 12)
+  ;(await import('../src/corpus.ts')).asegurarFuente(db, { id: 'feed', nombre: 'Feed', nivel: 'investigacion' })
+  const bueno = (i: number) => `Sobre la justicia, el juicio y el tribunal interior número ${i}: juzgar despacio, sentencia propia, equidad y criterio.`
+  const malo = (i: number) => `Resumen del partido ${i}: gol, tribuna, delantero, arquero, campeonato y fixture de la fecha.`
+  // Sin evidencia: la compuerta no decide, todo pasa como antes.
+  const cero = ingerir(db, { fuente: 'feed', nivel: 'investigacion', titulo: 'Partido cero', contenido: malo(0) }, T)
+  assert.equal(cero.tarea.estado, 'pendiente')
+  assert.equal(c.decidir(db, cero.corpusId, T).decididaPor, 'sin_matriz')
+  // Lo cribado: seis piezas suyas pesadas alto, seis del feed descartadas.
+  for (let i = 1; i <= 6; i++) {
+    db.prepare('UPDATE corpus SET peso = 9 WHERE id = ?').run(ingerir(db, { fuente: 'operador', nivel: 'propia', titulo: `Justicia ${i}`, contenido: bueno(i) }, T).corpusId)
+    db.prepare('UPDATE corpus SET peso = 1 WHERE id = ?').run(ingerir(db, { fuente: 'feed', nivel: 'investigacion', titulo: `Partido ${i}`, contenido: malo(i) }, T).corpusId)
+  }
+  c.invalidarMatriz(db)
+  const m = c.matriz(db, T)
+  assert.ok(m.activa && m.version, 'con cinco de cada lado, la matriz decide')
+  assert.ok(m.ejes.find((e) => e.id === 'tema')!.peso > 0)
+  fijarAjuste(db, 'destilar_por_dia', '1')
+  const pasa = ingerir(db, { fuente: 'operador', nivel: 'propia', titulo: 'Justicia nueva', contenido: bueno(99) }, T + 1000)
+  assert.equal(pasa.tarea.estado, 'pendiente')
+  const d = c.decidir(db, pasa.corpusId, T + 1000)
+  assert.equal(d.salida, 'pasa')
+  assert.ok(d.valor! > m.corte && d.porque.length, 'declara su valor esperado y de dónde sale')
+  const noPasa = ingerir(db, { fuente: 'feed', nivel: 'investigacion', titulo: 'Partido nuevo', contenido: malo(99) }, T + 2000)
+  assert.equal(noPasa.tarea.estado, 'en_espera')
+  assert.equal(c.decidir(db, noPasa.corpusId, T + 2000).salida, 'no_pasa')
+  assert.ok(db.prepare('SELECT 1 FROM corpus WHERE id = ?').get(noPasa.corpusId), 'lo que no pasa queda en el corpus')
+  const espera = ingerir(db, { fuente: 'operador', nivel: 'propia', titulo: 'Justicia de mañana', contenido: bueno(98) }, T + 3000)
+  assert.equal(espera.tarea.estado, 'en_espera', 'pasa, pero el tope de hoy ya se usó')
+  // Al otro día, el reparto despierta lo que pasó y nunca lo que no pasó.
+  assert.equal(reanudarIngesta(db, {}, T + 2 * 86_400_000), 1)
+  assert.equal(leerTarea(db, espera.tarea.id)!.estado, 'pendiente')
+  assert.equal(leerTarea(db, noPasa.tarea.id)!.estado, 'en_espera')
+  // Él corrige: cuenta como evidencia y la matriz se recalibra (versión nueva).
+  const r = c.decidirPieza(db, noPasa.corpusId, 'pasa', T + 3 * 86_400_000)
+  assert.equal(r.corrigio, true)
+  assert.equal(leerTarea(db, noPasa.tarea.id)!.estado, 'pendiente')
+  assert.ok(c.matriz(db, T + 3 * 86_400_000).version! > m.version!)
+})
+
+test('#379: una fuente entera se marca «solo guardar» o «destilar siempre», y el informe cruza tokens con piezas citadas', async () => {
+  const db = abrir(':memory:')
+  const { ingerir } = await import('../src/mastropiero.ts')
+  const { leerTarea } = await import('../src/bus.ts')
+  const c = await import('../src/compuerta.ts')
+  const T = Date.UTC(2026, 11, 9, 12)
+  ;(await import('../src/corpus.ts')).asegurarFuente(db, { id: 'youtube', nombre: 'YouTube', nivel: 'investigacion' })
+  const a = ingerir(db, { fuente: 'youtube', nivel: 'investigacion', titulo: 'Video', contenido: 'un video de un canal' }, T)
+  assert.equal(c.fijarPolitica(db, 'youtube', 'guardar', T).rehechas, 1)
+  assert.equal(leerTarea(db, a.tarea.id)!.estado, 'en_espera')
+  const b = ingerir(db, { fuente: 'youtube', nivel: 'investigacion', titulo: 'Otro video', contenido: 'otro video del canal' }, T)
+  assert.equal(b.tarea.estado, 'en_espera', 'lo nuevo de esa fuente tampoco se destila')
+  assert.equal(c.decidir(db, b.corpusId, T).salida, 'no_pasa')
+  c.fijarPolitica(db, 'youtube', 'siempre', T + 1)
+  assert.equal(leerTarea(db, a.tarea.id)!.estado, 'pendiente')
+  assert.throws(() => c.fijarPolitica(db, 'no-existe', 'guardar'), /No conozco/)
+  // El informe: dos destiladas, una citada → la mitad de los tokens se fue en lo que nadie usó.
+  db.prepare(`UPDATE tareas SET estado = 'hecha', actualizada_en = ? WHERE id IN (?, ?)`).run(T + 10, a.tarea.id, b.tarea.id)
+  db.prepare(`INSERT INTO llamadas (motor, modelo, clase, agente_id, tokens_in, tokens_out, en) VALUES ('nan', 'm', 'extractor', 'x', 900, 100, ?)`).run(T + 5)
+  const conv = Number(db.prepare(`INSERT INTO conversaciones (con, creada_en, actualizada_en) VALUES ('mastropiero', ?, ?)`).run(T, T).lastInsertRowid)
+  db.prepare(`INSERT INTO mensajes (conversacion_id, rol, texto, en) VALUES (?, 'asistente', ?, ?)`).run(conv, `Como dice el video [#${a.corpusId}]`, T + 20)
+  const r = c.informeCompuerta(db, 7, T + 100)
+  assert.equal(r.destiladas, 2)
+  assert.equal(r.citadas, 1)
+  assert.equal(r.tokens, 1000)
+  assert.equal(r.tokensSinUso, 500)
+  assert.match(c.textoInforme(r), /50 %/)
+})

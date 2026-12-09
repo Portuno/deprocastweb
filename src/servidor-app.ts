@@ -1619,6 +1619,9 @@ const rutas: [string, RegExp, Ruta][] = [
   ['POST', /^\/api\/reservas\/(\d+)$/, async (b, [n]) => (await import('./reservas.ts')).actualizarReserva(db, id(n), b)],
   ['GET', /^\/api\/reservas\/(\d+)\/textos$/, async (_, [n]) => (await import('./reservas.ts')).textosDeReserva(db, id(n))],
   // Suministros (Fragua #382): la despensa de preparación. Privada: no sale en informes.
+  ['GET', /^\/api\/compuerta$/, async () => { const c = await import('./compuerta.ts'); const { fuentes } = await import('./corpus.ts'); const r = c.informeCompuerta(db); return { ...r, texto: c.textoInforme(r), frontera: c.frontera(db, 12), fuentes: fuentes(db).filter((f) => f.piezas > 0).map((f) => ({ id: f.id, nombre: f.nombre, piezas: f.piezas, politica: r.politicas[f.id] ?? 'criba' })) } }],
+  ['POST', /^\/api\/compuerta\/decidir$/, async (b) => (await import('./compuerta.ts')).decidirPieza(db, Number(b.corpusId), b.salida)],
+  ['POST', /^\/api\/compuerta\/fuente$/, async (b) => (await import('./compuerta.ts')).fijarPolitica(db, String(b.fuente ?? ''), b.politica)],
   ['GET', /^\/api\/suministros$/, async () => { const m = await import('./suministros.ts'); return { panorama: m.panoramaSuministros(db), items: m.listarSuministros(db), estratos: m.NOMBRE_ESTRATO, categorias: m.NOMBRE_CATEGORIA } }],
   ['POST', /^\/api\/suministros$/, async (b) => (await import('./suministros.ts')).guardarSuministro(db, b)],
   ['POST', /^\/api\/suministros\/(\d+)\/borrar$/, async (_, [n]) => { (await import('./suministros.ts')).borrarSuministro(db, id(n)); return { ok: true } }],

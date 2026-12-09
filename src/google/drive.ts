@@ -248,9 +248,16 @@ async function enCarpeta(db: Db, carpetaId: string): Promise<EnCarpeta[]> {
  * huérfanos ni restos de prueba). Crear es un solo pedido con el texto adentro: o queda entero o no queda.
  */
 export async function guardarDocumento(db: Db, titulo: string, contenido: string, subcarpeta?: string | null) {
+  return guardarEnRuta(db, ['Documentos', ...(subcarpeta?.trim() ? [subcarpeta.trim().slice(0, 80)] : [])], titulo, contenido)
+}
+
+/** El link de una carpeta de su Drive (la crea si falta). */
+export async function linkDeCarpeta(db: Db, ruta: string[]) { const id = await carpeta(db, ruta); return { id, link: `https://drive.google.com/drive/folders/${id}` } }
+
+/** Un Google Doc en cualquier carpeta de «Mastropiero» (la ruta se crea si falta); si ya hay uno con ese nombre, se reescribe. */
+export async function guardarEnRuta(db: Db, ruta: string[], titulo: string, contenido: string) {
   if (!puedeEscribir(db)) throw new Error('Para escribir en tu Drive hay que volver a conectar Google (Perfil → Apps conectadas).')
   if (!titulo.trim() || !contenido.trim()) throw new Error('Falta el título o el contenido.')
-  const ruta = ['Documentos', ...(subcarpeta?.trim() ? [subcarpeta.trim().slice(0, 80)] : [])]
   const nombre = titulo.trim().slice(0, 150)
   const mismos = (await enCarpeta(db, await carpeta(db, ruta)).catch(() => [] as EnCarpeta[])).filter((f) => f.name === nombre && f.mimeType === DOC)
   if (mismos[0]) {

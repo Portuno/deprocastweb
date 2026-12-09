@@ -204,9 +204,12 @@ export const ACCIONES: Acciones = {
    * de a poco y sin quemar tokens en masa. Con la ingesta andando, no hace nada.
    */
   async destilar(db, _fecha, ahora) {
-    const n = Number(ajuste(db, 'destilar_por_dia') ?? 15)
-    if (!n || !enEspera(db)) return null
-    const despiertas = reanudarIngesta(db, { limite: n, soloPropias: true }, ahora)
+    // La cola de destilado con su tope propio (Fragua #379): lo que ya se soltó hoy cuenta. Con la matriz andando
+    // (#380), lo que pasó la compuerta va por valor esperado; sin matriz, lo suyo y lo más pesado, como antes.
+    const c = await import('./compuerta.ts')
+    const n = c.topeDestilado(db) - c.liberadasHoy(db, ahora)
+    if (n <= 0 || !enEspera(db)) return null
+    const despiertas = reanudarIngesta(db, { limite: n, soloPropias: !c.matriz(db, ahora).activa }, ahora)
     if (!despiertas) return null
     let ticks = 0
     const quedan = () => (db.prepare(`SELECT COUNT(*) AS n FROM tareas WHERE pipeline = 'ingesta' AND estado IN ('pendiente', 'asignada')`).get() as { n: number }).n
@@ -392,6 +395,13 @@ export const ACCIONES: Acciones = {
     const r = await sintesisSemanal(db, fecha, ahora)
     if (!r?.texto) return null
     return `🜂 **La semana destilada**\n\n${r.texto}${r.patrones ? `\n\nEncontré ${r.patrones} patrón${r.patrones > 1 ? 'es' : ''}: quedaron como quántomos para que los peses (Corpus → Quántomos).` : ''}${r.preguntas ? ` Y te dejé ${r.preguntas === 1 ? 'una pregunta' : `${r.preguntas} preguntas`}.` : ''}`
+  },
+  /** El domingo (Fragua #379): los tokens que se fueron en destilar contra las piezas que de verdad se citaron. Sin modelo. */
+  async compuerta(db, _fecha, ahora) {
+    const c = await import('./compuerta.ts')
+    const r = c.informeCompuerta(db, 7, ahora)
+    if (!r.destiladas && !r.frontera && !r.compuerta.pasa && !r.compuerta.no_pasa) return null
+    return `🚪 **La compuerta de la semana**\n\n${c.textoInforme(r)}${r.frontera ? '\n\nLo que espera tu decisión está en La máquina → Gasto → Compuerta.' : ''}`
   },
   /** El domingo: la evidencia de la semana de cada identidad, contra su historia vieja (una pregunta cada una, sin modelo). */
   async evidencia(db, _fecha, ahora) {

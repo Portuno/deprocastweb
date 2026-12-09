@@ -1,6 +1,7 @@
 /**
  * EL BUS: una sola tabla de tareas. Todo agente lee y escribe acá; nadie llama a nadie.
  */
+import { asegurarCompuerta, compuertaDeIngesta, marcarLiberadas } from './compuerta.ts'
 import type { ClaseId } from './clases.ts'
 import { esClase } from './clases.ts'
 import { json, type Db } from './db.ts'
@@ -65,13 +66,15 @@ function deFila(r: any): Tarea {
 export function publicar(db: Db, t: NuevaTarea, ahora = Date.now()): Tarea {
   if (t.clase === 'omnivoro') throw new Error('Nadie le asigna tareas a Mastropiero: Mastropiero las reparte')
   if (!esClase(t.clase)) throw new Error(`Clase desconocida: ${t.clase}`)
+  // La compuerta (Fragua #379): la primera etapa de la ingesta, la que empieza a gastar, solo arranca si la pieza pasa.
+  const estado = t.pipeline === 'ingesta' && t.corpusId != null && (t.etapa ?? 0) === 0 ? compuertaDeIngesta(db, t.corpusId, ahora) : 'pendiente'
   const r = db
     .prepare(
       `INSERT INTO tareas (tipo, clase, proyecto_id, dominio, payload, estado, publicada_por, pipeline, etapa, corpus_id, creada_en, actualizada_en)
-       VALUES (?, ?, ?, ?, ?, 'pendiente', ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
-      t.tipo ?? t.clase, t.clase, t.proyectoId ?? null, t.dominio ?? null, JSON.stringify(t.payload),
+      t.tipo ?? t.clase, t.clase, t.proyectoId ?? null, t.dominio ?? null, JSON.stringify(t.payload), estado,
       t.publicadaPor, t.pipeline ?? null, t.etapa ?? null, t.corpusId ?? null, ahora, ahora,
     )
   return leerTarea(db, Number(r.lastInsertRowid))!
@@ -118,14 +121,17 @@ export function pausarIngesta(db: Db, ahora = Date.now()): number {
  * (nivel propia, por peso); el resto sigue esperando.
  */
 export function reanudarIngesta(db: Db, o: { limite?: number; soloPropias?: boolean } = {}, ahora = Date.now()): number {
-  const ids = (db.prepare(
-    `SELECT t.id FROM tareas t LEFT JOIN corpus c ON c.id = t.corpus_id
-     WHERE t.estado = 'en_espera' ${o.soloPropias ? `AND c.nivel = 'propia'` : ''}
-     ORDER BY (c.nivel = 'propia') DESC, COALESCE(c.peso, 0) DESC, t.id LIMIT ?`,
-  ).all(o.limite ?? 1_000_000) as { id: number }[]).map((r) => r.id)
+  // Lo que la compuerta dejó afuera (no pasa, o espera su decisión) no se despierta; lo que pasó va por valor esperado.
+  asegurarCompuerta(db)
+  const filas = db.prepare(
+    `SELECT t.id, t.corpus_id AS c FROM tareas t LEFT JOIN corpus c ON c.id = t.corpus_id LEFT JOIN compuerta g ON g.corpus_id = t.corpus_id
+     WHERE t.estado = 'en_espera' AND COALESCE(g.salida, 'pasa') = 'pasa' ${o.soloPropias ? `AND c.nivel = 'propia'` : ''}
+     ORDER BY (g.decidida_por IN ('operador', 'politica')) DESC, (c.nivel = 'propia') DESC, COALESCE(g.valor, 0) DESC, COALESCE(c.peso, 0) DESC, t.id LIMIT ?`,
+  ).all(o.limite ?? 1_000_000) as { id: number; c: number | null }[]
   const upd = db.prepare(`UPDATE tareas SET estado = 'pendiente', actualizada_en = ? WHERE id = ?`)
-  for (const id of ids) upd.run(ahora, id)
-  return ids.length
+  for (const f of filas) upd.run(ahora, f.id)
+  marcarLiberadas(db, filas.map((f) => f.c).filter((c): c is number => c != null), ahora)
+  return filas.length
 }
 
 export function enEspera(db: Db): number {

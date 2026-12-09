@@ -469,6 +469,44 @@ export const HERRAMIENTAS: Herramienta[] = [
     resumen: (a, r: any) => `${r?.actualizado ? 'actualizó' : 'guardó'} «${a.titulo}» en tu Drive (Mastropiero)`,
   },
   {
+    nombre: 'exportar_a_notebooklm', familia: 'accion',
+    descripcion: 'Arma en su Drive (Mastropiero/NotebookLM/<cuaderno>) una carpeta por cuaderno con un Google Doc por fuente y un índice, lista para subirla a mano a NotebookLM (Agregar fuente → Drive). Rehacerla reescribe los documentos, no duplica. Google no deja crear el notebook desde afuera: eso lo hace él.',
+    parametros: S({ cuaderno: str('Id o título del cuaderno') }, ['cuaderno']),
+    ejecutar: async (a, { db }) => (await import('../notebooklm.ts')).exportarANotebookLM(db, a.cuaderno),
+    resumen: (_, r: any) => `armó la carpeta de «${r?.cuaderno ?? ''}» para NotebookLM (${r?.fuentes ?? 0} fuentes)`,
+  },
+  {
+    nombre: 'vincular_notebooklm', familia: 'accion',
+    descripcion: 'Anota qué notebook de NotebookLM corresponde a un cuaderno (el link que él pasa), para no perder el mapeo. Sin link, lista cada cuaderno con su carpeta y su notebook.',
+    parametros: S({ cuaderno: str('Id o título del cuaderno'), link: str('https://notebooklm.google.com/…') }),
+    ejecutar: async (a, { db }) => { const m = await import('../notebooklm.ts'); return a.cuaderno && a.link ? m.vincularNotebook(db, a.cuaderno, a.link) : m.vinculos(db) },
+  },
+  {
+    nombre: 'ver_compuerta', familia: 'lectura',
+    descripcion: 'La compuerta antes del gasto: cuántos tokens se fueron destilando esta semana contra las piezas que de verdad se citaron, qué pasó, qué quedó guardado sin destilar, la matriz de valores (sus ejes, su peso y su versión), las políticas por fuente y la cola corta de lo que espera su decisión (con el eje en disputa y la pieza de enfrente). Con corpus_id, por qué esa pieza pasa o no.',
+    parametros: S({ corpus_id: int('Una pieza, para ver su decisión'), dias: int('La ventana del informe (7 por defecto)') }),
+    ejecutar: async (a, { db }) => {
+      const c = await import('../compuerta.ts')
+      if (a.corpus_id) return c.decidir(db, a.corpus_id)
+      const r = c.informeCompuerta(db, a.dias || 7)
+      return { texto: c.textoInforme(r), ...r, frontera: c.frontera(db, 12) }
+    },
+  },
+  {
+    nombre: 'decidir_compuerta', familia: 'accion',
+    descripcion: 'Él decide una pieza de la compuerta (pasa: se destila ya; no_pasa: queda guardada sin destilar) o corrige lo que decidió la matriz. Su decisión cuenta como evidencia y la matriz se recalibra.',
+    parametros: S({ corpus_id: int('La pieza'), salida: { type: 'string', enum: ['pasa', 'no_pasa'], description: 'pasa o no_pasa' } }, ['corpus_id', 'salida']),
+    ejecutar: async (a, { db }) => (await import('../compuerta.ts')).decidirPieza(db, a.corpus_id, a.salida),
+    resumen: (a) => `la pieza #${a.corpus_id} ${a.salida === 'pasa' ? 'pasa y se destila' : 'queda guardada sin destilar'}`,
+  },
+  {
+    nombre: 'fijar_fuente_compuerta', familia: 'accion',
+    descripcion: 'Marca una fuente entera: «guardar» (solo guardar, nunca se destila: canales de YouTube, el feed, lo de terceros), «siempre» (se destila siempre: su propia voz) o «criba» (lo decide la matriz, por defecto). Rehace lo que espera de esa fuente.',
+    parametros: S({ fuente: str('El id de la fuente (listar_fuentes)'), politica: { type: 'string', enum: ['criba', 'guardar', 'siempre'], description: 'criba, guardar o siempre' } }, ['fuente', 'politica']),
+    ejecutar: async (a, { db }) => (await import('../compuerta.ts')).fijarPolitica(db, a.fuente, a.politica),
+    resumen: (a) => `la fuente ${a.fuente}: ${a.politica === 'guardar' ? 'solo guardar' : a.politica === 'siempre' ? 'destilar siempre' : 'la decide la matriz'}`,
+  },
+  {
     nombre: 'ver_diario_dia', familia: 'lectura',
     descripcion: 'El Diario del día: todo lo que capturó el teléfono y lo que anotó, de un día, en orden: el sueño, lo que soñó, la agenda, las paradas y trayectos, las fotos, lo que se dijo cerca del teléfono (agrupado en charlas), comidas, ejercicio, ánimo y gastos; arriba los números (pasos, km, pantalla, sueño, ánimo, gastos). Para contarle su día o cruzar cosas («¿qué hice el martes?»).',
     parametros: S({ fecha: str('YYYY-MM-DD; vacío = hoy') }),
@@ -3388,7 +3426,7 @@ export const NUCLEO = [
 ]
 export const GRUPOS: Record<string, string[]> = {
   liga: ['ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],
-  corpus: ['ver_suenos_noche', 'anotar_de_nota', 'al_diario', 'ver_diario', 'crear_dominio', 'retirar_pieza', 'corregir_pieza', 'procesar_anotaciones', 'no_son_lo_mismo', 'listar_fuentes', 'listar_quantomos', 'listar_cargas', 'ver_duplicados', 'ingerir', 'crear_fuente', 'crear_quantomo', 'sellar_quantomo', 'pedir_mejora_quantomo', 'resolver_propuesta_quantomo', 'editar_entidad', 'fusionar_entidades', 'deshacer_carga', 'olvidar'],
+  corpus: ['ver_compuerta', 'decidir_compuerta', 'fijar_fuente_compuerta', 'ver_suenos_noche', 'anotar_de_nota', 'al_diario', 'ver_diario', 'crear_dominio', 'retirar_pieza', 'corregir_pieza', 'procesar_anotaciones', 'no_son_lo_mismo', 'listar_fuentes', 'listar_quantomos', 'listar_cargas', 'ver_duplicados', 'ingerir', 'crear_fuente', 'crear_quantomo', 'sellar_quantomo', 'pedir_mejora_quantomo', 'resolver_propuesta_quantomo', 'editar_entidad', 'fusionar_entidades', 'deshacer_carga', 'olvidar'],
   misiones: ['ver_criterios', 'fijar_criterio', 'ver_reportes', 'ver_informe', 'sugerir_misiones', 'proponer_primarias', 'asignar_mision', 'rehacer_run', 'arrancar_run', 'cerrar_run', 'reporte_semanal', 'procesar_jugador', 'fijar_principal', 'sumar_ayudante', 'quitar_ayudante', 'pedir_aportes', 'ver_aportes', 'ver_personaje', 'escribir_historia', 'inventario_agregar', 'inventario_editar'],
   // Lo que era «vida» (93 herramientas, unos 15.500 tokens), en grupos chicos: cada mensaje trae solo lo suyo.
   salud: ['crear_meditacion', 'ver_meditacion', 'ver_salud', 'corregir_registro_salud', 'borrar_registro_salud', 'fijar_metas_salud', 'ver_actividad', 'ver_uso_telefono', 'estimar_sueno', 'marcar_distracciones'],
@@ -3400,7 +3438,7 @@ export const GRUPOS: Record<string, string[]> = {
   clientes: ['ver_encargos', 'crear_encargo', 'puntuar_area', 'guia_de_entrevista', 'armar_asis', 'armar_tobe', 'hoja_de_valor', 'extraccion_cliente', 'plan_extraccion', 'correo_extraccion', 'hoja_citable', 'ver_ficha', 'investigar_ficha', 'preguntar_a_logos', 'ver_posicion_ias', 'pregunta_posicion_ias', 'medir_posicion_ias'],
   programados: ['programar_encargo', 'ver_programados', 'cambiar_programado', 'borrar_programado'],
   correo: ['ver_mails', 'buscar_mails', 'leer_mail', 'borrador_mail', 'marcar_correo_atendido', 'buscar_contacto', 'ordenar_mails', 'regla_de_correo', 'aplicar_reglas_correo'],
-  drive: ['buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'crear_pestana'],
+  drive: ['exportar_a_notebooklm', 'vincular_notebooklm', 'buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'crear_pestana'],
   web: ['ver_ranking_feed', 'ver_censo_canal', 'aprobar_censo_canal', 'seguir_en_feed', 'ver_feed', 'buscar_web', 'buscar_en', 'explorar', 'usar_alexandria', 'leer_pagina', 'guardar_link', 'importar_youtube', 'ver_youtube', 'buscar_oportunidades', 'ver_oportunidades', 'triar_oportunidades', 'redactar_oportunidad'],
   grafo: ['ver_grafo', 'conectar_conceptos', 'preguntar_al_corpus', 'ver_suenos_noche'],
   mapamundi: ['ver_mapamundi', 'disputar'],
@@ -3425,7 +3463,7 @@ export function gruposDelMensaje(mensaje: string): string[] {
   if (/proyecto|sandbox/.test(t)) g.push('proyectos')
   if (/suministro|despensa|preparaci[oó]n|apocalipsis|mochila de (salida|emergencia)|autonom[ií]a|bid[oó]n|reservas? de (agua|comida)|se acab[oó]|me quedan? \d/.test(t)) g.push('suministros')
   if (/agente|liga|forj|encargo|tick|gerente|fragua|propuesta|misi[oó]n(es)? (de|del|para) (los |un |el )?agentes?|misiones de la liga|pista|me respondi|reuni[oó]n con|claude code|bit[aá]cora de desarrollo|benchmark|banco de pruebas|comparar motores|qu[eé] motor|qu[eé] modelo conviene/.test(t)) g.push('liga')
-  if (/fuente|carga|quántomo|quantomo|entidad|duplicad|ingeri|corpus|takeout|anotacion|retir[aá]|pieza|historia de|mal generad|est[aá] mal|correg[ií] (la|esa|esta) (pieza|historia)|\[confirmado\]|\[inferido\]|prensa|peri[oó]dico|noticias? de|el diario de hoy/.test(t)) g.push('corpus')
+  if (/compuerta|destil|fuente|carga|quántomo|quantomo|entidad|duplicad|ingeri|corpus|takeout|anotacion|retir[aá]|pieza|historia de|mal generad|est[aá] mal|correg[ií] (la|esa|esta) (pieza|historia)|\[confirmado\]|\[inferido\]|prensa|peri[oó]dico|noticias? de|el diario de hoy/.test(t)) g.push('corpus')
   if (/primaria|reporte|informe|ayudante|principal|north star|inventario|personaje|run |criterio|la urgente|el ambicioso|la medidora|el entusiasta|la curiosa|el deudor/.test(t)) g.push('misiones')
   if (/medit|respir|binaural|relajar|ansiedad|salud|comí|comi |com[ií] |almorc|cen[eé]|desayun|kcal|calor[ií]a|prote[ií]na|dorm|peso|entren|so[ñn][eé]|sueño|pasos|camin[eé]|corr[ií]|actividad f[ií]sica|foco|distra|pantalla|uso del tel[eé]fono/.test(t)) g.push('salud')
   if (/plata|gast|ingres|€|compra|s[uú]per\b|mercadona|monedero|patrimonio|tesorero|arcas|reparto|gener[oó] (el|la)|atribu|cuota|encuesta|apuesta|mercado|presupuesto|cobr|pag[oué]/.test(t)) g.push('plata')
@@ -3436,7 +3474,7 @@ export function gruposDelMensaje(mensaje: string): string[] {
   if (/cliente|encargo|discovery|as-is|to-be|kpi|transformaci|extracci|citable/.test(t)) g.push('clientes')
   if (/\bcada (lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|d[ií]a|ma[ñn]ana|noche|semana|mes|\d+ horas|hora)|todos los (d[ií]as|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados|domingos)|todas las (ma[ñn]anas|noches)|program[aá]|encargo programado|de lunes a viernes/.test(t)) g.push('programados')
   if (/\bmails?\b|correo|gmail|bandeja|inbox|borrador|me escribi[oó]|contest(ar|[aá]le) a|archiv[aá]|etiquet|le[ií]dos?\b|bolet[ií]n|newsletter|digest/.test(t)) g.push('correo')
-  if (/drive|planilla|sheets?\b|hoja de c[aá]lculo|spreadsheet|excel|docs\.google/.test(t)) g.push('drive')
+  if (/notebook ?lm|drive|planilla|sheets?\b|hoja de c[aá]lculo|spreadsheet|excel|docs\.google/.test(t)) g.push('drive')
   if (/https?:\/\/|internet|busc[aá] en la web|oportunidad|radar|link|youtube|canal|reddit|subreddit|github|repo\b|twitter|tweet|tuit|linkedin|instagram|facebook/.test(t)) g.push('web')
   if (/cuaderno|librer|libro|taller|video|juego|publicaci|post|cuenta|directo|mis redes|difund|\bpdf\b|informe|documento/.test(t)) g.push('crear')
   if (/mapamundi|hex[aá]gono|disputa|grande de la historia|\bzama\b|sagunto/.test(t)) g.push('mapamundi')

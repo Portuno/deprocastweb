@@ -2654,6 +2654,7 @@ const RUTINAS_SISTEMA = [
   { id: 'matinal', nombre: 'El audio de la mañana', hora: '07:50', dias: '0123456', accion: 'matinal' },
   { id: 'cronica', nombre: 'La crónica del día entra al corpus', hora: '23:55', dias: '0123456', accion: 'cronica' },
   { id: 'gnosis', nombre: 'Síntesis de la semana: patrones como quántomos', hora: '21:30', dias: '0', accion: 'gnosis' },
+  { id: 'compuerta', nombre: 'Los tokens de la semana contra lo que se usó, y lo que espera tu decisión en la compuerta (sin modelo)', hora: '21:45', dias: '0', accion: 'compuerta' },
   { id: 'benchmark', nombre: 'El Benchmarkeador: el banco de pruebas contra los motores', hora: '04:30', dias: '1', accion: 'benchmark' },
   { id: 'autoanalisis', nombre: 'El autoanálisis de la semana: los mismos números de siempre, contra la anterior y la línea base', hora: '22:00', dias: '0', accion: 'autoanalisis' },
   { id: 'redes', nombre: 'Tus cuentas de redes siguen conectadas (sin tokens del modelo; avisa si alguna se cayó)', hora: '08:10', dias: '0123456', accion: 'redes' },

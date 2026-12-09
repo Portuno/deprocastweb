@@ -4073,3 +4073,11 @@ i.ms-destructiva { background: var(--mal); }
 .sum-tabla td:nth-child(2) { width: 12em; }
 .sum-tabla td:nth-child(3), .sum-tabla td:nth-child(4) { width: 7em; }
 .sum-tabla td:nth-child(5) { width: 3em; text-align: right; }
+/* La compuerta antes del gasto, en Gasto. */
+.gs-cp-cifras { display: grid; grid-template-columns: repeat(auto-fit, minmax(7em, 1fr)); gap: 8px; margin: 8px 0; }
+.gs-cp-cifras > div { display: flex; flex-direction: column; }
+.gs-cp-cifras b { font-size: var(--t-7); }
+.gs-cp-ejes { display: flex; flex-wrap: wrap; gap: 6px; }
+.gs-cp-botones { white-space: nowrap; text-align: right; width: 1%; }
+.gs-cp-botones .btn + .btn { margin-left: 4px; }
+.gs-cp-fuentes td:last-child { text-align: right; }

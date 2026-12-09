@@ -78,6 +78,7 @@ async function pintarGasto() {
         ${g.otros.length ? `<p class="tenue chico">${g.otros.map((o) => `${esc(o.proveedor)} ${o.usos.toLocaleString('es-AR')}`).join(' · ')}</p>` : ''}
       </section>
     </div>
+    <section class="gs-caja" id="gs-compuerta">${$('#gs-compuerta')?.innerHTML ?? ''}</section>
     <section class="gs-caja">
       <div class="gs-cab"><b>Registro</b><div class="tl-seg">${[['', 'Todo'], ...g.categorias.map((c) => [c.id, c.nombre])].map(([id, k]) => `<button class="${gastoFiltro === id ? 'on' : ''}" data-gs-filtro="${id}">${esc(k)}</button>`).join('')}</div></div>
       <div class="gf-tabla"><table class="rev-tabla gs-registro"><thead><tr><th>Hora</th><th>Uso</th><th>Categoría</th><th>Modelo</th><th class="n">Entrada</th><th class="n">Caché</th><th class="n">Salida</th><th class="n">Créditos</th><th class="n">Tiempo</th></tr></thead><tbody>
@@ -104,4 +105,40 @@ async function pintarGasto() {
   const ajustes = async (b) => { try { await api('/gasto/ajustes', b); toast('Guardado', 'suave'); pintarGasto() } catch (e) { error(e) } }
   $('#gs-guardar').onclick = () => { const v = $('#gs-limite').value.trim(); ajustes({ limite: v ? Number(v) : null }) }
   $$('[data-gs-auto]').forEach((b) => (b.onclick = () => ajustes({ autopausa: b.dataset.gsAuto ? Number(b.dataset.gsAuto) : null })))
+  pintarCompuerta()
+}
+
+// La compuerta antes del gasto (Fragua #379 y #380): tokens de la semana contra lo citado, lo que espera su decisión y
+// qué hace cada fuente (criba, solo guardar, destilar siempre).
+const COMPUERTA_POLITICAS = [['criba', 'Criba'], ['guardar', 'Guardar'], ['siempre', 'Siempre']]
+async function pintarCompuerta() {
+  let c
+  try { c = await api('/compuerta') } catch { return }
+  const caja = $('#gs-compuerta')
+  if (vista !== 'gasto' || !caja || caja.contains(document.activeElement)) return
+  const pct = Math.round((c.porcionSinUso ?? 0) * 100)
+  caja.innerHTML = `
+    <div class="gs-cab"><b>Compuerta</b><span class="tenue chico">${c.matriz.activa ? `matriz v${c.matriz.version} · ${c.matriz.si} arriba, ${c.matriz.no} abajo` : 'sin evidencia'} · hoy ${c.liberadasHoy}/${c.tope}</span></div>
+    <div class="gs-cp-cifras">
+      <div><b>${c.destiladas}</b><span class="tenue chico">destiladas</span></div>
+      <div><b>${c.citadas}</b><span class="tenue chico">citadas</span></div>
+      <div><b class="${pct >= 50 ? 'gs-mal' : ''}">${pct} %</b><span class="tenue chico">sin uso</span></div>
+      <div><b>${gastoTokens(c.tokens)}</b><span class="tenue chico">tokens · 7 días</span></div>
+      <div><b>${c.compuerta.pasa}</b><span class="tenue chico">pasaron</span></div>
+      <div><b>${c.compuerta.no_pasa}</b><span class="tenue chico">guardadas</span></div>
+    </div>
+    ${c.matriz.activa ? `<div class="gs-cp-ejes">${c.matriz.ejes.map((e) => `<span class="chip" title="${esc(e.polos[0])} ↔ ${esc(e.polos[1])}">${esc(e.nombre)} <b>${e.peso}</b></span>`).join('')}</div>` : ''}
+    ${c.frontera.length ? `<div class="gs-cab gs-sep"><b>Tu decisión</b><span class="tenue chico">${c.frontera.length}</span></div>
+    <table class="rev-tabla gs-cp-frontera"><tbody>${c.frontera.map((f) => `<tr><td><b>${esc(f.titulo)}</b> <span class="tenue chico">#${f.id} · ${esc(f.fuente)}</span>
+      <div class="chico tenue">${f.disputa ? `En disputa: ${esc(f.disputa)}` : ''}${f.enfrente ? ` · enfrente: «${esc(f.enfrente.titulo ?? '')}» (${f.enfrente.lado})` : ''}</div></td>
+      <td class="gs-cp-botones"><button class="btn btn-chico" data-cp-pieza="${f.id}" data-cp-salida="pasa">Pasa</button><button class="btn btn-chico" data-cp-pieza="${f.id}" data-cp-salida="no_pasa">No pasa</button></td></tr>`).join('')}</tbody></table>` : ''}
+    ${c.fuentes.length ? `<div class="gs-cab gs-sep"><b>Fuentes</b></div>
+    <table class="rev-tabla gs-cp-fuentes"><tbody>${c.fuentes.map((f) => `<tr><td>${esc(f.nombre)} <span class="tenue chico">${f.piezas.toLocaleString('es-AR')}</span></td>
+      <td><div class="tl-seg gs-seg">${COMPUERTA_POLITICAS.map(([p, k]) => `<button class="${f.politica === p ? 'on' : ''}" data-cp-fuente="${esc(f.id)}" data-cp-politica="${p}" aria-pressed="${f.politica === p}">${k}</button>`).join('')}</div></td></tr>`).join('')}</tbody></table>` : ''}`
+  $$('[data-cp-pieza]', caja).forEach((b) => (b.onclick = async () => {
+    try { await api('/compuerta/decidir', { corpusId: Number(b.dataset.cpPieza), salida: b.dataset.cpSalida }); toast(b.dataset.cpSalida === 'pasa' ? 'Pasa' : 'Guardada', 'suave'); pintarCompuerta() } catch (e) { error(e) }
+  }))
+  $$('[data-cp-fuente]', caja).forEach((b) => (b.onclick = async () => {
+    try { await api('/compuerta/fuente', { fuente: b.dataset.cpFuente, politica: b.dataset.cpPolitica }); toast('Listo', 'suave'); pintarCompuerta() } catch (e) { error(e) }
+  }))
 }

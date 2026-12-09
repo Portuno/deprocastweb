@@ -35,6 +35,7 @@ import { CAPAS_CAL } from './agenda.ts'
 import { ESTADOS_RESERVA } from './reservas.ts'
 import { ESTADOS_OBRA, SUBTIPOS_PAPER, TIPOS_OBRA } from './libreria.ts'
 import { CATEGORIAS_SUMINISTRO, ESTRATOS_SUMINISTRO } from './suministros.ts'
+import { POLITICAS_FUENTE, SALIDAS_COMPUERTA } from './compuerta.ts'
 import { NIVELES as NIVELES_IDIOMA } from './idiomas.ts'
 import { CALIDADES } from './tarjetas.ts'
 import { FUENTES_SUENO } from './suenos.ts'
@@ -155,6 +156,8 @@ export function taxonomia(): Tipo[] {
     t({ id: 'obra.tipo', familia: 'vida', nombre: 'Tipo de obra', valores: TIPOS_OBRA, origen: 'TIPOS_OBRA', modulo: 'src/libreria.ts', tabla: 'obras', columna: 'tipo', lee: ['ver_libreria'], escribe: ['agregar_obra'] }),
     t({ id: 'suministro.estrato', familia: 'vida', nombre: 'Estrato de suministro', valores: ESTRATOS_SUMINISTRO, origen: 'ESTRATOS_SUMINISTRO', modulo: 'src/suministros.ts', tabla: 'suministros', columna: 'estrato', lee: ['ver_suministros'], escribe: ['guardar_suministro'] }),
     t({ id: 'suministro.categoria', familia: 'vida', nombre: 'Categoría de suministro', valores: CATEGORIAS_SUMINISTRO, origen: 'CATEGORIAS_SUMINISTRO', modulo: 'src/suministros.ts', tabla: 'suministros', columna: 'categoria', lee: ['ver_suministros'], escribe: ['guardar_suministro'] }),
+    t({ id: 'compuerta.salida', familia: 'archivo', nombre: 'Salida de la compuerta de destilado', valores: SALIDAS_COMPUERTA, origen: 'SALIDAS_COMPUERTA', modulo: 'src/compuerta.ts', tabla: 'compuerta', columna: 'salida', lee: ['ver_compuerta'], escribe: ['decidir_compuerta'] }),
+    t({ id: 'compuerta.politica', familia: 'archivo', nombre: 'Política de una fuente ante la compuerta', valores: POLITICAS_FUENTE, origen: 'POLITICAS_FUENTE', modulo: 'src/compuerta.ts', tabla: 'ajustes', columna: 'valor', lee: ['ver_compuerta'], escribe: ['fijar_fuente_compuerta'] }),
     t({ id: 'obra.subtipo', familia: 'vida', nombre: 'Clase de paper', valores: SUBTIPOS_PAPER, origen: 'SUBTIPOS_PAPER', modulo: 'src/libreria.ts', tabla: 'obras', columna: 'subtipo', lee: ['ver_libreria'], escribe: ['agregar_obra'] }),
     t({ id: 'obra.estado', familia: 'vida', nombre: 'Estado de obra', valores: ESTADOS_OBRA, origen: 'ESTADOS_OBRA', modulo: 'src/libreria.ts', tabla: 'obras', columna: 'estado', lee: ['ver_libreria'], escribe: ['agregar_obra'] }),
     t({ id: 'obra.valoracion', familia: 'vida', nombre: 'Valoración de obra', valores: null, rango: [1, 12], origen: 'esquema de obras', modulo: 'src/libreria.ts', tabla: 'obras', columna: 'valoracion', lee: ['ver_libreria'], escribe: ['agregar_obra'] }),
