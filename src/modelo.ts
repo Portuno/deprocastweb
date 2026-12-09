@@ -41,8 +41,19 @@ export async function pedirJson<T = any>(
     ultimo = r.texto
     const datos = leerJson<T>(r.texto)
     if (datos) return { datos, modelo: r.modelo, tokens: r.tokens }
+    // Fragua #402: el proveedor cortó por «riesgo alto»: pedir el mismo JSON otra vez da lo mismo. Quien llama recorta o parte.
+    if (RIESGO_ALTO.test(r.texto)) throw new RechazoPorRiesgo(r.texto)
   }
   throw new Error(`El modelo no devolvió un JSON válido: ${porQueNoEsJson(ultimo)}`)
+}
+
+/** El proveedor rechazó el pedido por su contenido (lo devuelve como texto, a veces en medio de un JSON cortado). */
+export const RIESGO_ALTO = /considered high risk|request was rejected because|rechaz\S* (?:por|el pedido por) riesgo/i
+export class RechazoPorRiesgo extends Error {
+  constructor(texto: string) {
+    super(`El proveedor del modelo rechazó el pedido por riesgo alto (${texto.trim().length} caracteres, termina en «…${texto.trim().slice(-80).replace(/\s+/g, ' ')}»)`)
+    this.name = 'RechazoPorRiesgo'
+  }
 }
 
 /** Qué tiene de malo una respuesta que no dio JSON (para que el error diga qué pasó). */

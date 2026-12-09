@@ -21,6 +21,7 @@ export const CODIGOS = {
   sin_permiso: { que: 'Falta permiso o la credencial no vale (401/403).', accion: 'Revisar la clave o el token en las variables del servicio.', reintentable: false },
   no_encontrado: { que: 'Lo pedido no existe (404, id que no está).', accion: 'Revisar el link o el id; no reintentar igual.', reintentable: false },
   entrada_mala: { que: 'El pedido vino mal armado (400, argumentos inválidos).', accion: 'Corregir los argumentos según el error y volver a pedir.', reintentable: false },
+  rechazo_riesgo: { que: 'El proveedor del modelo rechazó el pedido por su contenido (riesgo alto).', accion: 'Recortar o partir la entrada y reintentar; si sigue, dejar esa parte.', reintentable: true },
   json_invalido: { que: 'El modelo (o un servicio) no devolvió el JSON pedido.', accion: 'Pedir de nuevo con el motivo; partir la entrada si es muy larga.', reintentable: true },
   bloqueado: { que: 'El sitio bloqueó la lectura (antibot, login, captcha).', accion: 'Probar otra vía (otro lector o buscador); sin cuenta no hay más.', reintentable: false },
   base_de_datos: { que: 'Falló una consulta a la base (SQLite: restricción, tabla, columna).', accion: 'Es un bug: mirar la consulta y la restricción que saltó.', reintentable: false },
@@ -52,6 +53,7 @@ export function clasificar(texto: string, estado?: number | null): { codigo: Cod
   if (/timeout|tiempo agotado|aborted due to timeout|timed out|tardó demasiado/.test(t)) return { codigo: 'tiempo_agotado', ajeno: false }
   if (/fetch failed|econnreset|enotfound|econnrefused|sin conexi[oó]n|socket hang up|eai_again/.test(t)) return { codigo: 'sin_red', ajeno: false }
   if (s === 429 || /too many requests|rate limit|retry after|cupo|quota/.test(t)) return { codigo: 'limite', ajeno: true }
+  if (/considered high risk|rechaz\S* (?:el pedido )?por riesgo alto/.test(t)) return { codigo: 'rechazo_riesgo', ajeno: true }
   if (/json v[aá]lido|json mal formado|no devolvi[oó] (el )?json|unexpected token|unexpected non-whitespace|not valid json/.test(t)) return { codigo: 'json_invalido', ajeno: false }
   if (/sqlite|unique constraint|no such (table|column)|foreign key/.test(t)) return { codigo: 'base_de_datos', ajeno: false }
   if (/cannot read|is not a function|is not defined|undefined|typeerror|referenceerror/.test(t)) return { codigo: 'codigo', ajeno: false }

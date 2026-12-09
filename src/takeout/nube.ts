@@ -25,7 +25,7 @@ import { crearQuantomo } from '../quantomos.ts'
 import { memoriaParaPrompt, recordar } from '../memoria.ts'
 import { encolarPregunta } from '../preguntas.ts'
 import { nanTranscribir, nanVision } from '../nan.ts'
-import { leerJson, pedirJson } from '../modelo.ts'
+import { leerJson, pedirJson, RechazoPorRiesgo } from '../modelo.ts'
 import { lineasDe } from '../exportacion.ts'
 import { textoDePdf } from '../cargas/pdf.ts'
 import { personaje } from '../personajes.ts'
@@ -783,11 +783,34 @@ export async function proyectosConHistoria(db: Db, lote_: string) {
 }
 const ceder = () => new Promise<void>((ok) => setImmediate(ok))
 
+/**
+ * Fragua #402: el proveedor a veces rechaza la historia entera por «riesgo alto» (corta el JSON a la mitad). Pedir lo mismo
+ * da lo mismo: se reintenta una vez con lo más reciente (la mitad final del archivo y sin el material de los últimos 60
+ * días, que es lo más crudo) y, si vuelve a rechazar, se parte en tramos y se juntan las eras e ideas de los que salen.
+ * Si no sale ninguno, sigue el rechazo (queda como «rechazo_riesgo», ajeno; ya no como JSON inválido).
+ */
+export async function historiaSinRechazo(ms: Mencion[], hoy: string, pedir: (xs: Mencion[], deHoy: string, nota?: string) => Promise<any>): Promise<any> {
+  const esRechazo = (e: unknown) => e instanceof RechazoPorRiesgo
+  try { return await pedir(ms, hoy) } catch (e) { if (!esRechazo(e)) throw e }
+  const sinCrudo = '(se dejó afuera el material reciente: el proveedor rechazó el pedido completo)'
+  try { return await pedir(ms.slice(Math.floor(ms.length / 2)), sinCrudo, ' (acá va la mitad más reciente)') } catch (e) { if (!esRechazo(e) || ms.length < 2) throw e }
+  const largo = Math.ceil(ms.length / Math.min(4, ms.length))
+  const partes: any[] = []
+  let ultimo: unknown = null
+  for (let i = 0; i < ms.length; i += largo) {
+    const tramo = ms.slice(i, i + largo)
+    try { partes.push(await pedir(tramo, sinCrudo, ` (tramo de ${tramo[0].fecha ?? 's/f'} a ${tramo.at(-1)!.fecha ?? 's/f'})`)) } catch (e) { if (!esRechazo(e)) throw e; ultimo = e }
+  }
+  if (!partes.length) throw ultimo
+  const fin = partes.at(-1)
+  return { eras: partes.flatMap((p) => lista(p?.eras)), ideas_para_revisar: partes.flatMap((p) => lista(p?.ideas_para_revisar)), hoy: fin?.hoy ?? null, cambios: partes.map((p) => p?.cambios).filter(Boolean).join('\n\n') || null, pregunta: fin?.pregunta ?? '' }
+}
+
 export async function historiaDe(db: Db, lote_: string, x: Awaited<ReturnType<typeof proyectosConHistoria>>[number], preguntar: boolean, ahora: number) {
   const yo = personaje(db, 'jugador').nombre
   const ms = x.menciones.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
-  let archivo = ms.map((m) => `- ${m.fecha ?? 's/f'} · ${m.titulo}: ${m.estado}${m.ideas.length ? ` | ideas: ${m.ideas.join('; ')}` : ''}${m.decisiones.length ? ` | decidió: ${m.decisiones.join('; ')}` : ''}`).join('\n')
-  if (archivo.length > 120_000) archivo = `${archivo.slice(0, 60_000)}\n…\n${archivo.slice(-60_000)}`
+  const renglon = (m: Mencion) => `- ${m.fecha ?? 's/f'} · ${m.titulo}: ${m.estado}${m.ideas.length ? ` | ideas: ${m.ideas.join('; ')}` : ''}${m.decisiones.length ? ` | decidió: ${m.decisiones.join('; ')}` : ''}`
+  const comoArchivo = (xs: Mencion[]) => { const a = xs.map(renglon).join('\n'); return a.length > 120_000 ? `${a.slice(0, 60_000)}\n…\n${a.slice(-60_000)}` : a }
   const ent = x.entidad ? (db.prepare('SELECT nombre, notas FROM entidades WHERE id = ?').get(x.entidad) as { nombre: string; notas: string | null } | undefined) : undefined
   const hace = ahora - 60 * 86_400_000
   const recientes = x.entidad ? (db.prepare(`SELECT titulo, contenido, fecha FROM corpus WHERE creado_en >= ? AND id IN (SELECT pieza_id FROM corpus_entidades WHERE entidad_id = ?) AND (origen_id IS NULL OR origen_id NOT LIKE 'takeout:%') ORDER BY creado_en DESC LIMIT 10`).all(hace, x.entidad) as { titulo: string; contenido: string; fecha: string | null }[]) : []
@@ -795,7 +818,8 @@ export async function historiaDe(db: Db, lote_: string, x: Awaited<ReturnType<ty
   const { correccionesParaPrompt } = await import('../chat/correcciones.ts')
   const corr = correccionesParaPrompt(db, null)
   const hoy = [corr ? `Sus correcciones vigentes (mandan):\n${corr}` : '', ent?.notas ? `Notas de la entidad: ${ent.notas}` : '', recientes.length ? `Material de los últimos 60 días:\n${recientes.map((r) => `- ${r.fecha ?? ''} ${r.titulo}: ${r.contenido.slice(0, 500)}`).join('\n')}` : '', recuerdos ? `Recuerdos:\n${recuerdos}` : ''].filter(Boolean).join('\n\n') || '(no hay nada reciente sobre este proyecto)'
-  const d = await historiar(db, SISTEMA_HISTORIA(yo), `Proyecto: ${ent?.nombre ?? x.nombre}${x.entidad ? '' : ' (todavía no es una entidad: lo propuso el archivo)'} · ${ms.length} menciones en el archivo · hoy es ${fechaLocal(ahora)}\n\nLo que dice el archivo, en orden:\n${archivo}\n\nLo que se sabe de hoy:\n${hoy}`)
+  const pedir = (xs: Mencion[], deHoy: string, nota = '') => historiar(db, SISTEMA_HISTORIA(yo), `Proyecto: ${ent?.nombre ?? x.nombre}${x.entidad ? '' : ' (todavía no es una entidad: lo propuso el archivo)'} · ${ms.length} menciones en el archivo${nota} · hoy es ${fechaLocal(ahora)}\n\nLo que dice el archivo, en orden:\n${comoArchivo(xs)}\n\nLo que se sabe de hoy:\n${deHoy}`)
+  const d = await historiaSinRechazo(ms, hoy, pedir)
   const eras = lista(d?.eras).map((e) => `- **${txt(e?.nombre, 80)}** (${txt(e?.desde, 10)} → ${txt(e?.hasta, 10)}): ${txt(e?.como_era)}`).join('\n')
   const ideas = lista(d?.ideas_para_revisar).slice(0, 5)
   const contenido = [
