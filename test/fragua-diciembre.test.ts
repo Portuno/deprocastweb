@@ -91,3 +91,25 @@ test('#386: modo_gasto reanuda (o pausa) una categoría desde el chat', async ()
   assert.equal(r.modos.liga.modo, 'pausa')
   assert.ok(r.modos.liga.hasta > Date.now())
 })
+
+// ─── #394: Gemini sin transcripción no es un error ─────────────────────
+
+test('#394: un video sin habla (Gemini contesta sin párrafos) queda con su motivo pero no suma a los errores', async () => {
+  const yt = await import('../src/youtube.ts')
+  const antes = process.env.GEMINI_API_KEY
+  process.env.GEMINI_API_KEY = 'clave-de-prueba'
+  try {
+    const db = abrir(':memory:')
+    yt._probarYoutube({
+      esperar: async () => {}, web: async () => new Response('', { status: 429 }), servicio: async () => new Response('', { status: 404 }),
+      gemini: async () => new Response(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'TITULO: Música\nCANAL: Alguien' }] } }] })),
+    })
+    await yt.encolarYoutube(db, 'https://www.youtube.com/watch?v=eeeeeeeeeee')
+    await yt.trabajarYoutube(db)
+    assert.match((db.prepare('SELECT motivo FROM youtube_cola WHERE id = ?').get('eeeeeeeeeee') as any).motivo, /Gemini no devolvió transcripción/)
+    await new Promise((ok) => setTimeout(ok, 50))
+    assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM errores WHERE origen = 'youtube:gemini'`).get() as { n: number }).n, 0)
+  } finally {
+    if (antes == null) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = antes
+  }
+})

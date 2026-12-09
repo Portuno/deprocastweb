@@ -233,7 +233,7 @@ async function buscarModeloNuevo(db: Db, retirado: string, aviso = ''): Promise<
  * otro modelo; sin cupo por minuto, espera lo que dice Google; sin cupo del día, otro modelo o espera al reinicio.
  * «transitorio»: no es del video, es de Google ahora; el video espera en la nube (estado «gemini») y vuelve solo.
  */
-async function videoPorGemini(db: Db, id: string): Promise<{ video: VideoLeido } | { motivo: string; transitorio?: boolean }> {
+async function videoPorGemini(db: Db, id: string): Promise<{ video: VideoLeido } | { motivo: string; transitorio?: boolean; sinHabla?: boolean }> {
   // El panel de gasto: con lo de fondo en pausa, el video espera (se retoma solo).
   try { (await import('./gasto.ts')).puerta(db, 'fondo') } catch (e) { return { motivo: e instanceof Error ? e.message : String(e), transitorio: true } }
   if (!geminiDisponible(db)) return claveGemini() ? { motivo: `sin cupo por ahora (${ajuste(db, 'youtube_gemini_motivo') ?? 'descansa un rato'})`, transitorio: true } : { motivo: 'no está configurado' }
@@ -310,7 +310,8 @@ async function videoPorGemini(db: Db, id: string): Promise<{ video: VideoLeido }
     if (ultimo < fin - 180) break // el último párrafo quedó lejos del final del tramo: el video terminó
     inicio = fin
   }
-  if (!parrafos.length) return { motivo: 'Gemini no devolvió transcripción (¿video sin habla, o que no puede ver?)' }
+  // Fragua #394: sin párrafos y sin error no es una falla (un video sin habla, o que no ve): se dice, no se anota como error.
+  if (!parrafos.length) return { motivo: 'Gemini no devolvió transcripción (¿video sin habla, o que no puede ver?)', sinHabla: true }
   return {
     video: {
       titulo: cab.titulo?.slice(0, 300) ?? null, canal: cab.canal?.slice(0, 200) ?? null, canalId: null, fecha: null, descripcion: '',
@@ -527,7 +528,7 @@ export async function trabajarYoutube(db: Db): Promise<void> {
         // Ni directo, ni Gemini, ni el servicio: queda para la compu, con todos los motivos (antes solo se veía el de YouTube).
         const motivo = [directo?.motivo ? `desde la nube: ${directo.motivo}` : 'la nube no pudo leerlo', motivoGemini ? `Gemini: ${motivoGemini}` : '', servicioDisponible(db) ? '' : 'el servicio de transcripciones no está configurado'].filter(Boolean).join(' · ')
         db.prepare(`UPDATE youtube_cola SET estado = 'compu', motivo = ? WHERE id = ?`).run(motivo.slice(0, 300), item.id)
-        if (motivoGemini) void import('./fallos.ts').then((f) => f.registrarFallo(db, { origen: 'youtube:gemini', mensaje: motivoGemini, donde: item.id })).catch(() => {})
+        if (motivoGemini && !('sinHabla' in g && g.sinHabla)) void import('./fallos.ts').then((f) => f.registrarFallo(db, { origen: 'youtube:gemini', mensaje: motivoGemini, donde: item.id })).catch(() => {})
         // Al tercer intento (la cola reintenta sola cada 15 minutos), queda para la compu de verdad: la pieza lo dice y avisa.
         if (item.intentos + 1 >= INTENTOS_NUBE) sinTexto(db, item, motivo, true)
       } catch (e) {
