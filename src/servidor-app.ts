@@ -1618,6 +1618,11 @@ const rutas: [string, RegExp, Ruta][] = [
   ['POST', /^\/api\/reservas$/, async (b) => (await import('./reservas.ts')).crearReserva(db, b)],
   ['POST', /^\/api\/reservas\/(\d+)$/, async (b, [n]) => (await import('./reservas.ts')).actualizarReserva(db, id(n), b)],
   ['GET', /^\/api\/reservas\/(\d+)\/textos$/, async (_, [n]) => (await import('./reservas.ts')).textosDeReserva(db, id(n))],
+  // Suministros (Fragua #382): la despensa de preparación. Privada: no sale en informes.
+  ['GET', /^\/api\/suministros$/, async () => { const m = await import('./suministros.ts'); return { panorama: m.panoramaSuministros(db), items: m.listarSuministros(db), estratos: m.NOMBRE_ESTRATO, categorias: m.NOMBRE_CATEGORIA } }],
+  ['POST', /^\/api\/suministros$/, async (b) => (await import('./suministros.ts')).guardarSuministro(db, b)],
+  ['POST', /^\/api\/suministros\/(\d+)\/borrar$/, async (_, [n]) => { (await import('./suministros.ts')).borrarSuministro(db, id(n)); return { ok: true } }],
+  ['POST', /^\/api\/suministros\/personas$/, async (b) => { const m = await import('./suministros.ts'); m.fijarPersonas(db, Number(b.personas) || 1); return m.panoramaSuministros(db) }],
   // La lista de compras
   ['GET', /^\/api\/compras$/, async (_, __, q) => (await import('./compras.ts')).listarCompras(db, { estado: (q.get('estado') as any) || 'todas' })],
   ['POST', /^\/api\/compras$/, async (b) => {

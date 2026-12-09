@@ -4049,3 +4049,27 @@ i.ms-destructiva { background: var(--mal); }
   .ms-datos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ms-tono-par, .ms-cadena { grid-template-columns: 1fr; }
 }
+
+/* Suministros (propuesta 382 de la Fragua): modo sigilo, tapado hasta que se abre. */
+.sum-sigilo { filter: blur(14px); pointer-events: none; user-select: none; }
+.sum-cab { display: flex; align-items: baseline; gap: var(--e-4); flex-wrap: wrap; margin-bottom: var(--e-3); }
+.sum-dias { display: flex; align-items: baseline; gap: 6px; }
+.sum-dias strong { font-size: var(--t-9); line-height: 1; }
+.sum-estratos { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--e-3); margin-bottom: var(--e-3); }
+.sum-estrato { display: flex; flex-direction: column; gap: 6px; }
+.sum-estrato header { display: flex; justify-content: space-between; align-items: center; }
+.sum-barra { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+.sum-barra span { display: block; height: 100%; background: var(--acento); }
+.sum-avisos { list-style: none; padding: 0; margin: 0 0 var(--e-3); display: grid; gap: 4px; }
+.sum-avisos li.mal b { color: var(--mal); }
+.sum-nuevo { flex-wrap: wrap; gap: 6px; margin-bottom: var(--e-3); }
+.sum-tabla { width: 100%; border-collapse: collapse; margin-bottom: var(--e-3); }
+.sum-tabla td { padding: 6px 8px; border-bottom: 1px solid var(--linea); vertical-align: middle; }
+.sum-cant { white-space: nowrap; }
+.sum-nombre { flex: 2; min-width: 10em; }
+.sum-w4 { width: 4em; } .sum-w45 { width: 4.5em; } .sum-w5 { width: 5em; } .sum-w55 { width: 5.5em; } .sum-w6 { width: 6em; }
+.sum-cant span { display: inline-block; min-width: 4.5em; text-align: center; }
+.sum-tabla { table-layout: fixed; }
+.sum-tabla td:nth-child(2) { width: 12em; }
+.sum-tabla td:nth-child(3), .sum-tabla td:nth-child(4) { width: 7em; }
+.sum-tabla td:nth-child(5) { width: 3em; text-align: right; }

@@ -34,6 +34,7 @@ const QUE_ES_VISTA = {
   escalas: ['Tu vida por escalas: cada día desde sus piezas, y la semana, el mes… hasta el lustro.'],
   monedero: ['El Monedero del Tesorero: patrimonio, cuentas, arcas de cada agente y arquetipo, y lo que espera tu firma.'],
   compras: ['La lista de compras: lo que mandás para comprar, junto y tachable.', 'compras'],
+  suministros: ['La despensa de preparación: cuántos días aguanta la casa.'],
   extracciones: ['Tus clientes de extracción de datos: ficha, plan para quien ejecuta y los correos del día, listos para mandar.'],
   mercados: ['Encuestas y cuotas de un evento: cada mercado con el margen de cada casa, el consenso y quién se aparta.'],
   reservas: ['Tus reservas: el pedido armado (mail, WhatsApp, llamada), el seguimiento y las confirmadas en la agenda.', 'reservas'],
