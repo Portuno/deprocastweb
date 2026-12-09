@@ -132,3 +132,44 @@ test('#397: con la caché vencida, /avisos contesta en el acto con lo guardado y
   await new Promise((ok) => setTimeout(ok, 800)) // hoy y mañana: dos pedidos de 300 ms
   assert.match((await av.proximosAvisos(db, t0 + 12 * 60_000)).avisos[0].titulo, /v2/, 'la renovación de fondo ya llegó')
 })
+
+// ─── #384: soltar o correr de fecha una tarea del plan desde el chat ─────────
+
+test('#384: se suelta por título con motivo y el parte de vencidos ya no la trae; se corre de fecha y vuelve recién entonces', async () => {
+  const db = abrir(':memory:')
+  const { crearMision, leerMision } = await import('../src/misiones.ts')
+  const { alertaDeVencidos } = await import('../src/alertas.ts')
+  const { HERRAMIENTAS } = await import('../src/chat/herramientas.ts')
+  const { asegurarPorNombre } = await import('../src/entidades.ts')
+  const usar = (n: string, a: any) => HERRAMIENTAS.find((h) => h.nombre === n)!.ejecutar(a, { db } as any)
+  const ahora = Date.parse('2026-12-09T09:00:00')
+  const proy = asegurarPorNombre(db, 'Terreta Hub', 'proyecto')
+  const a = crearMision(db, { personaje: 'jugador', asignadaPor: 'jugador', nivel: 'secundaria', titulo: 'Mandar el dossier a la galería', vence: '2026-12-05', estado: 'activa' })
+  const b = crearMision(db, { personaje: 'jugador', asignadaPor: 'jugador', nivel: 'secundaria', titulo: 'Grabar el episodio piloto', vence: '2026-12-07', estado: 'activa', entidadId: proy })
+  const c = crearMision(db, { personaje: 'jugador', asignadaPor: 'jugador', nivel: 'secundaria', titulo: 'Subir las fotos del evento', vence: '2026-12-08', estado: 'activa', entidadId: proy })
+  assert.match(alertaDeVencidos(db, '', ahora)[0].texto, /dossier/)
+  db.prepare('DELETE FROM alertas').run()
+
+  const r = await usar('descartar_tarea_plan', { titulo: 'el dossier', motivo: 'la galería cerró' }) as any
+  assert.equal(r.tareas?.[0]?.id, a.id)
+  assert.equal(leerMision(db, a.id)!.estado, 'descartada')
+  assert.match(leerMision(db, a.id)!.feedback ?? '', /galería cerró/)
+
+  await usar('mover_tarea_plan', { proyecto: 'Terreta Hub', fecha: '2026-12-20' })
+  assert.equal(leerMision(db, b.id)!.vence, '2026-12-20')
+  assert.equal(leerMision(db, c.id)!.vence, '2026-12-20')
+  assert.deepEqual(alertaDeVencidos(db, '', ahora), [], 'nada vencido: lo soltado no vuelve y lo corrido espera su fecha')
+  assert.equal(alertaDeVencidos(db, '', Date.parse('2026-12-19T09:00:00')).length, 1, 'con la fecha nueva vuelve a avisar')
+})
+
+test('#384: si el título encaja con varias, no toca ninguna y pregunta', async () => {
+  const db = abrir(':memory:')
+  const { crearMision, leerMision } = await import('../src/misiones.ts')
+  const { descartarTareasPlan } = await import('../src/tareas-plan.ts')
+  const x = crearMision(db, { personaje: 'jugador', asignadaPor: 'jugador', nivel: 'secundaria', titulo: 'Llamar a Ana por el presupuesto', vence: '2026-12-05', estado: 'activa' })
+  crearMision(db, { personaje: 'jugador', asignadaPor: 'jugador', nivel: 'secundaria', titulo: 'Llamar a Ana por la mudanza', vence: '2026-12-06', estado: 'activa' })
+  const r = descartarTareasPlan(db, { titulo: 'llamar a ana' }, null)
+  assert.ok('ambiguas' in r && r.ambiguas.length === 2)
+  assert.equal(leerMision(db, x.id)!.estado, 'activa')
+  assert.throws(() => descartarTareasPlan(db, { titulo: 'algo que no existe' }, null), /No encuentro/)
+})

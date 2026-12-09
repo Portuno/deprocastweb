@@ -4,6 +4,7 @@
  * Los agentes de la liga, cuando conversan, reciben solo un subconjunto de lectura.
  */
 import { capacidades } from '../capacidades.ts'
+import { descartarTareasPlan, moverTareasPlan } from '../tareas-plan.ts'
 import { verAgenda, verDia } from '../dia.ts'
 import { fijarHorario } from '../horario.ts'
 import { verUso } from '../uso.ts'
@@ -1723,6 +1724,20 @@ ${a.detalle ?? ''}`)
     resumen: (a, r) => `actualizó «${recorte(r?.titulo ?? `#${a.id}`, 40)}»${a.estado ? ` → ${a.estado}` : ''}${a.progreso != null ? ` (${a.progreso}%)` : ''}`,
   },
   {
+    nombre: 'descartar_tarea_plan', familia: 'accion',
+    descripcion: 'Suelta una tarea del plan (las vencidas del parte) por id, título o proyecto («soltá lo de X», «matala», «soltá todo lo de X»), con el motivo. No vuelve a aparecer. Si encajan varias, devuelve cuáles: preguntale.',
+    parametros: S({ id: int('id'), titulo: str('Título o parte'), proyecto: str('Proyecto: suelta todas sus vencidas o por vencer'), motivo: str('Por qué la suelta') }),
+    ejecutar: (a, { db }) => descartarTareasPlan(db, { id: a.id, titulo: a.titulo, proyecto: a.proyecto ? entidadId(db, a.proyecto) ?? -1 : null }, a.motivo ?? null),
+    resumen: (_, r) => r?.tareas ? `soltó ${r.tareas.length === 1 ? `«${recorte(r.tareas[0].titulo, 40)}»` : `${r.tareas.length} tareas`}` : 'no supo cuál soltar',
+  },
+  {
+    nombre: 'mover_tarea_plan', familia: 'accion',
+    descripcion: 'Corre de fecha una tarea del plan (por id, título o todas las vencidas de un proyecto). El parte la vuelve a avisar recién con la fecha nueva.',
+    parametros: S({ id: int('id'), titulo: str('Título o parte'), proyecto: str('Proyecto'), fecha: str('Fecha nueva YYYY-MM-DD'), motivo: str('Por qué') }, ['fecha']),
+    ejecutar: (a, { db }) => moverTareasPlan(db, { id: a.id, titulo: a.titulo, proyecto: a.proyecto ? entidadId(db, a.proyecto) ?? -1 : null }, a.fecha, { motivo: a.motivo }),
+    resumen: (a, r) => r?.tareas ? `corrió ${r.tareas.length === 1 ? `«${recorte(r.tareas[0].titulo, 40)}»` : `${r.tareas.length} tareas`} al ${a.fecha}` : 'no supo cuál correr',
+  },
+  {
     nombre: 'marcar_mision', familia: 'accion', descripcion: 'Marca una banda de la run (o cualquier secundaria) como hecha, a medias o no, con su nota. Es lo que calibra las próximas runs.',
     parametros: S({ id: int('id de la banda (ver_run)'), estado: str('Estado', { enum: ['hecha', 'parcial', 'no', 'activa'] }), nota: str('Lo que contó: qué trabó, qué funcionó') }, ['id', 'estado']),
     ejecutar: (a, { db }) => misionCorta(marcarSecundaria(db, a.id, a.estado, a.nota)),
@@ -3319,7 +3334,7 @@ ${a.detalle ?? ''}`)
 export const NUCLEO = [
   'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_dia', 'ver_agenda', 'ver_linea', 'archivar_evento', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
   'corregir_memoria', 'listar_entidades', 'ver_entidad', 'ver_misiones', 'crear_mision', 'actualizar_mision', 'anotar_side_quest', 'ver_run', 'traer_banda', 'preparar_run',
-  'marcar_mision', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'silenciar_aviso', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
+  'marcar_mision', 'descartar_tarea_plan', 'mover_tarea_plan', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'silenciar_aviso', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
 ]
 export const GRUPOS: Record<string, string[]> = {
   liga: ['ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],
