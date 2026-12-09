@@ -299,3 +299,29 @@ test('#416: cada superficie dice qué lee, escribe y dispara, con herramientas q
   } finally { if (antes !== undefined) process.env.TELEGRAM_BOT_TOKEN = antes }
   assert.ok(NUCLEO.includes('ver_superficies'))
 })
+
+// ─── #382: Suministros como preparación ─────────
+
+test('#382: la despensa da autonomía en días por calorías y agua, cobertura por estrato, rotación, huecos y repone a compras', async () => {
+  const db = abrir(':memory:')
+  const m = await import('../src/suministros.ts')
+  const { listarCompras } = await import('../src/compras.ts')
+  const ahora = Date.parse('2026-12-09T10:00:00')
+  m.fijarPersonas(db, 2)
+  m.guardarSuministro(db, { nombre: 'Bidón de agua 5 L', categoria: 'agua', estrato: '72h', cantidad: 8, litros: 5, minimo: 4 }, ahora)
+  m.guardarSuministro(db, { nombre: 'Arroz 1 kg', categoria: 'comida', estrato: '2_semanas', cantidad: 10, kcal: 3600, vence: '2026-12-20' }, ahora)
+  const p = m.panoramaSuministros(db, ahora)
+  assert.equal(p.autonomia.porAgua, 5, '40 L / (2 × 4 L)')
+  assert.equal(p.autonomia.porComida, 9)
+  assert.equal(p.autonomia.dias, 5)
+  assert.equal(p.autonomia.limita, 'agua')
+  assert.equal(p.estratos[0].cobertura, 0, 'la mochila sin comida no sostiene ni un día')
+  assert.equal(p.estratos[1].cobertura, 5 / 14)
+  assert.ok(p.estratos[0].huecos.includes('Botiquín y medicación'))
+  assert.deepEqual(p.rotar.map((r) => r.nombre), ['Arroz 1 kg'])
+  assert.deepEqual(p.sinRedundancia.map((x) => x.depende), ['Bidón de agua 5 L'])
+  const r = m.ajustarCantidad(db, 'bidon de agua', -6, ahora)
+  assert.equal(r.suministro.cantidad, 2)
+  assert.equal(r.aCompras, true)
+  assert.ok(listarCompras(db).some((c) => c.item === 'Bidón de agua 5 L'), 'una sola lista: Suministros alimenta Compras')
+})

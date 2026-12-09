@@ -4,6 +4,7 @@
  * Los agentes de la liga, cuando conversan, reciben solo un subconjunto de lectura.
  */
 import { capacidades } from '../capacidades.ts'
+import { CATEGORIAS_SUMINISTRO, ESTRATOS_SUMINISTRO } from '../suministros.ts'
 import { descartarTareasPlan, moverTareasPlan } from '../tareas-plan.ts'
 import { verAgenda, verDia } from '../dia.ts'
 import { fijarHorario } from '../horario.ts'
@@ -131,6 +132,7 @@ const S = (props: Record<string, unknown>, req: string[] = []) => ({ type: 'obje
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra })
 const int = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'integer', description, ...extra })
 const bool = (description: string) => ({ type: 'boolean', description })
+const num = (description: string) => ({ type: 'number', description })
 const NIVEL_ENUM = Object.keys(NIVELES)
 
 function exigirConfirmacion(a: { confirmado?: boolean }, que: string) {
@@ -695,6 +697,37 @@ export const HERRAMIENTAS: Herramienta[] = [
     descripcion: 'El plantel de arquetipos: los que tienen nombre propio con su oficio, elemento, celda 6×6, qué manejan y su estado; cuántos hay en cada estado (vacío, nombrado, en prueba, activo); y lo que no cumple las reglas (un concepto como oficio, un nombre que es el oficio de otro). La Matriz 72 es el reparto; esto es el plantel.',
     parametros: S({}),
     ejecutar: async (_, { db }) => { const a = await import('../arquetipos.ts'); const p = a.plantel(db); return { plantel: p.plantel, porEstado: p.porEstado, problemas: a.revisarPlantel(db) } },
+  },
+  {
+    nombre: 'ver_suministros', familia: 'lectura',
+    descripcion: 'Su despensa de preparación: autonomía en días (por calorías y agua, para la gente de la casa), cobertura de cada estrato (72 horas, 2 semanas, 3 meses, 1 año), lo que toca rotar por vencimiento, lo que depende de una sola cosa, los huecos y lo que bajó del mínimo. Es privado: no lo cites en informes ni en nada que vaya a otros.',
+    parametros: S({ estrato: str('Solo un estrato', { enum: [...ESTRATOS_SUMINISTRO] }), con_items: bool('true para traer la lista de ítems') }),
+    ejecutar: async (a, { db }) => {
+      const m = await import('../suministros.ts')
+      return { ...m.panoramaSuministros(db), items: a.con_items || a.estrato ? m.listarSuministros(db, { estrato: a.estrato || null }) : undefined, privado: true }
+    },
+  },
+  {
+    nombre: 'guardar_suministro', familia: 'accion',
+    descripcion: 'Suma o corrige un ítem de su despensa de preparación (si ya está por nombre, lo actualiza). Con «cambio» suma o resta a lo que hay («se acabó el café» = poner cantidad 0; «compré 6 bidones» = cambio +6). Lo que baja del mínimo pasa solo a la lista de compras. Calorías y litros son por unidad.',
+    parametros: S({
+      nombre: str('Qué es («Bidón de agua 5 L», «Arroz 1 kg»)'), categoria: str('Categoría', { enum: [...CATEGORIAS_SUMINISTRO] }), estrato: str('Estrato', { enum: [...ESTRATOS_SUMINISTRO] }),
+      cantidad: num('Cuántas unidades hay (el total)'), cambio: num('Cuánto sumar (o restar, negativo) a lo que hay'), unidad: str('Unidad (bidón, kg, lata…)'), minimo: num('El mínimo: si baja de ahí, a compras'),
+      kcal: num('Calorías por unidad'), litros: num('Litros de agua por unidad'), vence: str('YYYY-MM-DD'), costo: num('Costo por unidad'), notas: str('Notas'),
+    }, ['nombre']),
+    ejecutar: async (a, { db }) => {
+      const m = await import('../suministros.ts')
+      const { cambio, ...c } = a
+      const r = cambio != null && m.buscarSuministro(db, a.nombre) ? m.ajustarCantidad(db, a.nombre, Number(cambio)) : m.guardarSuministro(db, { ...c, cantidad: c.cantidad ?? (cambio != null ? Math.max(0, Number(cambio)) : undefined) })
+      return { ...r, link: '#suministros' }
+    },
+    resumen: (a, r) => `${r?.nuevo ? 'sumó' : 'actualizó'} «${recorte(a.nombre, 40)}» en Suministros${r?.aCompras ? ' (bajó del mínimo: a compras)' : ''}`,
+  },
+  {
+    nombre: 'fijar_personas_suministros', familia: 'accion',
+    descripcion: 'Cuántas personas sostiene la despensa (para calcular la autonomía en días).',
+    parametros: S({ personas: int('Cuántas') }, ['personas']),
+    ejecutar: async (a, { db }) => { const m = await import('../suministros.ts'); m.fijarPersonas(db, a.personas); return m.panoramaSuministros(db).autonomia },
   },
   {
     nombre: 'anotar_compras', familia: 'accion',
@@ -3372,6 +3405,8 @@ export const GRUPOS: Record<string, string[]> = {
   grafo: ['ver_grafo', 'conectar_conceptos', 'preguntar_al_corpus', 'ver_suenos_noche'],
   mapamundi: ['ver_mapamundi', 'disputar'],
   musica: ['gusto_musical', 'traer_musica_youtube'],
+  // La despensa de preparación (Fragua #382): privada, no va a informes.
+  suministros: ['ver_suministros', 'guardar_suministro', 'fijar_personas_suministros'],
   // Sus proyectos, sin traer la liga entera (Fragua #339): «mi proyecto X» es de todos los días.
   proyectos: ['ver_proyecto', 'crear_proyecto', 'armar_sandbox'],
   observatorio: ['seguir_tema', 'ver_observatorio', 'crear_campana', 'armar_campana', 'ver_posicion_ias', 'pregunta_posicion_ias', 'medir_posicion_ias'],
@@ -3388,6 +3423,7 @@ export function gruposDelMensaje(mensaje: string): string[] {
   const t = mensaje.toLowerCase()
   const g: string[] = []
   if (/proyecto|sandbox/.test(t)) g.push('proyectos')
+  if (/suministro|despensa|preparaci[oó]n|apocalipsis|mochila de (salida|emergencia)|autonom[ií]a|bid[oó]n|reservas? de (agua|comida)|se acab[oó]|me quedan? \d/.test(t)) g.push('suministros')
   if (/agente|liga|forj|encargo|tick|gerente|fragua|propuesta|misi[oó]n(es)? (de|del|para) (los |un |el )?agentes?|misiones de la liga|pista|me respondi|reuni[oó]n con|claude code|bit[aá]cora de desarrollo|benchmark|banco de pruebas|comparar motores|qu[eé] motor|qu[eé] modelo conviene/.test(t)) g.push('liga')
   if (/fuente|carga|quántomo|quantomo|entidad|duplicad|ingeri|corpus|takeout|anotacion|retir[aá]|pieza|historia de|mal generad|est[aá] mal|correg[ií] (la|esa|esta) (pieza|historia)|\[confirmado\]|\[inferido\]|prensa|peri[oó]dico|noticias? de|el diario de hoy/.test(t)) g.push('corpus')
   if (/primaria|reporte|informe|ayudante|principal|north star|inventario|personaje|run |criterio|la urgente|el ambicioso|la medidora|el entusiasta|la curiosa|el deudor/.test(t)) g.push('misiones')
