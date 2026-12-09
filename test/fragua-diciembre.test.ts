@@ -259,3 +259,18 @@ test('#407: un paper puede ser manual, tratado, compendio, biblioteca o ley (cla
   assert.ok(PARECE_OBRA.test('tengo este manual de armonía'))
   assert.ok(PARECE_OBRA.test('esta ley me sirve'))
 })
+
+// ─── #392: PDF legible en el teléfono sin zoom ─────────
+
+test('#392: el cuerpo del PDF va en 12 pt con interlineado 1,4 y los títulos se distinguen bien', async () => {
+  const { pdfDesdeMarkdown, TIPOGRAFIA } = await import('../src/pdf.ts')
+  assert.ok(TIPOGRAFIA.cuerpo >= 11 && TIPOGRAFIA.cuerpo <= 12)
+  assert.equal(TIPOGRAFIA.interlineado, 1.4)
+  assert.ok(TIPOGRAFIA.titulo >= TIPOGRAFIA.cuerpo * 2 && TIPOGRAFIA.h2 >= TIPOGRAFIA.cuerpo * 1.4, 'jerarquía marcada')
+  const pdf = pdfDesdeMarkdown('# Informe\n\n## Sección\n\nUn párrafo.\n\nOtro párrafo que sigue.').toString('latin1')
+  assert.match(pdf, new RegExp(`/F1 ${TIPOGRAFIA.cuerpo} Tf`))
+  assert.match(pdf, new RegExp(`/F2 ${TIPOGRAFIA.titulo} Tf`))
+  // Dos líneas de cuerpo seguidas quedan a 12 × 1,4 (más el aire entre párrafos).
+  const ys = [...pdf.matchAll(/\/F1 12 Tf [\d.]+ ([\d.]+) Td/g)].map((m) => Number(m[1]))
+  assert.equal(Math.round((ys[0] - ys[1]) * 10) / 10, 23.8)
+})

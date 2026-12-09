@@ -10,7 +10,15 @@
 import type { ImagenPdf } from './pdf-imagen.ts'
 
 const A4 = { ancho: 595.28, alto: 841.89 }
-const MARGEN = 56
+/**
+ * La tipografía (Fragua #392): se lee en el teléfono sin zoom. Cuerpo de 12 pt con interlineado 1,4, márgenes más
+ * ajustados (para no inflar páginas) y títulos con una jerarquía marcada.
+ */
+export const TIPOGRAFIA = { cuerpo: 12, interlineado: 1.4, titulo: 26, h2: 18, h3: 14, pie: 9, margen: 42 } as const
+const MARGEN = TIPOGRAFIA.margen
+const T = TIPOGRAFIA
+/** El alto de una línea de `tam` puntos. */
+const alto = (tam: number) => Math.round(tam * T.interlineado * 10) / 10
 const ANCHO_UTIL = A4.ancho - 2 * MARGEN
 
 // Anchos de Helvetica (de su AFM, en milésimas de em) para ASCII 32–126; lo demás se mide como su letra base.
@@ -96,9 +104,9 @@ export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string;
   const nombreDe = (img: ImagenPdf) => { let k = usadas.indexOf(img); if (k < 0) k = usadas.push(img) - 1; return `Im${k + 1}` }
   if (o.logo) {
     const ancho = Math.min(160, (o.logo.ancho / o.logo.alto) * 40)
-    const alto = (o.logo.alto / o.logo.ancho) * ancho
-    paginas[0].push(`q ${ancho.toFixed(2)} 0 0 ${alto.toFixed(2)} ${(A4.ancho - MARGEN - ancho).toFixed(2)} ${(A4.alto - MARGEN - alto + 8).toFixed(2)} cm /${nombreDe(o.logo)} Do Q`)
-    y -= alto + 4
+    const altoLogo = (o.logo.alto / o.logo.ancho) * ancho
+    paginas[0].push(`q ${ancho.toFixed(2)} 0 0 ${altoLogo.toFixed(2)} ${(A4.ancho - MARGEN - ancho).toFixed(2)} ${(A4.alto - MARGEN - altoLogo + 8).toFixed(2)} cm /${nombreDe(o.logo)} Do Q`)
+    y -= altoLogo + 4
   }
   const pagina = () => paginas[paginas.length - 1]
   const nueva = () => { paginas.push([]); y = A4.alto - MARGEN }
@@ -108,17 +116,18 @@ export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string;
     pagina().push(`BT /${fuente} ${tam} Tf ${x.toFixed(2)} ${y.toFixed(2)} Td (${aWinAnsi(t)}) Tj ET`)
   }
   for (const b of bloques) {
-    if (b.tipo === 'titulo') { for (const l of cortar(b.texto, 20, ANCHO_UTIL, true)) linea(l, MARGEN, 20, 'F2', 26); y -= 10 }
-    else if (b.tipo === 'h2') { y -= 8; for (const l of cortar(b.texto, 14, ANCHO_UTIL, true)) linea(l, MARGEN, 14, 'F2', 19); y -= 2 }
-    else if (b.tipo === 'h3') { y -= 4; for (const l of cortar(b.texto, 12, ANCHO_UTIL, true)) linea(l, MARGEN, 12, 'F2', 16) }
-    else if (b.tipo === 'parrafo') { for (const l of cortar(b.texto, 11, ANCHO_UTIL)) linea(l, MARGEN, 11, 'F1', 15); y -= 6 }
-    else if (b.tipo === 'cita') { for (const l of cortar(b.texto, 11, ANCHO_UTIL - 18)) linea(l, MARGEN + 18, 11, 'F3', 15); y -= 6 }
+    if (b.tipo === 'titulo') { for (const l of cortar(b.texto, T.titulo, ANCHO_UTIL, true)) linea(l, MARGEN, T.titulo, 'F2', alto(T.titulo) - 4); y -= 14 }
+    else if (b.tipo === 'h2') { y -= 12; for (const l of cortar(b.texto, T.h2, ANCHO_UTIL, true)) linea(l, MARGEN, T.h2, 'F2', alto(T.h2) - 2); y -= 4 }
+    else if (b.tipo === 'h3') { y -= 6; for (const l of cortar(b.texto, T.h3, ANCHO_UTIL, true)) linea(l, MARGEN, T.h3, 'F2', alto(T.h3)); y -= 2 }
+    else if (b.tipo === 'parrafo') { for (const l of cortar(b.texto, T.cuerpo, ANCHO_UTIL)) linea(l, MARGEN, T.cuerpo, 'F1', alto(T.cuerpo)); y -= 7 }
+    else if (b.tipo === 'cita') { for (const l of cortar(b.texto, T.cuerpo, ANCHO_UTIL - 18)) linea(l, MARGEN + 18, T.cuerpo, 'F3', alto(T.cuerpo)); y -= 7 }
     else if (b.tipo === 'item') {
       const sangria = 16
-      const ls = cortar(b.texto, 11, ANCHO_UTIL - sangria)
+      const ls = cortar(b.texto, T.cuerpo, ANCHO_UTIL - sangria)
+      const h = alto(T.cuerpo)
       ls.forEach((l, i) => {
-        if (i === 0) { if (y - 15 < MARGEN + 24) nueva(); pagina().push(`BT /F1 11 Tf ${MARGEN.toFixed(2)} ${(y - 15).toFixed(2)} Td (${aWinAnsi(b.marca ?? '•')}) Tj ET`) }
-        linea(l, MARGEN + sangria, 11, 'F1', 15)
+        if (i === 0) { if (y - h < MARGEN + 24) nueva(); pagina().push(`BT /F1 ${T.cuerpo} Tf ${MARGEN.toFixed(2)} ${(y - h).toFixed(2)} Td (${aWinAnsi(b.marca ?? '•')}) Tj ET`) }
+        linea(l, MARGEN + sangria, T.cuerpo, 'F1', h)
       })
       y -= 3
     } else if (b.tipo === 'imagen') {
@@ -127,7 +136,7 @@ export function pdfDesdeMarkdown(md: string, o: { titulo?: string; pie?: string;
       const escala = Math.min(ANCHO_UTIL / img.ancho, 360 / img.alto, 1.5)
       const w = img.ancho * escala
       const h = img.alto * escala
-      const pie = b.texto ? cortar(b.texto, 9, ANCHO_UTIL) : []
+      const pie = b.texto ? cortar(b.texto, T.pie, ANCHO_UTIL) : []
       if (y - h - pie.length * 12 - 12 < MARGEN + 24) nueva()
       y -= 6 + h
       pagina().push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${(MARGEN + (ANCHO_UTIL - w) / 2).toFixed(2)} ${y.toFixed(2)} cm /${nombreDe(img)} Do Q`)
