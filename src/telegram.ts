@@ -1154,7 +1154,10 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
     const dicho = voces ? voces.suyo || '(No se pudo saber qué parte dijo él.)' : t
     const ordenes = A.tomarOrdenes(db, ent.id)
     const esperando = ordenes.length ? ` Mientras este audio llegaba te pidió: ${ordenes.map((o, i) => `${i + 1}) ${o}`).join(' ')} — hacelo ahora.` : ''
-    return conversar(db, guardada ? `(Nota de voz por ${nombreCanal()}, ya guardada en su corpus [#${guardada}].${otras} Si trae algo para anotar —una side quest, un gasto, una idea de proyecto— anotalo.${esperando}) ${dicho}` : esperando ? `(${esperando.trim()}) ${dicho}` : dicho, { porVoz: true })
+    // Lo que trae para anotar (side quests, gastos, ideas) se da de alta acá, no queda librado a la respuesta (Fragua #413).
+    const N = await import('./nota-anotaciones.ts')
+    const anotado = guardada && (!voces || voces.suyo) ? N.textoAnotado(await N.anotarDeNota(db, voces?.suyo || t, { pieza: guardada })) : ''
+    return conversar(db, guardada ? `(Nota de voz por ${nombreCanal()}, ya guardada en su corpus [#${guardada}].${otras} ${anotado || 'No traía side quests, gastos ni ideas para anotar.'}${esperando}) ${dicho}` : esperando ? `(${esperando.trim()}) ${dicho}` : dicho, { porVoz: true })
   }
   if (msg.photo?.length) {
     // Una foto (una comida, un ticket, la balanza…): se registra sola si es un registro; si no, se charla.
@@ -1296,6 +1299,8 @@ export async function reintentarAudios(db: Db, ahora = Date.now()): Promise<numb
     A.borrarCopia(db, a.id)
     void import('./google/drive.ts').then((d) => d.alDrive(db, { datos, nombre: a.nombre, tipo: 'audio', origen: a.canal, descripcion: t })).catch(() => {})
     hechos++
+    // Lo que trae para anotar, igual que si hubiera llegado bien la primera vez (Fragua #413).
+    if (pieza) { const N = await import('./nota-anotaciones.ts'); const an = N.textoAnotado(await N.anotarDeNota(db, t, { pieza })); if (an) mensajeDeMastropiero(db, conversacionHoy(db).id, `🎙 ${an.replace(/ No lo vuelvas a anotar: contáselo\.$/, '')}`, { canales: true }) }
     const ordenes = A.tomarOrdenes(db, a.id)
     mensajeDeMastropiero(db, conversacionHoy(db).id, `🎙 Ya transcribí ${A.describir(a)}${pieza ? `: quedó en tu corpus [#${pieza}]` : ''}.${ordenes.length ? ' Ahora hago lo que me pediste sobre él.' : ''}`, { canales: true })
     if (ordenes.length) await enviar(db, conversacionHoy(db).id, `(Llegó la transcripción de ${A.describir(a)}${pieza ? `, guardada en su corpus [#${pieza}]` : ''}. Mientras llegaba pidió: ${ordenes.map((o, i) => `${i + 1}) ${o}`).join(' ')} — hacelo ahora, con esa transcripción.)\n\n${t.slice(0, 20_000)}`, { via: 'encargo' }).catch((e) => console.error('  audios:', e instanceof Error ? e.message : e))

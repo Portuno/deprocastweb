@@ -173,3 +173,50 @@ test('#384: si el título encaja con varias, no toca ninguna y pregunta', async 
   assert.equal(leerMision(db, x.id)!.estado, 'activa')
   assert.throws(() => descartarTareasPlan(db, { titulo: 'algo que no existe' }, null), /No encuentro/)
 })
+
+// ─── #413: lo que trae para anotar una nota de voz ─────────
+
+test('#413: una nota de voz da de alta sus side quests, gastos e ideas una sola vez, y el chat recibe lo anotado', async () => {
+  const db = abrir(':memory:')
+  const { anotarDeNota, textoAnotado } = await import('../src/nota-anotaciones.ts')
+  const { listarMisiones } = await import('../src/misiones.ts')
+  const { HERRAMIENTAS } = await import('../src/chat/herramientas.ts')
+  // Como la #48774: camina, cuenta lo que gastó, se acuerda de un encargo y tira una idea.
+  const nota = 'Bueno, salí a caminar. Gasté 4500 en la verdulería. Tengo que comprarle el regalo a mi vieja antes del sábado. Y se me ocurrió armar un newsletter con los episodios del podcast, podría probarlo esta semana con la lista que ya tengo.'
+  const { ingerir } = await import('../src/mastropiero.ts')
+  const pieza = ingerir(db, { fuente: 'operador', nivel: 'propia', titulo: 'Nota de voz', contenido: nota }).corpusId
+  let llamadas = 0
+  _probarModelo(async () => {
+    llamadas++
+    return { texto: JSON.stringify({
+      side_quests: [{ titulo: 'Comprarle el regalo a mi vieja', detalle: 'antes del sábado', vence: '2026-12-12' }],
+      gastos: [{ monto: -4500, moneda: 'ARS', descripcion: 'verdulería', fecha: null, dicho: 'Gasté 4500 en la verdulería' }],
+      ideas: [{ idea: 'Newsletter con los episodios del podcast', que_es: 'un envío semanal', prueba_7_dias: 'mandarlo una vez a la lista que ya tiene', proyecto: null }],
+    }), modelo: 'x', tokens: 10 } as any
+  })
+  try {
+    const r = await HERRAMIENTAS.find((h) => h.nombre === 'anotar_de_nota')!.ejecutar({ pieza }, { db } as any) as any
+    assert.equal(r.sideQuests.length, 1)
+    assert.equal(r.gastos[0].monto, -4500)
+    assert.equal(r.ideas.length, 1)
+    const misiones = listarMisiones(db, { personaje: 'jugador' })
+    assert.ok(misiones.some((m) => /regalo/.test(m.titulo) && m.vence === '2026-12-12' && m.creadaPor === 'nota_de_voz'))
+    assert.ok(misiones.some((m) => /Newsletter/i.test(m.titulo) || /Newsletter/i.test(m.detalle ?? '')), 'la idea quedó como ficha')
+    assert.match(textoAnotado(r), /side quest «Comprarle el regalo/)
+    assert.match(textoAnotado(r), /gasto de 4500 ARS/)
+    // La misma nota otra vez (reintento del audio, o pedirlo de nuevo): no se duplica ni se vuelve a pedir al modelo.
+    const otra = await anotarDeNota(db, nota, { pieza })
+    assert.equal(otra.yaEstaba, true)
+    assert.equal(llamadas, 1)
+    assert.equal(listarMisiones(db, { personaje: 'jugador' }).length, misiones.length)
+  } finally { _probarModelo(async () => { throw new Error('sin modelo') }) }
+})
+
+test('#413: si el modelo falla o la nota no trae nada, no rompe y el chat lo sabe', async () => {
+  const db = abrir(':memory:')
+  const { anotarDeNota, textoAnotado } = await import('../src/nota-anotaciones.ts')
+  _probarModelo(async () => { throw new Error('caído') })
+  const r = await anotarDeNota(db, 'Una nota larga sin nada concreto para anotar, solo pensando en voz alta.', { pieza: 1 })
+  assert.deepEqual(r, { sideQuests: [], gastos: [], ideas: [] })
+  assert.equal(textoAnotado(r), '')
+})
