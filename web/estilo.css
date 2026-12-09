@@ -4031,6 +4031,7 @@ i.ms-destructiva { background: var(--mal); }
 .ms-mcp { display: grid; gap: 6px; margin-bottom: 12px; }
 .ms-mcp-fila { display: grid; grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr) auto auto; align-items: center; gap: 6px 12px; padding: 8px 12px; border-radius: var(--r-m); background: var(--panel-2); font-size: var(--t-3); }
 .ms-mcp-fila.apagado { opacity: .6; }
+.ms-mcp-fila.ms-sup-fila { grid-template-columns: auto minmax(9em, 14em) minmax(0, 1fr) minmax(0, 22em); align-items: start; }
 .ms-mcp-fila small { font-size: var(--t-2); }
 .ms-mcp-acc { display: flex; gap: 4px; }
 .ms-mcp-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr) auto 72px auto; gap: 6px; }

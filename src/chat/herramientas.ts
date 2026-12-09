@@ -1260,6 +1260,12 @@ export const HERRAMIENTAS: Herramienta[] = [
     ejecutar: (a) => capacidades(String(a.tema ?? '')).map((c) => `${c.area}: ${c.que}`),
   },
   {
+    nombre: 'ver_superficies', familia: 'lectura',
+    descripcion: 'Dónde puede actuar: cada superficie (web, teléfono, compu, Telegram, WhatsApp, Gmail, Drive, Calendar, MCP, Taller, liga, Fragua, artefactos con repo propio) con qué lee, escribe y dispara, con qué herramientas, qué le falta y si hoy está conectada. Para cuando pregunta qué puede pedirte desde un dispositivo o canal.',
+    parametros: S({ superficie: str('Una sola (id o nombre); vacío trae todas') }),
+    ejecutar: async (a, { db }) => (await import('../superficies.ts')).superficies(db, a.superficie || null),
+  },
+  {
     nombre: 'pedir_herramientas', familia: 'lectura',
     descripcion: 'Suma herramientas para este turno. Tenés a mano lo de todos los días; para lo demás pedí el grupo: liga (agentes, encargos, ticks, propuestas, La Fragua), corpus (fuentes, cargas, quántomos, entidades, ingerir), misiones (primarias, runs, reportes, ayudantes, personajes, inventario), salud (comidas, sueño, actividad, meditación), plata (finanzas, monedero, compras, mercados), agenda (calendario, reservas, recorrido, lo que hiciste), gente (personas, contactos, empresas), aprender (Academia, dominios, idiomas), mente (bucles, evidencia, sueños, modelos, gemelo, brújula, preguntas, criba, páginas), clientes (encargos, discovery, extracciones); vida trae los siete juntos, programados (encargos que hacés solo cada tanto, con informe), correo (su Gmail: leer, buscar, borradores), drive (buscar y leer en su Drive, guardar documentos en su carpeta Mastropiero; leer, escribir y crear planillas), web (buscar en internet, leer y guardar links, radar), crear (cuadernos, librería, taller, cuentas, Directo). Y mcp: los servidores MCP de sus otras apps (ver_servidores_mcp, usar_mcp).',
     parametros: S({ grupos: { type: 'array', items: { type: 'string', enum: ['liga', 'corpus', 'misiones', 'salud', 'plata', 'agenda', 'gente', 'aprender', 'mente', 'clientes', 'vida', 'correo', 'drive', 'programados', 'web', 'crear', 'grafo', 'observatorio', 'mcp'] }, description: 'Uno o varios grupos' } }, ['grupos']),
@@ -3343,7 +3349,7 @@ ${a.detalle ?? ''}`)
  * (pedir_herramientas) o cuando el mensaje ya lo anuncia. Así cada respuesta no carga las 110 herramientas.
  */
 export const NUCLEO = [
-  'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_dia', 'ver_agenda', 'ver_linea', 'archivar_evento', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
+  'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_superficies', 'ver_dia', 'ver_agenda', 'ver_linea', 'archivar_evento', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
   'corregir_memoria', 'listar_entidades', 'ver_entidad', 'ver_misiones', 'crear_mision', 'actualizar_mision', 'anotar_side_quest', 'ver_run', 'traer_banda', 'preparar_run',
   'marcar_mision', 'descartar_tarea_plan', 'mover_tarea_plan', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'silenciar_aviso', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
 ]

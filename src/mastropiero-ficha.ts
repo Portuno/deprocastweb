@@ -4,6 +4,7 @@
  * modelos, la memoria, el registro de turnos y su sección de La Fragua). Nada se copia a mano: si cambia el código o el
  * documento, cambia la página.
  */
+import { superficies } from './superficies.ts'
 import type { Db } from './db.ts'
 import { BLOQUES_POR_TEMA, MASTROPIERO, partesMastropiero, RECORTE_YA_LEIDO, tokensDelTurno, VOZ_USTED } from './chat/index.ts'
 import { GRUPOS, HERRAMIENTAS, NUCLEO } from './chat/herramientas.ts'
@@ -140,6 +141,8 @@ export function fichaDeMastropiero(db: Db, ahora = Date.now()) {
       seForja: !porQueNoSeForjaDestino('mastropiero'),
     },
     mcp: listarServidores(db, ahora),
+    // Fragua #416: dónde puede actuar, superficie por superficie, con su estado de hoy.
+    superficies: superficies(db),
     prompt: { fijo: todo.fijo, momento: todo.momento },
   }
 }

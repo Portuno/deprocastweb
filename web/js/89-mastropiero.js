@@ -5,7 +5,8 @@
 // personalidad que corren de verdad (GET /api/mastropiero): si cambian, cambia la página.
 
 let mastroFicha = null
-const MS_ROMANOS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
+const MS_ROMANOS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI']
+const MS_SUP_ESTADO = { conectada: ['ok', 'conectada'], siempre: ['ok', 'siempre'], 'sin conectar': ['', 'sin conectar'] }
 const MS_MCP_ESTADO = { arriba: ['ok', 'arriba'], abajo: ['mal', 'abajo'], sin_probar: ['', 'sin probar'] }
 const MS_MODELO = { 'deepseek-v4-flash': 'DeepSeek Flash', 'deepseek-v4-pro': 'DeepSeek Pro', 'mimo-v2.6-flash': 'MiMo', 'qwen3.8-flash': 'Qwen', 'glm5.3-flash': 'GLM', hy4: 'Hy4' }
 const MS_SUPERFICIE = { ceremonia: 'Ceremonias', chat: 'Chat', intima: 'Lo íntimo', tecnica: 'Lo técnico', voz_del_operador: 'En su voz' }
@@ -150,6 +151,14 @@ function pintarMastropiero() {
           <input class="campo-suelto" name="tope" type="number" min="1" max="20" value="4" title="Llamadas por turno">
           <button class="btn btn-primario">Conectar</button>
         </form>`, 'ms-ancho')}
+      ${f.superficies ? msMovimiento(10, 'Dónde actúa', `
+        <p class="tenue">${esc(f.superficies.contexto)}</p>
+        <div class="ms-mcp">${f.superficies.superficies.map((s) => { const [cl, et] = MS_SUP_ESTADO[s.estado] ?? MS_SUP_ESTADO['sin conectar']; return `<div class="ms-mcp-fila ms-sup-fila${s.estado === 'sin conectar' ? ' apagado' : ''}">
+          <span class="estado-chip ${cl}">${et}</span>
+          <b title="${esc(s.detalle ?? '')}">${esc(s.nombre)}</b>
+          <small>${[s.lee && `lee ${s.lee}`, s.escribe && `escribe ${s.escribe}`, s.dispara && `dispara ${s.dispara}`].filter(Boolean).map(esc).join(' · ')}</small>
+          <small class="tenue" title="${esc(s.herramientas.join(', '))}">${s.falta ? `Falta: ${esc(s.falta)}` : `${s.herramientas.length} herramientas`}</small>
+        </div>` }).join('')}</div>`, 'ms-ancho') : ''}
     </div>`
 
   $$('[data-ancho]', cont).forEach((el) => { el.style.width = `${Math.max(0, Math.min(100, Number(el.dataset.ancho)))}%` })

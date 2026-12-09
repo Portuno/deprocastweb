@@ -274,3 +274,28 @@ test('#392: el cuerpo del PDF va en 12 pt con interlineado 1,4 y los títulos se
   const ys = [...pdf.matchAll(/\/F1 12 Tf [\d.]+ ([\d.]+) Td/g)].map((m) => Number(m[1]))
   assert.equal(Math.round((ys[0] - ys[1]) * 10) / 10, 23.8)
 })
+
+// ─── #416: dónde actúa Mastropiero ─────────
+
+test('#416: cada superficie dice qué lee, escribe y dispara, con herramientas que existen, y su estado se mira en vivo', async () => {
+  const db = abrir(':memory:')
+  const { SUPERFICIES, superficies } = await import('../src/superficies.ts')
+  const { HERRAMIENTAS, NUCLEO } = await import('../src/chat/herramientas.ts')
+  const nombres = new Set(HERRAMIENTAS.map((h) => h.nombre))
+  for (const s of SUPERFICIES) for (const h of s.herramientas) assert.ok(nombres.has(h), `${s.id}: no existe la herramienta ${h}`)
+  for (const id of ['web', 'telefono', 'compu', 'telegram', 'whatsapp', 'gmail', 'drive', 'calendario', 'mcp', 'taller', 'liga', 'fragua', 'artefactos']) assert.ok(SUPERFICIES.some((s) => s.id === id), id)
+  const antes = process.env.TELEGRAM_BOT_TOKEN
+  delete process.env.TELEGRAM_BOT_TOKEN
+  try {
+    const t = superficies(db)
+    const de = (id: string) => t.superficies.find((s) => s.id === id)!
+    assert.equal(de('telegram').estado, 'sin conectar', 'sin token no se hace pasar por conectado')
+    assert.equal(de('telefono').estado, 'sin conectar')
+    assert.equal(de('web').estado, 'siempre')
+    assert.match(de('artefactos').falta!, /No hay vía/)
+    db.prepare(`INSERT INTO dispositivos (nombre, plataforma, tipo, estado, prefijo, token_hash, creado_en) VALUES ('Huawei', 'android', 'telefono', 'activo', 'abc', 'x', 1)`).run()
+    assert.equal(superficies(db, 'telefono').superficies[0].estado, 'conectada')
+    assert.match(t.contexto, /misma base/)
+  } finally { if (antes !== undefined) process.env.TELEGRAM_BOT_TOKEN = antes }
+  assert.ok(NUCLEO.includes('ver_superficies'))
+})
