@@ -220,3 +220,42 @@ test('#413: si el modelo falla o la nota no trae nada, no rompe y el chat lo sab
   assert.deepEqual(r, { sideQuests: [], gastos: [], ideas: [] })
   assert.equal(textoAnotado(r), '')
 })
+
+// ─── #406 y #407: álbumes en la Librería; papers en sentido amplio ─────────
+
+test('#406: «album» es un tipo de la Librería, con artista, año, sello, estado y valoración; se filtra y el chat lo suma', async () => {
+  const db = abrir(':memory:')
+  const { agregarObra, conteos, editarObra, listarObras, aCsv } = await import('../src/libreria.ts')
+  const { HERRAMIENTAS } = await import('../src/chat/herramientas.ts')
+  const agregar = HERRAMIENTAS.find((h) => h.nombre === 'agregar_obra')!
+  assert.ok(JSON.stringify(agregar.parametros).includes('"album"'))
+  const r = await agregar.ejecutar({ tipo: 'album', titulo: 'Clics modernos', autor: 'Charly García', anio: 1983, sello: 'Interdisc', estado: 'referencia', valoracion: 12 }, { db } as any) as any
+  assert.equal(r.nueva, true)
+  agregarObra(db, { tipo: 'libro', titulo: 'Rayuela' })
+  const albumes = listarObras(db, { tipo: 'album' })
+  assert.deepEqual(albumes.map((o) => [o.titulo, o.autor, o.anio, o.sello, o.estado, o.valoracion]), [['Clics modernos', 'Charly García', 1983, 'Interdisc', 'referencia', 12]])
+  assert.equal(conteos(db).album.total, 1)
+  assert.equal(editarObra(db, albumes[0].id, { sello: 'Sony' })!.sello, 'Sony')
+  assert.match(aCsv(albumes), /,clase,sello\nalbum,Clics modernos/)
+  const { PARECE_OBRA } = await import('../src/obras-menciones.ts')
+  assert.ok(PARECE_OBRA.test('quiero oír Artaud de Spinetta'))
+  assert.ok(PARECE_OBRA.test('este disco está bueno'))
+})
+
+test('#407: un paper puede ser manual, tratado, compendio, biblioteca o ley (clase opcional); el tipo interno no cambia', async () => {
+  const db = abrir(':memory:')
+  const { agregarObra, editarObra, leerObra } = await import('../src/libreria.ts')
+  const { HERRAMIENTAS } = await import('../src/chat/herramientas.ts')
+  const viejo = agregarObra(db, { tipo: 'paper', titulo: 'Attention Is All You Need' }).obra
+  assert.equal(viejo.subtipo, null, 'lo ya cargado queda igual')
+  const ley = await HERRAMIENTAS.find((h) => h.nombre === 'agregar_obra')!.ejecutar({ tipo: 'paper', clase: 'ley', titulo: 'Ley de Contrato de Trabajo 20.744' }, { db } as any) as any
+  assert.equal(ley.obra.tipo, 'paper')
+  assert.equal(ley.obra.subtipo, 'ley')
+  assert.equal(editarObra(db, viejo.id, { subtipo: 'Artículo' })!.subtipo, 'articulo')
+  assert.throws(() => editarObra(db, viejo.id, { subtipo: 'novela' }), /Clase de paper desconocida/)
+  assert.equal(agregarObra(db, { tipo: 'libro', titulo: 'Ficciones', subtipo: 'manual' }).obra.subtipo, null, 'solo los papers llevan clase')
+  assert.equal(leerObra(db, viejo.id)!.tipo, 'paper')
+  const { PARECE_OBRA } = await import('../src/obras-menciones.ts')
+  assert.ok(PARECE_OBRA.test('tengo este manual de armonía'))
+  assert.ok(PARECE_OBRA.test('esta ley me sirve'))
+})

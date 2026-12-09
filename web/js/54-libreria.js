@@ -2,9 +2,12 @@
 // Librería: lo que leés, mirás, jugás y estudiás. Se carga (vos y Mastropiero), se revisa y se usa:
 // cada obra puede traer su fuente al corpus, abrirse como cuaderno, y el Mentor la vuelve tarea.
 
-const TIPOS_LIB = [['libro', 'Libros', '📖'], ['pelicula', 'Películas', '🎬'], ['serie', 'Series', '📺'], ['videojuego', 'Videojuegos', '🎮'], ['paper', 'Papers', '📄'], ['repositorio', 'Repos', '⌥']]
+const TIPOS_LIB = [['libro', 'Libros', '📖'], ['pelicula', 'Películas', '🎬'], ['serie', 'Series', '📺'], ['videojuego', 'Videojuegos', '🎮'], ['paper', 'Papers y tratados', '📄'], ['repositorio', 'Repos', '⌥'], ['album', 'Álbumes', '💿']]
 const ESTADOS_LIB = [['quiero', 'Quiero'], ['en_curso', 'En curso'], ['terminado', 'Terminado'], ['abandonado', 'Abandonado'], ['referencia', 'Referencia']]
-const AUTOR_LIB = { libro: 'Autor', pelicula: 'Dirección', serie: 'Creador', videojuego: 'Estudio', paper: 'Autores', repositorio: 'Owner' }
+const AUTOR_LIB = { libro: 'Autor', pelicula: 'Dirección', serie: 'Creador', videojuego: 'Estudio', paper: 'Autores', repositorio: 'Owner', album: 'Artista' }
+// La columna propia de algunos tipos: la clase de un paper (manual, tratado, ley…) y el sello de un álbum.
+const CLASES_PAPER = [['', '—'], ['articulo', 'Artículo'], ['manual', 'Manual'], ['tratado', 'Tratado'], ['compendio', 'Compendio'], ['biblioteca', 'Biblioteca'], ['ley', 'Ley']]
+const EXTRA_LIB = { paper: 'Clase', album: 'Sello' }
 let libTipo = 'libro'
 let libFiltro = ''
 let libEstado = ''
@@ -112,16 +115,20 @@ async function refrescarLibreria() {
     ? `<span class="estado-chip ok" title="${esc(o.resumen ?? 'Su fuente está en el corpus')}">en corpus</span>${o.piezas.length ? `<button class="btn btn-chico" data-cuaderno title="Abrir un cuaderno con esta obra para preguntarle">Cuaderno</button>` : ''}`
     : o.expansion ? `<span class="estado-chip" title="Probá con un link en la columna Link">${esc(o.expansion)}</span><button class="btn btn-chico" data-expandir title="Volver a buscar su fuente">↻</button>`
       : `<button class="btn btn-chico" data-expandir title="Traer su fuente (README, abstract, Wikipedia) a tu corpus">⇣ Al corpus</button>`
-  tabla.innerHTML = `<thead><tr><th>Título</th><th>${AUTOR_LIB[libTipo]}</th><th>Año</th><th>Estado</th><th>Valor</th><th>Etiquetas</th><th>Notas</th><th>Link</th><th>Usar</th><th></th></tr></thead>
+  const extra = EXTRA_LIB[libTipo]
+  const celdaExtra = (o) => libTipo === 'paper'
+    ? `<td><select data-campo="subtipo">${CLASES_PAPER.map(([k, n]) => `<option value="${k}" ${(o.subtipo ?? '') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td>`
+    : libTipo === 'album' ? celda('sello', o.sello) : ''
+  tabla.innerHTML = `<thead><tr><th>Título</th><th>${AUTOR_LIB[libTipo]}</th>${extra ? `<th>${extra}</th>` : ''}<th>Año</th><th>Estado</th><th>Valor</th><th>Etiquetas</th><th>Notas</th><th>Link</th><th>Usar</th><th></th></tr></thead>
     <tbody>${obras.map((o) => `<tr data-id="${o.id}" class="${o.revisada ? '' : 'sin-revisar'}" title="${o.revisada ? '' : 'La cargó Mastropiero: revisala'}">
-      ${celda('titulo', o.titulo, o.resumen ? `title="${esc(o.resumen)}"` : '')}${celda('autor', o.autor)}${celda('anio', o.anio)}
+      ${celda('titulo', o.titulo, o.resumen ? `title="${esc(o.resumen)}"` : '')}${celda('autor', o.autor)}${celdaExtra(o)}${celda('anio', o.anio)}
       <td><select data-campo="estado" class="lib-estado ${o.estado}">${ESTADOS_LIB.map(([k, n]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
       <td><select data-campo="valoracion" class="lib-valor"><option value="">—</option>${Array.from({ length: 12 }, (_, i) => `<option ${o.valoracion === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></td>
       ${celda('etiquetas', o.etiquetas.join(', '))}${celda('notas', o.notas)}
       <td class="lib-link">${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer" title="${esc(o.url)}">↗</a>` : ''}<span contenteditable="true" data-campo="url" class="tenue" title="Pegá un link"></span></td>
       <td class="lib-usar">${usoDe(o)}</td>
       <td class="lib-acc">${o.piezas.length ? `<a href="#" data-pieza="${o.piezas[0]}" title="De dónde salió (${o.piezas.length} pieza${o.piezas.length > 1 ? 's' : ''})">❦</a>` : ''}${o.revisada ? '' : '<button class="btn btn-chico" data-ok title="Está bien así">✓</button>'}<button class="btn btn-chico" data-borrar title="Borrar">✕</button></td>
-    </tr>`).join('') || `<tr><td colspan="10" class="vacio">${libSoloRevisar ? 'No queda nada por revisar acá. 🎉' : 'Nada todavía. Sumá arriba, o «Buscar más en mi corpus».'}</td></tr>`}</tbody>`
+    </tr>`).join('') || `<tr><td colspan="${extra ? 11 : 10}" class="vacio">${libSoloRevisar ? 'No queda nada por revisar acá. 🎉' : 'Nada todavía. Sumá arriba, o «Buscar más en mi corpus».'}</td></tr>`}</tbody>`
   const guardar = async (tr, cambio) => { try { await api(`/libreria/${tr.dataset.id}`, cambio); tr.classList.remove('sin-revisar'); tr.querySelector('[data-ok]')?.remove() } catch (e) { error(e); refrescarLibreria() } }
   $$('[contenteditable][data-campo]', tabla).forEach((td) => {
     const antes = td.textContent

@@ -33,7 +33,7 @@ import { TIPOS_CAPTURA } from './captura.ts'
 import { CATEGORIAS as CATEGORIAS_PLATA } from './finanzas.ts'
 import { CAPAS_CAL } from './agenda.ts'
 import { ESTADOS_RESERVA } from './reservas.ts'
-import { ESTADOS_OBRA, TIPOS_OBRA } from './libreria.ts'
+import { ESTADOS_OBRA, SUBTIPOS_PAPER, TIPOS_OBRA } from './libreria.ts'
 import { NIVELES as NIVELES_IDIOMA } from './idiomas.ts'
 import { CALIDADES } from './tarjetas.ts'
 import { FUENTES_SUENO } from './suenos.ts'
@@ -152,6 +152,7 @@ export function taxonomia(): Tipo[] {
     t({ id: 'reserva.estado', familia: 'vida', nombre: 'Estado de reserva', valores: ESTADOS_RESERVA, origen: 'ESTADOS_RESERVA', modulo: 'src/reservas.ts', tabla: 'reservas', columna: 'estado', lee: ['ver_reservas'], escribe: ['reservar', 'actualizar_reserva'] }),
     t({ id: 'compra.estado', familia: 'vida', nombre: 'Estado de compra', valores: ['pendiente', 'comprado', 'descartado'], origen: 'tipo Compra', modulo: 'src/compras.ts', tabla: 'compras', columna: 'estado', lee: ['ver_compras'], escribe: ['anotar_compras', 'marcar_compras'] }),
     t({ id: 'obra.tipo', familia: 'vida', nombre: 'Tipo de obra', valores: TIPOS_OBRA, origen: 'TIPOS_OBRA', modulo: 'src/libreria.ts', tabla: 'obras', columna: 'tipo', lee: ['ver_libreria'], escribe: ['agregar_obra'] }),
+    t({ id: 'obra.subtipo', familia: 'vida', nombre: 'Clase de paper', valores: SUBTIPOS_PAPER, origen: 'SUBTIPOS_PAPER', modulo: 'src/libreria.ts', tabla: 'obras', columna: 'subtipo', lee: ['ver_libreria'], escribe: ['agregar_obra'] }),
     t({ id: 'obra.estado', familia: 'vida', nombre: 'Estado de obra', valores: ESTADOS_OBRA, origen: 'ESTADOS_OBRA', modulo: 'src/libreria.ts', tabla: 'obras', columna: 'estado', lee: ['ver_libreria'], escribe: ['agregar_obra'] }),
     t({ id: 'obra.valoracion', familia: 'vida', nombre: 'Valoración de obra', valores: null, rango: [1, 12], origen: 'esquema de obras', modulo: 'src/libreria.ts', tabla: 'obras', columna: 'valoracion', lee: ['ver_libreria'], escribe: ['agregar_obra'] }),
     t({ id: 'aprendizaje.estado', familia: 'vida', nombre: 'Estado de aprendizaje', valores: ['activo', 'pausado', 'logrado', 'sugerido', 'descartado'], origen: 'esquema de aprendizajes', modulo: 'src/academia.ts', tabla: 'aprendizajes', columna: 'estado', lee: ['ver_aprendizajes'], escribe: ['crear_aprendizaje', 'sugerir_aprendizajes'] }),

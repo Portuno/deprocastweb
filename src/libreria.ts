@@ -1,5 +1,6 @@
 /**
- * Librería: sus obras como planillas. Libros, películas, series, videojuegos, papers y repositorios, cada uno con su
+ * Librería: sus obras como planillas. Libros, películas, series, videojuegos, papers (y tratados, manuales, leyes…),
+ * repositorios y álbumes (Fragua #406: lo declarado, no lo escuchado), cada uno con su
  * estado (quiero, en curso, terminado, abandonado, referencia), su valoración en la escala de la criba (1–12), notas,
  * etiquetas y de qué piezas del corpus sale. Él carga a mano; Mastropiero también la puebla desde el corpus (repos y
  * papers por su URL; el resto, leyendo lo que él dijo o guardó, solo obras nombradas con todas las letras) y esas
@@ -11,13 +12,19 @@ import { asegurarFuente, insertar } from './corpus.ts'
 import { buscarWeb, hayBuscadorWeb, leerPagina } from './web.ts'
 import { crearCuaderno, sumarFuentes } from './cuadernos.ts'
 
-export const TIPOS_OBRA = ['libro', 'pelicula', 'serie', 'videojuego', 'paper', 'repositorio'] as const
+export const TIPOS_OBRA = ['libro', 'pelicula', 'serie', 'videojuego', 'paper', 'repositorio', 'album'] as const
 export type TipoObra = (typeof TIPOS_OBRA)[number]
 export const ESTADOS_OBRA = ['quiero', 'en_curso', 'terminado', 'abandonado', 'referencia'] as const
+/** Fragua #407: «paper» en sentido amplio. El tipo interno no cambia; la clase es opcional. */
+export const SUBTIPOS_PAPER = ['articulo', 'manual', 'tratado', 'compendio', 'biblioteca', 'ley'] as const
+/** Cómo se nombra cada tipo en pantalla y en el chat. */
+export const NOMBRE_TIPO_OBRA: Record<string, string> = { libro: 'libro', pelicula: 'película', serie: 'serie', videojuego: 'videojuego', paper: 'paper o tratado', repositorio: 'repositorio', album: 'álbum' }
 
 export type Obra = {
   id: number; tipo: TipoObra; titulo: string; autor: string | null; anio: number | null; estado: string; valoracion: number | null
   url: string | null; notas: string | null; etiquetas: string[]; piezas: number[]; origen: 'operador' | 'mastropiero'; revisada: boolean
+  /** El sello de un álbum; la clase de un paper (manual, tratado, ley…). */
+  sello: string | null; subtipo: string | null
   resumen: string | null; expandidaEn: number | null; expansion: string | null
   creadaEn: number; editadaEn: number
 }
@@ -25,7 +32,7 @@ export type Obra = {
 const deFila = (r: any): Obra => ({
   id: r.id, tipo: r.tipo, titulo: r.titulo, autor: r.autor, anio: r.anio, estado: r.estado, valoracion: r.valoracion, url: r.url, notas: r.notas,
   etiquetas: r.etiquetas ? JSON.parse(r.etiquetas) : [], piezas: r.piezas ? JSON.parse(r.piezas) : [], origen: r.origen, revisada: !!r.revisada,
-  resumen: r.resumen ?? null, expandidaEn: r.expandida_en ?? null, expansion: r.expansion ?? null,
+  resumen: r.resumen ?? null, expandidaEn: r.expandida_en ?? null, expansion: r.expansion ?? null, sello: r.sello ?? null, subtipo: r.subtipo ?? null,
   creadaEn: r.creada_en, editadaEn: r.editada_en,
 })
 
@@ -36,7 +43,7 @@ const huella = (o: { tipo: string; titulo: string; autor?: string | null; url?: 
 
 export function agregarObra(db: Db, o: {
   tipo: string; titulo: string; autor?: string | null; anio?: number | string | null; estado?: string | null; valoracion?: number | string | null
-  url?: string | null; notas?: string | null; etiquetas?: string[]; piezas?: number[]; origen?: 'operador' | 'mastropiero'
+  url?: string | null; notas?: string | null; etiquetas?: string[]; piezas?: number[]; origen?: 'operador' | 'mastropiero'; sello?: string | null; subtipo?: string | null
 }, ahora = Date.now()): { obra: Obra; nueva: boolean } {
   if (!TIPOS_OBRA.includes(o.tipo as TipoObra)) throw new Error(`Tipo desconocido: ${o.tipo} (${TIPOS_OBRA.join(', ')})`)
   const titulo = String(o.titulo ?? '').trim().slice(0, 300)
@@ -47,19 +54,21 @@ export function agregarObra(db: Db, o: {
   if (ya) {
     // Ya estaba: suma las piezas donde aparece (y lo que faltaba), sin pisar lo que él escribió.
     const piezas = [...new Set([...(ya.piezas ? JSON.parse(ya.piezas) : []), ...(o.piezas ?? [])])]
-    db.prepare('UPDATE obras SET piezas = ?, autor = COALESCE(autor, ?), anio = COALESCE(anio, ?), url = COALESCE(url, ?) WHERE id = ?')
-      .run(JSON.stringify(piezas), o.autor || null, anioDe(o.anio), o.url || null, ya.id)
+    db.prepare('UPDATE obras SET piezas = ?, autor = COALESCE(autor, ?), anio = COALESCE(anio, ?), url = COALESCE(url, ?), sello = COALESCE(sello, ?), subtipo = COALESCE(subtipo, ?) WHERE id = ?')
+      .run(JSON.stringify(piezas), o.autor || null, anioDe(o.anio), o.url || null, o.sello?.trim() || null, subtipoDe(o.tipo, o.subtipo), ya.id)
     return { obra: leerObra(db, ya.id)!, nueva: false }
   }
-  const r = db.prepare(`INSERT INTO obras (tipo, titulo, autor, anio, estado, valoracion, url, notas, etiquetas, piezas, origen, revisada, huella, creada_en, editada_en)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+  const r = db.prepare(`INSERT INTO obras (tipo, titulo, autor, anio, estado, valoracion, url, notas, etiquetas, piezas, origen, revisada, huella, creada_en, editada_en, sello, subtipo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     o.tipo, titulo, o.autor?.trim() || null, anioDe(o.anio), ESTADOS_OBRA.includes(o.estado as any) ? o.estado! : (origen === 'operador' ? 'quiero' : 'referencia'),
     valoracionDe(o.valoracion), o.url?.trim() || null, o.notas?.trim() || null, JSON.stringify(o.etiquetas ?? []), JSON.stringify(o.piezas ?? []),
-    origen, origen === 'operador' ? 1 : 0, h, ahora, ahora)
+    origen, origen === 'operador' ? 1 : 0, h, ahora, ahora, o.tipo === 'album' ? o.sello?.trim() || null : null, subtipoDe(o.tipo, o.subtipo))
   return { obra: leerObra(db, Number(r.lastInsertRowid))!, nueva: true }
 }
 
 const anioDe = (v: unknown) => { const n = Number(String(v ?? '').match(/\d{4}/)?.[0]); return n >= 1000 && n <= 2100 ? n : null }
+/** La clase de un paper, si es una de las conocidas («Manual» o «manual»); otro tipo no lleva. */
+const subtipoDe = (tipo: string, v: unknown) => { const s = String(v ?? '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); return tipo === 'paper' && (SUBTIPOS_PAPER as readonly string[]).includes(s) ? s : null }
 const valoracionDe = (v: unknown) => (v == null || v === '' ? null : Math.max(1, Math.min(12, Math.round(Number(v)))) || null)
 
 export const leerObra = (db: Db, id: number): Obra | null => { const r = db.prepare('SELECT * FROM obras WHERE id = ?').get(id); return r ? deFila(r) : null }
@@ -80,7 +89,7 @@ export function conteos(db: Db): Record<string, { total: number; sinRevisar: num
 }
 
 /** Él edita una celda: lo que toca queda revisado. */
-export function editarObra(db: Db, id: number, c: Partial<{ tipo: string; titulo: string; autor: string | null; anio: number | string | null; estado: string; valoracion: number | string | null; url: string | null; notas: string | null; etiquetas: string[] | string; revisada: boolean; borrar: boolean }>, ahora = Date.now()): Obra | null {
+export function editarObra(db: Db, id: number, c: Partial<{ tipo: string; titulo: string; autor: string | null; anio: number | string | null; estado: string; valoracion: number | string | null; url: string | null; notas: string | null; etiquetas: string[] | string; revisada: boolean; borrar: boolean; sello: string | null; subtipo: string | null }>, ahora = Date.now()): Obra | null {
   const o = leerObra(db, id)
   if (!o) throw new Error(`No existe la obra ${id}`)
   if (c.borrar) { db.prepare('DELETE FROM obras WHERE id = ?').run(id); return null }
@@ -93,6 +102,8 @@ export function editarObra(db: Db, id: number, c: Partial<{ tipo: string; titulo
   if (c.valoracion !== undefined) sets.push(['valoracion', valoracionDe(c.valoracion)])
   if (c.url !== undefined) sets.push(['url', String(c.url ?? '').trim() || null])
   if (c.notas !== undefined) sets.push(['notas', String(c.notas ?? '').trim() || null])
+  if (c.sello !== undefined) sets.push(['sello', String(c.sello ?? '').trim() || null])
+  if (c.subtipo !== undefined) { const s = subtipoDe(c.tipo ?? o.tipo, c.subtipo); if (c.subtipo && !s) throw new Error(`Clase de paper desconocida: ${c.subtipo} (${SUBTIPOS_PAPER.join(', ')})`); sets.push(['subtipo', s]) }
   if (c.etiquetas !== undefined) sets.push(['etiquetas', JSON.stringify(Array.isArray(c.etiquetas) ? c.etiquetas : String(c.etiquetas).split(',').map((x) => x.trim()).filter(Boolean))])
   sets.push(['revisada', c.revisada === false ? 0 : 1])
   db.prepare(`UPDATE obras SET ${sets.map(([k]) => `${k} = ?`).join(', ')}, editada_en = ? WHERE id = ?`).run(...(sets.map(([, v]) => v) as any[]), ahora, id)
@@ -102,7 +113,7 @@ export function editarObra(db: Db, id: number, c: Partial<{ tipo: string; titulo
 /** La planilla en CSV (para abrirla en Excel o Sheets). */
 export function aCsv(obras: Obra[]): string {
   const c = (v: unknown) => { const s = String(v ?? ''); return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
-  return ['tipo,titulo,autor,anio,estado,valoracion,url,etiquetas,notas,origen', ...obras.map((o) => [o.tipo, o.titulo, o.autor, o.anio, o.estado, o.valoracion, o.url, o.etiquetas.join(' | '), o.notas, o.origen].map(c).join(','))].join('\n')
+  return ['tipo,titulo,autor,anio,estado,valoracion,url,etiquetas,notas,origen,clase,sello', ...obras.map((o) => [o.tipo, o.titulo, o.autor, o.anio, o.estado, o.valoracion, o.url, o.etiquetas.join(' | '), o.notas, o.origen, o.subtipo, o.sello].map(c).join(','))].join('\n')
 }
 
 // ─── poblar desde el corpus ─────────────────────────────────────────────
@@ -183,7 +194,7 @@ export function libreriaParaPrompt(db: Db): string {
 
 // ─── usar la Librería: expandir el corpus con cada obra ─────────────────
 
-const TIPO_LEGIBLE: Record<string, string> = { libro: 'libro', pelicula: 'película', serie: 'serie', videojuego: 'videojuego', paper: 'paper', repositorio: 'repositorio' }
+const TIPO_LEGIBLE: Record<string, string> = { ...NOMBRE_TIPO_OBRA, paper: 'paper' }
 
 /** Inyectables (tests): bajar una URL y buscar en la web. */
 let bajarTexto = async (url: string): Promise<{ titulo: string; texto: string } | null> => {

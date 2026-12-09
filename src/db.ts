@@ -2546,8 +2546,13 @@ const COLUMNAS_NUEVAS: Record<string, [string, string][]> = {
     ['aprobada_por', 'TEXT'], ['publicada_por', 'TEXT'],
     ['adjunto', 'TEXT'], // un archivo que va con la publicación (el video del Estudio)
   ],
+  obras_propuestas: [
+    ['subtipo', 'TEXT'], // la clase de un paper propuesto (Fragua #407)
+  ],
   obras: [
     ['resumen', 'TEXT'], ['expandida_en', 'INTEGER'], ['expansion', 'TEXT'],
+    ['sello', 'TEXT'], // el sello de un álbum (Fragua #406)
+    ['subtipo', 'TEXT'], // la clase de un paper: artículo, manual, tratado, compendio, biblioteca, ley (Fragua #407)
   ],
   memoria: [
     ['pieza_id', 'INTEGER'], // la pieza del corpus de la que salió, si salió de una

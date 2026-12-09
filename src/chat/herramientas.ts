@@ -49,7 +49,7 @@ import { buscarHibrido } from '../semantica.ts'
 import { compartidas } from '../bitacora.ts'
 import { crearCuaderno, leerCuaderno, listarCuadernos, preguntar, sumarFuentes } from '../cuadernos.ts'
 import { tabla as tablaEconomia } from '../economia.ts'
-import { agregarObra, listarObras } from '../libreria.ts'
+import { agregarObra, listarObras, SUBTIPOS_PAPER, TIPOS_OBRA } from '../libreria.ts'
 import { brujulaDelDia, leerBrujula } from '../brujula.ts'
 import { perfilDeRendimiento, textoDeRendimiento } from '../rendimiento.ts'
 import { recomendar } from '../mentor.ts'
@@ -2699,15 +2699,15 @@ ${a.detalle ?? ''}`)
   },
   {
     nombre: 'ver_libreria', familia: 'lectura',
-    descripcion: 'Su Librería: libros, películas, series, videojuegos, papers y repositorios, con estado (quiero, en curso, terminado…) y valoración 1–12. Para recomendarle, armarle tareas o saber qué está leyendo.',
-    parametros: S({ tipo: str('Tipo', { enum: ['libro', 'pelicula', 'serie', 'videojuego', 'paper', 'repositorio'] }), estado: str('Estado', { enum: ['quiero', 'en_curso', 'terminado', 'abandonado', 'referencia'] }), q: str('Buscar') }),
-    ejecutar: (a, { db }) => listarObras(db, { tipo: a.tipo, estado: a.estado, q: a.q, limite: 40 }).map((o) => ({ id: o.id, tipo: o.tipo, titulo: o.titulo, autor: o.autor ?? undefined, estado: o.estado, valoracion: o.valoracion ?? undefined })),
+    descripcion: 'Su Librería: libros, películas, series, videojuegos, papers y tratados (manuales, compendios, leyes), repositorios y álbumes, con estado (quiero, en curso, terminado…) y valoración 1–12. Para recomendarle, armarle tareas o saber qué está leyendo o escuchando.',
+    parametros: S({ tipo: str('Tipo', { enum: [...TIPOS_OBRA] }), estado: str('Estado', { enum: ['quiero', 'en_curso', 'terminado', 'abandonado', 'referencia'] }), q: str('Buscar') }),
+    ejecutar: (a, { db }) => listarObras(db, { tipo: a.tipo, estado: a.estado, q: a.q, limite: 40 }).map((o) => ({ id: o.id, tipo: o.tipo, clase: o.subtipo ?? undefined, titulo: o.titulo, autor: o.autor ?? undefined, anio: o.anio ?? undefined, sello: o.sello ?? undefined, estado: o.estado, valoracion: o.valoracion ?? undefined })),
   },
   {
     nombre: 'agregar_obra', familia: 'accion',
-    descripcion: 'Suma una obra a su Librería cuando él la nombra («quiero leer X», «terminé la serie Y», «este repo está bueno»).',
-    parametros: S({ tipo: str('Tipo', { enum: ['libro', 'pelicula', 'serie', 'videojuego', 'paper', 'repositorio'] }), titulo: str('Título'), autor: str('Autor, director, estudio u owner'), estado: str('Estado', { enum: ['quiero', 'en_curso', 'terminado', 'abandonado', 'referencia'] }), valoracion: int('1 a 12, si la dio'), url: str('Link'), notas: str('Lo que dijo de la obra') }, ['tipo', 'titulo']),
-    ejecutar: (a, { db }) => agregarObra(db, { ...a, origen: 'operador' }),
+    descripcion: 'Suma una obra a su Librería cuando él la nombra («quiero leer X», «terminé la serie Y», «este repo está bueno», «quiero oír X», «este disco está bueno», «tengo este manual», «esta ley»). Un disco es «album» (lo declarado, no lo que escuchó); un manual, tratado, compendio, biblioteca o ley es «paper» con su clase.',
+    parametros: S({ tipo: str('Tipo', { enum: [...TIPOS_OBRA] }), clase: str('Solo paper: qué es', { enum: [...SUBTIPOS_PAPER] }), titulo: str('Título'), autor: str('Autor, director, estudio, owner o artista/grupo'), anio: int('Año'), sello: str('Solo álbum: el sello'), estado: str('Estado', { enum: ['quiero', 'en_curso', 'terminado', 'abandonado', 'referencia'] }), valoracion: int('1 a 12, si la dio'), url: str('Link'), notas: str('Lo que dijo de la obra') }, ['tipo', 'titulo']),
+    ejecutar: (a, { db }) => { const { clase, ...o } = a; return agregarObra(db, { ...o, subtipo: clase, origen: 'operador' }) },
     resumen: (a) => `sumó «${recorte(a.titulo, 40)}» a la Librería`,
   },
   {
