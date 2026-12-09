@@ -121,6 +121,9 @@ export function esElUltimo(db: Db, f: Ficha): boolean {
 
 // ─── 03 · Meta-analista ─────────────────────────────────────────────────
 
+/** Un fallo que no es de la clase: sin saldo en los modelos (402, créditos) o lo de fondo en pausa desde Gasto. */
+export const esFalloDeSaldo = (error: string | null | undefined) => !!error && /sin saldo|\b402\b|used this period's credits|buy a credit pack|de fondo est[aá] en pausa/i.test(error)
+
 export function metaanalizar(db: Db, ahora = Date.now(), o: { forzar?: boolean } = {}): Hallazgo[] | null {
   const ultima = (db.prepare(`SELECT ultima_vez FROM casa_agentes WHERE id = '03'`).get() as { ultima_vez: number } | undefined)?.ultima_vez ?? 0
   if (!o.forzar && ahora - ultima < HORA) return null
@@ -136,11 +139,16 @@ export function metaanalizar(db: Db, ahora = Date.now(), o: { forzar?: boolean }
       h.push({ nivel: ticks > 50 ? 'alto' : 'medio', texto: `${nom}: ${pend} pendientes para ${ya.length} agente${ya.length === 1 ? '' : 's'} (ritmo ${capacidad} por tick): unos ${ticks} ticks para vaciar.` })
     }
     const hechas = n(db, `SELECT COUNT(*) AS n FROM tareas WHERE clase = ? AND estado = 'hecha' AND actualizada_en >= ?`, clase, ahora - 7 * DIA)
-    const fallidas = n(db, `SELECT COUNT(*) AS n FROM tareas WHERE clase = ? AND estado = 'fallida' AND actualizada_en >= ?`, clase, ahora - 7 * DIA)
+    // Fragua #400, #396, #389: lo que falló por falta de saldo (402 en toda la cadena) o con lo de fondo en pausa no es un
+    // problema de la clase: no cuenta para el porcentaje ni abre propuestas (lo del saldo ya se avisa y pausa solo).
+    const errores = (db.prepare(`SELECT error FROM tareas WHERE clase = ? AND estado = 'fallida' AND actualizada_en >= ? ORDER BY actualizada_en DESC`).all(clase, ahora - 7 * DIA) as { error: string | null }[])
+    const porSaldo = errores.filter((e) => esFalloDeSaldo(e.error)).length
+    const fallidas = errores.length - porSaldo
+    if (porSaldo >= 3) h.push({ nivel: 'info', texto: `${nom}: ${porSaldo} tarea${porSaldo === 1 ? '' : 's'} sin hacer por falta de saldo o pausa en 7 días (no cuentan como fallas).` })
     if (hechas + fallidas >= 10 && fallidas / (hechas + fallidas) >= 0.3) {
       const pct = Math.round((fallidas / (hechas + fallidas)) * 100)
       h.push({ nivel: 'alto', texto: `${nom}: falla el ${pct} % (${fallidas} de ${hechas + fallidas} en 7 días).` })
-      const ultimo = (db.prepare(`SELECT error FROM tareas WHERE clase = ? AND estado = 'fallida' AND error IS NOT NULL ORDER BY actualizada_en DESC LIMIT 1`).get(clase) as { error: string } | undefined)?.error
+      const ultimo = errores.find((e) => e.error && !esFalloDeSaldo(e.error))?.error
       propuestas.push({ titulo: `La liga: los ${nom.toLowerCase()} fallan el ${pct} %`, detalle: `En los últimos 7 días, ${fallidas} de ${hechas + fallidas} tareas de ${nom} terminaron fallidas.${ultimo ? ` El último error: «${ultimo.slice(0, 300)}».` : ''} Revisar el motor, el contrato de salida o las instrucciones de la clase.` })
     }
   }

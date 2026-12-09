@@ -91,6 +91,19 @@ test('03 Meta-analista: cuellos de botella, fallas por clase (propuesta a 📥 u
   assert.equal(props().length, 1, 'no repite la propuesta mientras siga abierta')
 })
 
+test('Fragua #400/#396/#389: lo que falló por falta de saldo no cuenta como falla de la clase ni abre propuesta', () => {
+  const db = abrir(':memory:')
+  const saldo = 'Ningún modelo pudo contestar. deepseek-v4-flash: sin saldo (402: You have used this period\'s credits. Buy a credit pack…'
+  for (let i = 0; i < 18; i++) { const x = tarea(db, 'generativo', 'fallida', `s${i}`); db.prepare('UPDATE tareas SET error = ?, actualizada_en = ? WHERE id = ?').run(saldo, T, x.id) }
+  for (let i = 0; i < 4; i++) { const x = tarea(db, 'generativo', 'hecha', `h${i}`); db.prepare('UPDATE tareas SET actualizada_en = ? WHERE id = ?').run(T, x.id) }
+  const h = casa.metaanalizar(db, T)!
+  assert.ok(!h.some((x) => /falla el/.test(x.texto)), 'no es una falla de la clase')
+  assert.ok(h.some((x) => x.nivel === 'info' && /18 tareas sin hacer por falta de saldo/.test(x.texto)))
+  assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM propuestas WHERE origen = 'meta'`).get() as { n: number }).n, 0)
+  assert.ok(casa.esFalloDeSaldo('De fondo está en pausa (lo reanudás desde Gasto, en la app)'))
+  assert.ok(!casa.esFalloDeSaldo('falta "temas"'))
+})
+
 test('Auto y por qué no avanza: apagado, fuera de la nube, la espera; la vuelta tickea solo cuando toca', async () => {
   const db = abrir(':memory:')
   casa._reiniciarCasa()
