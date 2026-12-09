@@ -174,6 +174,7 @@ Te paso la propuesta y el contenido de los archivos. Escribí los cambios mínim
 Forma: {"resumen": string (qué cambia y por qué, 2-4 oraciones), "cambios": [{"archivo": string, "buscar": string, "reemplazar": string}]}
 - "buscar" es un tramo EXACTO y ÚNICO del archivo actual (copialo tal cual, con su sangría, de 2 a 15 líneas). Para crear un archivo nuevo, "buscar" va vacío y "reemplazar" es el archivo entero.
 - Si tocás algo de src/, traé su test en test/*.test.ts (nuevo o ajustado) que pruebe lo que pide la propuesta: sin test no se acepta.
+- Una constante exportada nueva que enumere tipos, estados, niveles, clases, categorías, modos, canales, destinos o escalas (export const TIPOS_X = [...]) entra en el registro: importada en src/taxonomia.ts con su ficha, o en NO_SON_TAXONOMIA de ese archivo con su motivo.
 - Nada de cambios cosméticos ni refactors que no pidió la propuesta.`
 
 const SISTEMA_CORRECCION = `Sos el herrero de La Fragua. Ya aplicaste cambios para una propuesta, pero algo falló: te paso qué (el error del compilador, los tests que fallan, un tramo que no encontraste, o que falta el test) y cómo están los archivos AHORA, con tus cambios ya aplicados.
@@ -189,6 +190,34 @@ export const CORRECCIONES = 2
 export function faltaTest(tocados: string[]): string | null {
   return tocados.some((f) => f.startsWith('src/')) && !tocados.some((f) => /^test\/.+\.test\.ts$/.test(f))
     ? 'Cambiaste código de src/ sin tocar ningún test: agregá o ajustá el test (test/*.test.ts) que pruebe lo que pide la propuesta.'
+    : null
+}
+
+/** Las enumeraciones de tipos que vigila el test «Fragua #321» (el mismo patrón). */
+export const ENUMERACION = /^export const ((?:TIPOS|ESTADOS|NIVELES|CLASES|ROLES|ELEMENTOS|VINCULOS|ETAPAS|CATEGORIAS|CAPAS|FINALES|HORIZONTES|CALIDADES|FUENTES|MODOS|PLATAFORMAS|METRICAS|CANALES|DESTINOS|ESCALAS)\w*)\b[^=]*= *[[{]/gm
+
+/**
+ * Fragua #404: una enumeración nueva en lo tocado tiene que entrar al registro (src/taxonomia.ts la importa) o a
+ * NO_SON_TAXONOMIA con su motivo. Se revisa antes de correr los tests (minutos) y con el arreglo dicho, no el assert.
+ */
+export function enumeracionesSueltas(dir: string, tocados: string[]): string | null {
+  const archivoTax = path.join(dir, 'src', 'taxonomia.ts')
+  if (!fs.existsSync(archivoTax)) return null
+  const tax = fs.readFileSync(archivoTax, 'utf8')
+  const registradas = new Set<string>()
+  for (const m of tax.matchAll(/import \{([^}]+)\} from '\.\/([^']+)'/g)) for (const n of m[1].split(',')) registradas.add(`src/${m[2]}:${n.trim().split(/\s+as\s+/)[0]}`)
+  const conMotivo = (clave: string) => new RegExp(`'${clave.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'\\s*:\\s*'[^']{3,}'`).test(tax)
+  const sueltas: string[] = []
+  for (const f of tocados.filter((x) => x.startsWith('src/') && x.endsWith('.ts'))) {
+    const p = path.join(dir, f)
+    if (!fs.existsSync(p)) continue
+    for (const m of fs.readFileSync(p, 'utf8').matchAll(ENUMERACION)) {
+      const clave = `${f}:${m[1]}`
+      if (!registradas.has(clave) && !conMotivo(clave)) sueltas.push(clave)
+    }
+  }
+  return sueltas.length
+    ? `Enumeraciones nuevas fuera del registro de tipos: ${sueltas.join(', ')}. Cada una entra en src/taxonomia.ts (importada, con su ficha t({...}) en la familia que corresponda) o en NO_SON_TAXONOMIA de src/taxonomia.ts con su motivo, así: '${sueltas[0]}': 'por qué no clasifica conocimiento'. Si no, falla el test «Fragua #321: ninguna enumeración de tipos queda afuera del registro».`
     : null
 }
 
@@ -289,6 +318,9 @@ export async function forjarMejora(db: Db, p: { propuestaId?: number | null; ped
     db.prepare('UPDATE fragua SET rama = ?, estado = ?, resumen = ?, archivos = ?, diff = ?, salida = ?, modo = ?, pr_numero = ?, pr_url = ? WHERE id = ?')
       .run(rama, c.estado, c.resumen ?? null, JSON.stringify(c.archivos ?? []), c.diff ?? null, c.salida ?? null, modo, pr?.numero ?? null, pr?.url ?? null, id)
     if (modo === 'pr') borrarCopia(dir) // la copia de la nube no se guarda: lo que queda es el PR
+    // Fragua #387: lo que no salió no deja nada a medias. Una que falló antes de probarse se va entera (copia y rama:
+    // lo que hizo y por qué falló quedan en la forja); una rota suelta la copia y guarda su rama (el diff, para mirarlo).
+    else if (c.estado === 'fallo' || c.estado === 'rota') limpiar(repo, { ...leerForja(db, id)!, rama }, c.estado === 'fallo')
     return leerForja(db, id)!
   }
   try {
@@ -325,7 +357,7 @@ export async function forjarMejora(db: Db, p: { propuestaId?: number | null; ped
     for (let vuelta = 0; ; vuelta++) {
       let problema: string | null = null
       try { aplicarCambios(dir, cambios).forEach((t) => tocados.add(t)) } catch (e) { problema = `Al aplicar los cambios: ${e instanceof Error ? e.message : String(e)}` }
-      problema ??= faltaTest([...tocados])
+      problema ??= faltaTest([...tocados]) ?? enumeracionesSueltas(dir, [...tocados])
       if (!problema) {
         paso(vuelta ? `typecheck y tests, otra vez (corrección ${vuelta})` : 'typecheck y tests (unos minutos)')
         const v = await (o.verificar ?? verificarDefecto)(dir, repo)

@@ -180,6 +180,7 @@ export const NO_SON_TAXONOMIA: Record<string, string> = {
   'src/apps.ts:PERMISOS': 'permisos de apps externas',
   'src/ayudantes.ts:CLASES_AYUDANTE': 'subconjunto de clases de agente, ya en agente.clase',
   'src/dispositivos.ts:TIPOS_DISPOSITIVO': 'aparatos del operador',
+  'src/modulos-telefono.ts:CAPAS_TELEFONO': 'de qué fuentes arma el teléfono su calendario (Google, Línea, misiones…), no clasifican material',
   'src/gasto.ts:CATEGORIAS': 'categorías de gasto de IA (quién pide la llamada), no clasifican material',
   'src/gasto.ts:MODOS': 'el modo de gasto de una categoría (pausa, normal, potente)',
   'src/largo-canal.ts:CANALES_LARGO': 'por dónde le escribe (para el largo de la respuesta), no clasifica material',

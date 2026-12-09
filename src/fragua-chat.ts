@@ -60,6 +60,8 @@ export function avisoDeForja(f: Forja): { texto: string; botones?: Botones } {
 export function forjarYAvisar(db: Db, p: { propuestaId?: number | null; pedido?: string | null; cubre?: number[] }) {
   void forjarMejora(db, p).then(async (f) => {
     const { mensajeDeMastropiero, conversacionHoy } = await import('./chat/index.ts')
+    // Fragua #387: la misma propuesta que vuelve a fallar no se avisa otra vez (queda en La Fragua con su motivo).
+    if (f.estado !== 'lista' && f.propuestaId && db.prepare(`SELECT 1 FROM fragua WHERE propuesta_id = ? AND id != ? AND estado IN ('fallo', 'rota')`).get(f.propuestaId, f.id)) return
     const a = avisoDeForja(f)
     mensajeDeMastropiero(db, conversacionHoy(db).id, a.texto, { botones: a.botones, clave: `forja:${f.id}:${f.estado}` })
   }).catch((e) => console.error('  fragua:', e instanceof Error ? e.message : e))

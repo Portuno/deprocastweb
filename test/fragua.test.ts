@@ -6,7 +6,7 @@ import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { abrir } from '../src/db.ts'
 import { _probarModelo } from '../src/modelo.ts'
-import { aplicarCambios, aplicarForja, descartarForja, faltaTest, forjarMejora, salidaDeCompilador, salidaDeTests, sigueLaSuite } from '../src/fragua.ts'
+import { aplicarCambios, aplicarForja, descartarForja, enumeracionesSueltas, faltaTest, forjarMejora, salidaDeCompilador, salidaDeTests, sigueLaSuite } from '../src/fragua.ts'
 
 // En la nube (donde La Fragua corre la suite de cada forja) no hay git: estas pruebas no aplican ahí, no son rotas.
 const sinGit = spawnSync('git', ['--version']).error ? 'sin git en esta máquina (la nube forja sobre una copia)' : false
@@ -84,6 +84,10 @@ test('fragua: forja en su rama sin tocar main; aplica solo si pasó y con su ok;
   assert.equal(mal.estado, 'fallo')
   assert.match(mal.salida!, /no encontré el tramo/)
   assert.match(mal.salida!, /corrección 2/, 'probó corregirse antes de rendirse')
+  // Fragua #387: lo que falló no deja copia ni rama a medias, y main sigue igual.
+  assert.ok(!fs.existsSync(path.join(repo, 'data', 'fragua', String(mal.id))), 'sin copia a medias')
+  assert.equal(git(repo, 'branch', '--list', `fragua/${mal.id}`), '', 'sin rama a medias')
+  assert.equal(git(repo, 'status', '--porcelain', '--untracked-files=no'), '', 'main limpio')
   descartarForja(db, mal.id, { repo })
 })
 
@@ -149,4 +153,18 @@ test('propuestas: «hecha» la cierra como forjada (sin pasar por La Fragua); la
   assert.deepEqual(r.propuestas, [b, c])
   assert.equal(r.errores.length, 1)
   assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM propuestas WHERE estado = 'abierta'`).get() as any).n, 0)
+})
+
+test('Fragua #404: una enumeración nueva sin registrar se ve antes de correr los tests, con el arreglo dicho', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mastro-tax-'))
+  fs.mkdirSync(path.join(dir, 'src'))
+  fs.writeFileSync(path.join(dir, 'src', 'taxonomia.ts'), "import { TIPOS_A } from './a.ts'\nexport const NO_SON_TAXONOMIA = {\n  'src/b.ts:MODOS_B': 'modos de la pantalla, no clasifican',\n  'src/b.ts:CANALES_B': '',\n}\n")
+  fs.writeFileSync(path.join(dir, 'src', 'a.ts'), "export const TIPOS_A = ['x']\nexport const ESTADOS_NUEVOS = ['y'] as const\n")
+  fs.writeFileSync(path.join(dir, 'src', 'b.ts'), "export const MODOS_B = ['m']\nexport const CANALES_B = ['c']\n")
+  const p = enumeracionesSueltas(dir, ['src/a.ts', 'src/b.ts', 'test/a.test.ts'])!
+  assert.match(p, /src\/a\.ts:ESTADOS_NUEVOS/)
+  assert.match(p, /src\/b\.ts:CANALES_B/, 'en NO_SON_TAXONOMIA sin motivo no vale')
+  assert.doesNotMatch(p, /TIPOS_A|MODOS_B/)
+  assert.match(p, /NO_SON_TAXONOMIA/)
+  assert.equal(enumeracionesSueltas(dir, ['src/b.ts'].slice(0, 0)), null)
 })
