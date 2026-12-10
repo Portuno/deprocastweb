@@ -425,7 +425,8 @@ export function _probarReordenar(f: typeof reordenar) {
 
 /**
  * Lo que su archivo dice de lo que acaba de escribir: los pasajes y quántomos sellados más cercanos (híbrido), y si hay
- * más de los que entran, un modelo chico elige los que sirven. Vuelve como bloque para el prompt, con ids para citar.
+ * más de los que entran, quedan los de mejor puntaje (con chat_reordenar en 1, un modelo chico elige; 10/12/2026: se apagó
+ * porque en la nube nunca contestaba dentro de los 3 s y cada turno los esperaba). Vuelve como bloque para el prompt, con ids.
  */
 /** Lo más que se espera al modelo que reordena (10/12/2026: sin tope, la búsqueda en el archivo tardaba de 6 a 35 s por turno). */
 const TOPE_REORDENAR = 3000
@@ -453,7 +454,7 @@ export async function archivoRelevante(db: Db, mensaje: string, o: { max?: numbe
   ]
   if (!candidatos.length) return { texto: '', vec, tiempos }
   let elegidos = candidatos.slice(0, max)
-  if (candidatos.length > max && ajuste(db, 'reproceso_rerank') !== '0') {
+  if (candidatos.length > max && ajuste(db, 'chat_reordenar') === '1') {
     // Con tope: si el modelo no contesta a tiempo, quedan los de mejor puntaje (el chat no lo espera).
     let reloj: ReturnType<typeof setTimeout> | undefined
     const tarde = new Promise<null>((ok) => { reloj = setTimeout(() => ok(null), TOPE_REORDENAR); reloj.unref?.() })

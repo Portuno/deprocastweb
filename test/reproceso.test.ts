@@ -166,6 +166,12 @@ test('el chat trae solo lo relevante de su archivo, con ids para citar (y un mod
   await pasajesDe(db, ids)
   let pidio = 0
   _probarReordenar(async (_db, _m, cs) => { pidio = cs.length; return [cs[3].clave, cs[0].clave] })
+  // De entrada no se reordena (10/12/2026): los 6 de mejor puntaje, sin llamar al modelo.
+  const sinModelo = await archivoRelevante(db, '¿cuándo sale el vuelo?')
+  assert.equal(pidio, 0)
+  assert.equal(sinModelo.texto.split('\n').filter((l) => l.startsWith('- [#')).length, 6)
+  assert.equal(sinModelo.tiempos.rerank, undefined)
+  fijarAjuste(db, 'chat_reordenar', '1')
   const a = await archivoRelevante(db, '¿cuándo sale el vuelo?')
   assert.ok(pidio > 6)
   assert.equal(a.texto.split('\n').filter((l) => l.startsWith('- [#')).length, 2)
@@ -180,6 +186,7 @@ test('si el modelo que reordena no contesta en 3 s, el chat no lo espera: quedan
   const ids = Array.from({ length: 9 }, (_, i) => insertar(db, { fuente: 'operador', titulo: `Viaje ${i}`, nivel: 'propia', origenId: `v:${i}`, contenido: `Notas del viaje a Valencia, parte ${i}.` })!)
   await pasajesDe(db, ids)
   _probarReordenar(() => new Promise(() => {}))
+  fijarAjuste(db, 'chat_reordenar', '1')
   try {
     const t0 = Date.now()
     const a = await archivoRelevante(db, '¿cuándo sale el vuelo?')

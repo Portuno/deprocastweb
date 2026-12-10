@@ -2680,7 +2680,7 @@ const AJUSTES_SISTEMA: Record<string, string> = {
   destilar_por_dia: '15', // con la ingesta en pausa, cuántas piezas propias despierta por día la rutina «destilar»
   vectorizar_auto: '1', // calcular solos los vectores del corpus (búsqueda por significado); 0 = no
   reproceso_activo: '0', // el reproceso (pasajes, destilado, eventos, relaciones) corre de fondo en la nube; lo prende él
-  reproceso_rerank: '1', // el chat reordena con un modelo chico lo que trae del archivo; 0 = solo por puntaje
+  chat_reordenar: '0', // un modelo chico reordena lo que el chat trae del archivo; 0 = solo por puntaje (10/12/2026: nunca llegaba en 3 s)
   directo_auto: '1', // del Directo, las ideas y lo que miró entran solas (tareas, personas y conexiones esperan su ok); 0 = todo espera
   apps_estimulo: 'instagram, tiktok, shorts, reels, x.com, twitter, facebook, reddit, twitch', // foco: lo de alto estímulo (editable)
   ciclo_bandas: '90/20', // runs: minutos de foco seguidos y de descanso lejos de la pantalla; 0 = sin ciclos
