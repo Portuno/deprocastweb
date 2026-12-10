@@ -11,6 +11,7 @@
  * - Se guarda versionado (con la fecha en el título) en el corpus, citable; corre a pedido y solo los domingos.
  */
 import { fechaLocal, json, type Db } from './db.ts'
+import { velocidadEntre } from './registro-turnos.ts'
 
 type Rango = { desde: number; hasta: number; dDesde: string; dHasta: string }
 type Metrica = { id: string; nombre: string; unidad?: string; mejor: 'mas' | 'menos' | null; calcular: (db: Db, r: Rango) => number | null }
@@ -28,6 +29,8 @@ const num = (db: Db, sql: string, ...a: (string | number)[]): number | null => {
 const filas = <T,>(db: Db, sql: string, ...a: (string | number)[]): T[] => { try { return db.prepare(sql).all(...a) as T[] } catch { return [] } }
 const mediana = (xs: number[]) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2) }
 const contar = (db: Db, sql: string, ...a: (string | number)[]) => num(db, sql, ...a) ?? 0
+
+const velocidadDe = (db: Db, r: Rango) => { try { return velocidadEntre(db, r.desde, r.hasta) } catch { return null } }
 
 /** Los bloques: el formato cerrado, en un solo lugar. El orden es el del reporte. */
 export const BLOQUES: Bloque[] = [
@@ -49,6 +52,11 @@ export const BLOQUES: Bloque[] = [
     id: 'velocidad', titulo: '2. Velocidad del chat', metricas: [
       { id: 'velocidad.mediana', nombre: 'Mediana por turno', unidad: 's', mejor: 'menos', calcular: (db, r) => { const m = mediana(filas<{ t: number }>(db, 'SELECT total_ms AS t FROM chat_tiempos WHERE en >= ? AND en < ?', r.desde, r.hasta).map((x) => x.t)); return m == null ? null : Math.round(m / 100) / 10 } },
       { id: 'velocidad.turnos', nombre: 'Turnos medidos', mejor: null, calcular: (db, r) => num(db, 'SELECT COUNT(*) FROM chat_tiempos WHERE en >= ? AND en < ?', r.desde, r.hasta) },
+      // Desde el 10/12/2026: el turno lento, cuántos pasan de 30 s y cuánto espera él antes de que el modelo arranque.
+      { id: 'velocidad.p90', nombre: 'El 10 % más lento tarda más de', unidad: 's', mejor: 'menos', calcular: (db, r) => { const v = velocidadDe(db, r); return v?.msP90 == null ? null : Math.round(v.msP90 / 100) / 10 } },
+      { id: 'velocidad.lentos', nombre: 'Turnos de más de 30 s', mejor: 'menos', calcular: (db, r) => velocidadDe(db, r)?.lentos ?? null },
+      { id: 'velocidad.espera', nombre: 'Espera antes del modelo (mediana)', unidad: 's', mejor: 'menos', calcular: (db, r) => { const v = velocidadDe(db, r); return v?.antesMediana == null ? null : Math.round(v.antesMediana / 100) / 10 } },
+      { id: 'velocidad.en_modelo', nombre: 'Parte del turno en el modelo', unidad: '%', mejor: 'mas', calcular: (db, r) => { const v = velocidadDe(db, r); return v?.enModelo == null ? null : Math.round(v.enModelo * 100) } },
     ],
     listas: [{ id: 'velocidad.por_tipo', nombre: 'Mediana por tipo de turno', calcular: (db, r) => {
       const por = new Map<string, number[]>()

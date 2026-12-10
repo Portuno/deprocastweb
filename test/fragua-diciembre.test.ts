@@ -634,3 +634,40 @@ test('los vectores de la memoria: un recuerdo nuevo se suma sin releer la tabla;
   const c = vectoresDe(db, 'memoria')
   assert.deepEqual([...c.keys()].sort(), [1, 3, 4, 5], 'con un borrado de por medio, se relee entera')
 })
+
+test('el registro de turnos: en qué se fue cada uno (espera, modelo, herramientas, lo más lento) y el resumen por día y para /version', async () => {
+  const db = abrir(':memory:')
+  const { registroTurnos, velocidadVista, velocidadEntre, desglose } = await import('../src/registro-turnos.ts')
+  const ahora = Date.UTC(2026, 11, 10, 18)
+  const ins = db.prepare('INSERT INTO chat_tiempos (conversacion_id, tipo, total_ms, etapas, vueltas, en, tokens, pasos) VALUES (7, ?, ?, ?, ?, ?, ?, ?)')
+  // Uno rápido de los de antes (sin pasos), uno con una herramienta lenta, y uno que esperó el archivo.
+  ins.run('breve', 3000, JSON.stringify({ historial: 20, primera: 3000 }), 1, ahora - 3 * 3_600_000, 9000, null)
+  ins.run('completo', 50_000, JSON.stringify({ historial: 30, archivo: 2000, arch_busqueda: 1500, primera: 6000 }), 2, ahora - 2 * 3_600_000, 90_000,
+    JSON.stringify({ pasos: [{ que: 'modelo', ms: 6000 }, { que: 'leer_de_drive', ms: 40_000 }, { que: 'modelo', ms: 4000 }], llamadas: [{ modelo: 'm1', ms: 4000, tokens: 45_000 }, { modelo: 'm1', ms: 3500, tokens: 45_000 }] }))
+  ins.run('completo', 12_000, JSON.stringify({ historial: 40, archivo: 7000, arch_busqueda: 6000, primera: 10_000 }), 1, ahora - 3_600_000, 50_000,
+    JSON.stringify({ pasos: [{ que: 'modelo', ms: 10_000 }], llamadas: [{ modelo: 'm1', ms: 2500, tokens: 50_000 }] }))
+  const d = desglose({ total_ms: 50_000, etapas: JSON.stringify({ primera: 6000 }), pasos: JSON.stringify({ pasos: [{ que: 'modelo', ms: 6000 }, { que: 'leer_de_drive', ms: 40_000 }], llamadas: [{ modelo: 'm1', ms: 4000, tokens: 1 }] }) })
+  assert.equal(d.antes_ms, 2000, 'hasta la primera respuesta, menos lo que tardó esa llamada')
+  assert.equal(d.herramientas_ms, 40_000)
+  assert.deepEqual(d.lento, { que: 'leer_de_drive', ms: 40_000 })
+  assert.equal(d.enModelo, 0.08)
+
+  const r = registroTurnos(db, 14, ahora)
+  const lento = r.ultimos.find((t) => t.ms === 50_000)!
+  assert.equal(lento.modelo_ms, 7500)
+  assert.equal(lento.lento!.que, 'leer_de_drive')
+  const viejo = r.ultimos.find((t) => t.ms === 3000)!
+  assert.equal(viejo.modelo_ms, null, 'los turnos de antes no inventan desglose')
+  assert.equal(r.velocidad.lentos, 1)
+  assert.equal(r.velocidad.antesMediana, 7500)
+  assert.equal(r.velocidad.herramientas[0].herramienta, 'leer_de_drive')
+  assert.ok(r.velocidad.preparar.arch_busqueda > 0)
+  assert.equal(r.porDia.at(-1)!.lentos, 1)
+
+  const v = velocidadVista(db, ahora)!
+  assert.equal(v.horas24.turnos, 3)
+  assert.equal(v.horas24.msMax, 50_000)
+  assert.equal(v.dias7.herramientas[0].veces, 1)
+  assert.ok(!JSON.stringify(v).includes('m1'), 'solo números y nombres de herramientas')
+  assert.equal(velocidadEntre(db, ahora - 90 * 60_000, ahora).antesMediana, 7500)
+})

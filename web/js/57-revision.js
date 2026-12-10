@@ -45,14 +45,30 @@ async function pintarTurnos() {
   let r
   try { r = await api('/revision/turnos?dias=14') } catch (e) { return error(e) }
   const seg = (ms) => (ms == null ? '—' : ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`)
-  const hora = (ms) => new Date(ms).toLocaleString('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-  cont.innerHTML = `<section class="seccion"><div class="aca-sec-cab"><h3>Turnos del chat · 14 días</h3><span class="tenue chico">${r.total} turnos${r.tasa != null ? ` · acierta ${pct(r.tasa)} de los que marcaste` : ''}. Escribí «error» (o «error: no era eso») en el chat y la respuesta anterior queda marcada con su causa.</span></div>
-    ${r.porDia.length ? `<table class="rev-tabla"><thead><tr><th>Día</th><th>Turnos</th><th>👍</th><th>👎</th><th>⚠</th><th>Acierta</th><th>Tarda (mediana)</th><th title="Tokens que se mandan al modelo en un turno (todas sus vueltas) y, entre paréntesis, cuánto es contexto fijo (Fragua 339)">Tokens (mediana)</th></tr></thead><tbody>
-      ${r.porDia.map((d) => `<tr><td>${esc(d.fecha)}</td><td>${d.turnos}</td><td>${d.aciertos}</td><td>${d.desvios}</td><td>${d.errores}</td><td>${pct(d.tasa)}</td><td>${seg(d.msMediana)}</td><td>${d.tokensMediana != null ? `${Math.round(d.tokensMediana / 1000)}k${d.contextoMediana != null ? ` (${Math.round(d.contextoMediana / 1000)}k)` : ""}` : "—"}</td></tr>`).join('')}</tbody></table>` : '<p class="tenue">Todavía no hay turnos medidos.</p>'}
+  const hora = (ms) => new Date(ms).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  // Verde, amarillo o rojo según cuánto esperó él (lento: más de 30 s).
+  const tono = (ms) => (ms == null ? '' : ms > 30_000 ? 'vel-mal' : ms > 12_000 ? 'vel-aviso' : 'vel-ok')
+  const v = r.velocidad
+  const nombre = (k) => ({ preparar: 'preparar', modelo: 'modelo', historial: 'historial', archivo: 'archivo', arch_vector: 'archivo · vector', arch_busqueda: 'archivo · búsqueda', arch_quantomos: 'archivo · quántomos', prompt: 'prompt' }[k] ?? k)
+  const ks = (n) => (n == null ? '—' : `${Math.round(n / 1000)}k`)
+  cont.innerHTML = `<section class="seccion"><div class="aca-sec-cab"><h3>Turnos del chat · 14 días</h3><span class="tenue chico">${r.total} turnos${r.tasa != null ? ` · acierta ${pct(r.tasa)}` : ''}</span></div>
+    ${r.total ? `<div class="plata-stats">
+      <div class="stat"><small>Mediana</small><b class="${tono(v.msMediana)}">${seg(v.msMediana)}</b></div>
+      <div class="stat" title="El 10 % más lento tarda más que esto"><small>Lentos (p90)</small><b class="${tono(v.msP90)}">${seg(v.msP90)}</b></div>
+      <div class="stat" title="Turnos de más de 30 s"><small>Más de 30 s</small><b class="${v.lentos ? 'vel-mal' : 'vel-ok'}">${v.lentos}</b></div>
+      <div class="stat" title="Lo que esperás antes de que Mastropiero empiece a pensar (historial, archivo, prompt)"><small>Espera</small><b class="${tono(v.antesMediana)}">${seg(v.antesMediana)}</b></div>
+      <div class="stat" title="Qué parte del turno trabajó el modelo; lo demás fue espera"><small>En el modelo</small><b>${pct(v.enModelo)}</b></div>
+    </div>` : ''}
+    ${v.herramientas.length || Object.values(v.preparar).some((ms) => ms >= 500) ? `<h4>Lo que más tarda</h4><ol class="vel-top">
+      ${Object.entries(v.preparar).filter(([, ms]) => ms >= 500).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, ms]) => `<li>${esc(nombre(k))} <small>${seg(ms)} por turno</small></li>`).join('')}
+      ${v.herramientas.map((h) => `<li><code>${esc(h.herramienta)}</code> <small>${seg(h.msMediana)} × ${h.veces}</small></li>`).join('')}
+    </ol>` : ''}
+    ${r.porDia.length ? `<table class="rev-tabla"><thead><tr><th>Día</th><th>Turnos</th><th>👍</th><th>👎</th><th>⚠</th><th>Mediana</th><th title="El 10 % más lento">p90</th><th title="Más de 30 s">Lentos</th><th title="Antes de que el modelo arranque">Espera</th><th title="Qué parte del turno trabajó el modelo">Modelo</th><th title="Tokens que se mandan al modelo en un turno (todas sus vueltas) y, entre paréntesis, el contexto fijo">Tokens</th></tr></thead><tbody>
+      ${[...r.porDia].reverse().map((d) => `<tr><td>${esc(d.fecha)}</td><td>${d.turnos}</td><td>${d.aciertos}</td><td>${d.desvios}</td><td>${d.errores}</td><td class="${tono(d.msMediana)}">${seg(d.msMediana)}</td><td class="${tono(d.msP90)}">${seg(d.msP90)}</td><td>${d.lentos || '—'}</td><td>${seg(d.antesMediana)}</td><td>${pct(d.enModelo)}</td><td>${d.tokensMediana != null ? `${ks(d.tokensMediana)}${d.contextoMediana != null ? ` (${ks(d.contextoMediana)})` : ''}` : '—'}</td></tr>`).join('')}</tbody></table>` : '<p class="tenue">Todavía no hay turnos medidos.</p>'}
     ${r.porTipo.length ? `<p class="chico tenue">Por tipo: ${r.porTipo.map((t) => `${esc(t.tipo)} ${t.n} (${seg(t.msMediana)})`).join(' · ')}</p>` : ''}
-    ${r.causas.length ? `<h4>Lo que más se repite</h4><ul class="rev-notas">${r.causas.map((c) => `<li>${c.tipo === 'error' ? '⚠' : '👎'} ×${c.veces} · ${esc(c.causa)}</li>`).join('')}</ul><p class="chico tenue">Los errores, con su huella y el botón a La Fragua, están en La Fragua → Errores.</p>` : ''}
-    ${r.ultimos.length ? `<details><summary class="tenue">Cada turno</summary><table class="rev-tabla"><thead><tr><th>Cuándo</th><th>Tipo</th><th>Tardó</th><th>Herramientas</th><th>Resultado</th></tr></thead><tbody>
-      ${r.ultimos.map((t) => `<tr><td>${hora(t.en)}</td><td>${esc(t.tipo)}</td><td>${seg(t.ms)}</td><td class="chico">${t.herramientas.map(esc).join(', ') || '—'}</td><td>${t.resultado ? `<span class="estado-chip ${RESULTADO[t.resultado][1]}">${RESULTADO[t.resultado][0]}</span>` : '<span class="tenue">—</span>'}${t.causa ? `<br><small class="tenue">${esc(t.causa)}</small>` : ''}</td></tr>`).join('')}</tbody></table></details>` : ''}
+    ${r.causas.length ? `<h4>Lo que más se repite</h4><ul class="rev-notas">${r.causas.map((c) => `<li>${c.tipo === 'error' ? '⚠' : '👎'} ×${c.veces} · ${esc(c.causa)}</li>`).join('')}</ul>` : ''}
+    ${r.ultimos.length ? `<details open><summary class="tenue">Cada turno</summary><div class="rev-desliza"><table class="rev-tabla"><thead><tr><th>Cuándo</th><th>Tipo</th><th>Tardó</th><th title="Antes de que el modelo arranque">Espera</th><th>Modelo</th><th>Herram.</th><th>Vueltas</th><th>Tokens</th><th>Lo más lento</th><th>Herramientas</th><th>Resultado</th></tr></thead><tbody>
+      ${r.ultimos.map((t) => `<tr><td class="nw">${hora(t.en)}</td><td>${esc(t.tipo)}</td><td class="${tono(t.ms)}"><b>${seg(t.ms)}</b></td><td>${seg(t.antes_ms)}</td><td>${seg(t.modelo_ms)}</td><td>${t.herramientas_ms ? seg(t.herramientas_ms) : '—'}</td><td>${t.vueltas}</td><td>${ks(t.tokens)}</td><td class="chico nw">${t.lento ? `${esc(nombre(t.lento.que))} <span class="tenue">${seg(t.lento.ms)}</span>` : '—'}</td><td class="chico">${t.herramientas.map(esc).join(', ') || '—'}</td><td>${t.resultado ? `<span class="estado-chip ${RESULTADO[t.resultado][1]}">${RESULTADO[t.resultado][0]}</span>` : '<span class="tenue">—</span>'}${t.causa ? `<br><small class="tenue">${esc(t.causa)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
   </section>`
 }
 

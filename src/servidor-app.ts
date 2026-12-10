@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ATRIBUTO_MAX, ATRIBUTOS, CLASE_IDS, CLASES, PUNTOS_LIBRES } from './clases.ts'
 import { abrir, ajuste, fechaLocal, fijarAjuste, resolverRuta, type Db } from './db.ts'
-import { turnosVistos } from './registro-turnos.ts'
+import { turnosVistos, velocidadVista } from './registro-turnos.ts'
 import { migrarCien } from './migrar-cien.ts'
 import { leerJornada, progreso, semana } from './jornada.ts'
 import {
@@ -2591,7 +2591,7 @@ const servidor = http.createServer(async (req, res) => {
   }
   // Qué versión de la pantalla sirve (pública: para saber si un deploy llegó, sin datos de nadie).
   // vias: qué integraciones tiene cargadas este servidor (solo sí/no, nunca el valor): para saber si una variable nueva de NaN llegó.
-  if (url.pathname === '/version') return void res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ web: VERSION_WEB, commit: process.env.MASTRO_COMMIT ?? null, arranco: ARRANCO, caliente, activo: fondoActivo, vias: { gemini: !!process.env.GEMINI_API_KEY?.trim(), fragua: !!process.env.GITHUB_FRAGUA_TOKEN?.trim(), supadata: !!process.env.SUPADATA_API_KEY?.trim() }, bloqueos: bloqueos.slice(url.searchParams.has('todos') ? 0 : -8), trabas: trabasVistas.slice(url.searchParams.has('todos') ? 0 : -8), turnos: turnosVistos(db) }))
+  if (url.pathname === '/version') return void res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ web: VERSION_WEB, commit: process.env.MASTRO_COMMIT ?? null, arranco: ARRANCO, caliente, activo: fondoActivo, vias: { gemini: !!process.env.GEMINI_API_KEY?.trim(), fragua: !!process.env.GITHUB_FRAGUA_TOKEN?.trim(), supadata: !!process.env.SUPADATA_API_KEY?.trim() }, bloqueos: bloqueos.slice(url.searchParams.has('todos') ? 0 : -8), trabas: trabasVistas.slice(url.searchParams.has('todos') ? 0 : -8), turnos: turnosVistos(db), velocidad: velocidadVista(db) }))
   if (!autorizado(req) && !['/manifest.webmanifest', '/icono.svg'].includes(url.pathname)) {
     if (url.pathname.startsWith('/api/')) return void res.writeHead(401, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: 'Falta la clave' }))
     return void res.writeHead(303, { location: '/entrar' }).end()
