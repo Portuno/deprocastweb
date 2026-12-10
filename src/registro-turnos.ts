@@ -6,7 +6,7 @@
  *
  * Marcar desde el chat: escribir «error» (o «error: no era eso») marca la respuesta anterior como desvío, con su causa.
  */
-import { fechaLocal, type Db } from './db.ts'
+import { fechaLocal, json, type Db } from './db.ts'
 
 export type Resultado = 'acierto' | 'desvio' | 'error' | null
 type Fila = { id: number; conversacion_id: number; tipo: string; total_ms: number; vueltas: number; en: number; desde_id: number | null; hasta_id: number | null; tokens: number | null; contexto: number | null }
@@ -74,4 +74,15 @@ export function marcarErrorDesdeElChat(db: Db, cid: number, texto: string, ahora
   db.prepare(`INSERT INTO devoluciones (superficie, ref, valor, nota, en) VALUES ('chat', ?, -1, ?, ?)
     ON CONFLICT(superficie, ref) DO UPDATE SET valor = -1, nota = excluded.nota, en = excluded.en`).run(String(ultima.id), causa, ahora)
   return `📌 Anotado: la respuesta anterior fue un error${m[1] ? ` («${causa}»)` : ''}. Queda en Revisión → Turnos, con su causa.`
+}
+
+/**
+ * Los últimos turnos del chat por etapa (para /version, como las trabas): cuánto tardó cada uno y en qué se fue el
+ * tiempo (historial, archivo, prompt, primera respuesta del modelo). Solo números: ni el texto ni de quién.
+ */
+export function turnosVistos(d: Db, n = 8) {
+  try {
+    return (d.prepare('SELECT en, tipo, total_ms, etapas, vueltas, tokens FROM chat_tiempos ORDER BY id DESC LIMIT ?').all(n) as { en: number; tipo: string; total_ms: number; etapas: string | null; vueltas: number; tokens: number | null }[])
+      .reverse().map((t) => ({ en: new Date(t.en).toISOString(), tipo: t.tipo, ms: t.total_ms, vueltas: t.vueltas, tokens: t.tokens, etapas: json<Record<string, number>>(t.etapas, {}) }))
+  } catch { return [] }
 }

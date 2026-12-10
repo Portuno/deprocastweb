@@ -596,3 +596,17 @@ test('#415: un artefacto en el título va a su módulo (no a la web, ni a la for
   assert.ok(!propuestasParaForjar(db, 10).some((p) => p.id === dudosa.propuesta))
   assert.deepEqual(fm.modulosMencionados('Slop Curator y Chwit'), ['chwit', 'slopornot'])
 })
+
+// ─── /version con los turnos por etapa ─────────
+
+test('/version: los últimos turnos del chat por etapa, solo números (ni texto ni conversación)', async () => {
+  const db = abrir(':memory:')
+  const { turnosVistos } = await import('../src/registro-turnos.ts')
+  const ins = db.prepare('INSERT INTO chat_tiempos (conversacion_id, tipo, total_ms, etapas, vueltas, en, tokens) VALUES (?, ?, ?, ?, ?, ?, ?)')
+  for (let i = 0; i < 10; i++) ins.run(7, 'completo', 1000 + i, JSON.stringify({ historial: 40, archivo: 900 + i, primera: 3000 }), 1, Date.UTC(2026, 11, 10, 8, i), 5000)
+  const t = turnosVistos(db)
+  assert.equal(t.length, 8)
+  assert.equal(t.at(-1)!.ms, 1009, 'el último al final, como las trabas')
+  assert.equal(t.at(-1)!.etapas.archivo, 909)
+  assert.deepEqual(Object.keys(t[0]).sort(), ['en', 'etapas', 'ms', 'tipo', 'tokens', 'vueltas'])
+})
