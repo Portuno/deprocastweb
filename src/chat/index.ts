@@ -788,11 +788,12 @@ async function turno(db: Db, cid: number, c: Conversacion, texto: string, o: Opc
     // Fragua #303: sin archivo para lo del presente; con un tope de espera para lo demás (si tarda, se contesta sin él).
     const necesidad = conMastro && tipo === 'completo' ? necesidadDeArchivo(comoTexto(texto)) : 'no'
     const tArch = Date.now()
-    const vacio = { texto: '', vec: null as Float32Array | null }
+    const vacio = { texto: '', vec: null as Float32Array | null, tiempos: {} as Record<string, number> }
     // Fragua #342: se busca con el tema de la charla (un «¿y eso?» solo, por parecido de palabras, trae cualquier cosa).
     const buscando = necesidad === 'no' ? null : archivoRelevante(db, temaDelTurno(db, cid, comoTexto(texto))).catch(() => vacio)
     let llegoArchivo = false
-    buscando?.then(() => { llegoArchivo = true; etapas.archivo = Date.now() - tArch }, () => {})
+    // Cada paso de la búsqueda (vector, busqueda, quantomos, rerank) queda como «arch_<paso>», aunque llegue después del tope.
+    buscando?.then((r) => { llegoArchivo = true; etapas.archivo = Date.now() - tArch; for (const [k, v] of Object.entries(r.tiempos ?? {})) etapas[`arch_${k}`] = v }, () => {})
     const archivoP: Promise<{ texto: string; vec: Float32Array | null }> = !buscando ? Promise.resolve(vacio)
       : Promise.race([buscando, new Promise<typeof vacio>((ok) => {
         const reloj = setTimeout(() => { if (!llegoArchivo) etapas.archivoCortado = Date.now() - tArch; ok(vacio) }, ESPERA_ARCHIVO[necesidad])

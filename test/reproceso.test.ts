@@ -174,6 +174,22 @@ test('el chat trae solo lo relevante de su archivo, con ids para citar (y un mod
   assert.equal((await archivoRelevante(db, 'hola')).texto, '', 'un saludo no busca nada')
 })
 
+test('si el modelo que reordena no contesta en 3 s, el chat no lo espera: quedan los de mejor puntaje, y cada paso queda medido', async () => {
+  juguete()
+  const db = abrir(':memory:')
+  const ids = Array.from({ length: 9 }, (_, i) => insertar(db, { fuente: 'operador', titulo: `Viaje ${i}`, nivel: 'propia', origenId: `v:${i}`, contenido: `Notas del viaje a Valencia, parte ${i}.` })!)
+  await pasajesDe(db, ids)
+  _probarReordenar(() => new Promise(() => {}))
+  try {
+    const t0 = Date.now()
+    const a = await archivoRelevante(db, '¿cuándo sale el vuelo?')
+    assert.ok(Date.now() - t0 < 6000, 'no se queda esperando al modelo')
+    assert.equal(a.texto.split('\n').filter((l) => l.startsWith('- [#')).length, 6, 'los 6 de mejor puntaje')
+    assert.equal(a.tiempos.rerankCortado, 1)
+    for (const k of ['vector', 'busqueda', 'quantomos', 'rerank']) assert.equal(typeof a.tiempos[k], 'number', k)
+  } finally { _probarReordenar(async (_db, _m, cs) => cs.map((c) => c.clave)) }
+})
+
 test('procesar no espera a lo importado: lo ayuda a destilar (si sus medios ya están) y sigue con los pasajes', async () => {
   juguete()
   const db = abrir(':memory:')

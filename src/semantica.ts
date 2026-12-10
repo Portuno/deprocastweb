@@ -427,30 +427,44 @@ export function _probarReordenar(f: typeof reordenar) {
  * Lo que su archivo dice de lo que acaba de escribir: los pasajes y quántomos sellados más cercanos (híbrido), y si hay
  * más de los que entran, un modelo chico elige los que sirven. Vuelve como bloque para el prompt, con ids para citar.
  */
-export async function archivoRelevante(db: Db, mensaje: string, o: { max?: number } = {}): Promise<{ texto: string; vec: Float32Array | null }> {
+/** Lo más que se espera al modelo que reordena (10/12/2026: sin tope, la búsqueda en el archivo tardaba de 6 a 35 s por turno). */
+const TOPE_REORDENAR = 3000
+
+export async function archivoRelevante(db: Db, mensaje: string, o: { max?: number } = {}): Promise<{ texto: string; vec: Float32Array | null; tiempos: Record<string, number> }> {
   const max = o.max ?? 6
   const limpio = mensaje.replace(/\[imagen:[^\]]*\]/g, '').trim()
-  if (limpio.length < 12 || !disponible()) return { texto: '', vec: null }
+  // Cuánto tardó cada paso (va a las etapas del turno y se ve en /version): para saber cuál demora sin adivinar.
+  const tiempos: Record<string, number> = {}
+  const medir = async <T>(k: string, p: Promise<T>): Promise<T> => { const t = Date.now(); try { return await p } finally { tiempos[k] = Date.now() - t } }
+  if (limpio.length < 12 || !disponible()) return { texto: '', vec: null, tiempos }
   let vec: Float32Array | null = null
-  try { vec = await vectorDe(db, limpio) } catch { return { texto: '', vec: null } }
-  const piezas = (await buscarHibrido(db, limpio, 14).catch(() => [] as PiezaHallada[])).filter((p) => p.por?.includes('sentido') || p.nivel !== 'generada')
-  // Los quántomos por el caché int8 que se llena de a tandas (Fragua #418): antes se leían todos los vectores de la tabla
-  // en cada turno, sin ceder, y era lo que más trababa el chat.
-  const qs = vec ? (await (await import('./quantomos.ts')).cercanosAVector(db, aDimsP(vec), 6)).filter((x) => x.sim > 0.45) : []
+  try { vec = await medir('vector', vectorDe(db, limpio)) } catch { return { texto: '', vec: null, tiempos } }
+  // La búsqueda y los quántomos no dependen uno del otro: a la vez. Los quántomos van por el caché int8 que se llena de
+  // a tandas (Fragua #418): antes se leían todos los vectores de la tabla en cada turno, sin ceder.
+  const [halladas, qs] = await Promise.all([
+    medir('busqueda', buscarHibrido(db, limpio, 14).catch(() => [] as PiezaHallada[])),
+    medir('quantomos', vec ? import('./quantomos.ts').then((m) => m.cercanosAVector(db, aDimsP(vec!), 6)).then((xs) => xs.filter((x) => x.sim > 0.45)).catch(() => []) : Promise.resolve([])),
+  ])
+  const piezas = halladas.filter((p) => p.por?.includes('sentido') || p.nivel !== 'generada')
   const quantomos = qs.length ? db.prepare(`SELECT id, texto, peso, pieza_id FROM quantomos WHERE etapa = 'sellado' AND id IN (${qs.map(() => '?').join(',')})`).all(...qs.map((x) => x.id)) as { id: number; texto: string; peso: number | null; pieza_id: number | null }[] : []
   const candidatos = [
     ...piezas.map((p) => ({ clave: `p${p.id}`, texto: `«${p.titulo}»${p.fecha ? ` (${p.fecha.slice(0, 10)})` : ''}: ${p.fragmento ?? p.contenido.slice(0, 600)}`, linea: `- [#${p.id}] «${p.titulo}»${p.fecha ? ` · ${p.fecha.slice(0, 10)}` : ''} · ${p.nivel}: ${(p.fragmento ?? p.contenido).replace(/\s+/g, ' ').slice(0, 700)}` })),
     ...quantomos.map((q) => ({ clave: `q${q.id}`, texto: q.texto, linea: `- [#${q.pieza_id ?? '?'}] (quántomo sellado${q.peso ? `, peso ${q.peso}` : ''}) ${q.texto.slice(0, 400)}` })),
   ]
-  if (!candidatos.length) return { texto: '', vec }
+  if (!candidatos.length) return { texto: '', vec, tiempos }
   let elegidos = candidatos.slice(0, max)
   if (candidatos.length > max && ajuste(db, 'reproceso_rerank') !== '0') {
+    // Con tope: si el modelo no contesta a tiempo, quedan los de mejor puntaje (el chat no lo espera).
+    let reloj: ReturnType<typeof setTimeout> | undefined
+    const tarde = new Promise<null>((ok) => { reloj = setTimeout(() => ok(null), TOPE_REORDENAR); reloj.unref?.() })
     try {
-      const claves = await reordenar(db, limpio, candidatos)
-      const porClave = new Map(candidatos.map((c) => [c.clave, c]))
-      elegidos = claves.map((k) => porClave.get(k)).filter((c): c is (typeof candidatos)[number] => !!c).slice(0, max)
-    } catch { /* sin modelo: quedan los de mejor puntaje */ }
+      const claves = await medir('rerank', Promise.race([reordenar(db, limpio, candidatos), tarde]))
+      if (claves) {
+        const porClave = new Map(candidatos.map((c) => [c.clave, c]))
+        elegidos = claves.map((k) => porClave.get(k)).filter((c): c is (typeof candidatos)[number] => !!c).slice(0, max)
+      } else tiempos.rerankCortado = 1
+    } catch { /* sin modelo: quedan los de mejor puntaje */ } finally { clearTimeout(reloj) }
   }
-  if (!elegidos.length) return { texto: '', vec }
-  return { texto: `Lo que su archivo dice de esto (lo encontré sin que lo pidas; citalo con su [#id] si lo usás, y si no alcanza, buscá más):\n${elegidos.map((c) => c.linea).join('\n')}`, vec }
+  if (!elegidos.length) return { texto: '', vec, tiempos }
+  return { texto: `Lo que su archivo dice de esto (lo encontré sin que lo pidas; citalo con su [#id] si lo usás, y si no alcanza, buscá más):\n${elegidos.map((c) => c.linea).join('\n')}`, vec, tiempos }
 }
