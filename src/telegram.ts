@@ -175,6 +175,8 @@ export const conCanal = <T>(c: Canal, f: () => Promise<T>): Promise<T> => canalA
 const otroCanal = () => canalActual.getStore() ?? null
 /** Marca que el turno vino por Telegram (para mandarle archivos por el mismo canal). */
 const turnoTelegram = new AsyncLocalStorage<true>()
+/** Por dónde llegó el turno (Fragua #415): WhatsApp o Telegram, o null si vino de la pantalla (web o el teléfono). */
+export const superficieDelTurno = (): string | null => otroCanal()?.nombre ?? (turnoTelegram.getStore() ? 'Telegram' : null)
 /**
  * Un archivo (un PDF que armó, por ejemplo) por el canal del turno: WhatsApp o Telegram. Devuelve por dónde salió, o
  * null si el turno vino de la pantalla (ahí lo ve como archivo en el chat).

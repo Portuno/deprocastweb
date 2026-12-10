@@ -1702,6 +1702,13 @@ export const HERRAMIENTAS: Herramienta[] = [
     resumen: (a) => `leyó la bitácora de desarrollo${a.buscar ? ` («${a.buscar}»)` : ''}`,
   },
   {
+    nombre: 'cambiar_modulo_propuesta', familia: 'accion',
+    descripcion: 'Cambia a qué módulo va una propuesta de La Fragua (queda registrado el anterior): deprocastweb, mastropiero, academia, deprocastmobile, deprocastrust, o un artefacto con repo propio (slopornot, chwit, morpheon, corruptopolis, terreta). Para cuando él dice que una mejora es de otro proyecto.',
+    parametros: S({ propuesta: int('id de la propuesta'), modulo: str('El módulo') }, ['propuesta', 'modulo']),
+    ejecutar: async (a, { db }) => (await import('../fragua-modulos.ts')).cambiarModulo(db, a.propuesta, String(a.modulo ?? '').toLowerCase(), 'chat'),
+    resumen: (a) => `pasó la propuesta #${a.propuesta} a ${a.modulo}`,
+  },
+  {
     nombre: 'proponer_mejora', familia: 'accion',
     descripcion: 'Registra una propuesta de mejora a la plataforma (código, diseño, reglas). Queda abierta para que el operador la acepte o la descarte; no se aplica sola. Va a una de tres secciones (destino): web (el servidor y la pantalla web), movil (la app del teléfono, su propio repo: no se forja acá) o mastropiero (vos: cómo pensás, hablás y decidís; tu prompt, voz, memoria, contexto, herramientas, modelos). Si ya hay una abierta con la misma causa, lo nuevo se suma a esa (y te lo dice) en vez de abrir otra; con aparte=true se abre igual.',
     parametros: S({ titulo: str('Título corto'), detalle: str('Qué cambiar, por qué y cómo, concreto'), area: str('Una de las seis: corpus (ingesta, fuentes, quántomos, Drive, conectores) | grafo (aristas, conceptos, fichas) | chat (Mastropiero, voz, captura, guardias) | liga (agentes, arquetipos, motores, economía, reproceso) | pantalla (app, escritorio, diseño, notificaciones, redes) | vida (plan, runs, salud, plata, personas, línea, reservas)', { enum: ['corpus', 'grafo', 'chat', 'liga', 'pantalla', 'vida'] }), prioridad: str('alta | media | baja', { enum: ['alta', 'media', 'baja'] }), destino: str('web | movil | mastropiero; vacío: lo dice el texto', { enum: ['web', 'movil', 'mastropiero'] }), aparte: { type: 'boolean', description: 'true: abrirla aparte aunque haya una con la misma causa' }, forjar: bool('true: si es concreta y se puede probar, forjarla ya (avisa al terminar con ✓ Aplicar / ✕ Descartar)') }, ['titulo', 'detalle']),
@@ -1720,9 +1727,18 @@ ${a.detalle ?? ''}`)
       // Su sección (2/12/2026): la que dijo, o la de su texto. Se guarda, así no cambia si después se edita el texto.
       const destino = (await import('../fragua-destinos.ts')).destinoDe(a.destino, area, `${a.titulo ?? ''}
 ${a.detalle ?? ''}`)
-      const r = db.prepare(`INSERT INTO propuestas (titulo, detalle, area, destino, prioridad, estado, conversacion_id, creada_en) VALUES (?, ?, ?, ?, ?, 'abierta', ?, ?)`)
-        .run(a.titulo, a.detalle, area, destino, a.prioridad ?? 'media', conversacionId, Date.now())
+      // Fragua #415: de dónde vino (el canal del turno) y a qué módulo va: si su título nombra un artefacto con repo propio,
+      // queda ahí (no en la web); si solo lo nombra el detalle, se pregunta en vez de archivarla callado.
+      const superficie = (await import('../telegram.ts')).superficieDelTurno() ?? 'pantalla'
+      const fm = await import('../fragua-modulos.ts')
+      const fila = { destino, area, titulo: a.titulo, detalle: a.detalle }
+      const mod = fm.moduloDeFila(fila)
+      const r = db.prepare(`INSERT INTO propuestas (titulo, detalle, area, destino, modulo, prioridad, estado, conversacion_id, origen, superficie, creada_en) VALUES (?, ?, ?, ?, ?, ?, 'abierta', ?, 'chat', ?, ?)`)
+        .run(a.titulo, a.detalle, area, destino, fm.porQueNoSeForjaModulo(db, mod) ? mod : null, a.prioridad ?? 'media', conversacionId, superficie, Date.now())
       const propuesta = Number(r.lastInsertRowid)
+      const otroRepo = fm.porQueNoSeForjaModulo(db, mod)
+      const pregunta = fm.preguntaDeModulo(fila)
+      if (otroRepo || pregunta) return { propuesta, estado: 'abierta', destino, modulo: fm.nombreDeModulo(mod), forjando: false, ...(otroRepo ? { porque: otroRepo } : {}), ...(pregunta ? { pregunta } : {}) }
       // Fragua #351: sugerida en el chat y concreta → se forja en el acto; el aviso llega con los botones.
       if (a.forjar) {
         const fc = await import('../fragua-chat.ts')
@@ -3450,7 +3466,7 @@ ${a.detalle ?? ''}`)
 export const NUCLEO = [
   'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_superficies', 'ver_dia', 'ver_agenda', 'ver_linea', 'archivar_evento', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
   'corregir_memoria', 'listar_entidades', 'ver_entidad', 'ver_misiones', 'crear_mision', 'actualizar_mision', 'anotar_side_quest', 'ver_run', 'traer_banda', 'preparar_run',
-  'marcar_mision', 'descartar_tarea_plan', 'mover_tarea_plan', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'silenciar_aviso', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
+  'marcar_mision', 'descartar_tarea_plan', 'mover_tarea_plan', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'cambiar_modulo_propuesta', 'silenciar_aviso', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
 ]
 export const GRUPOS: Record<string, string[]> = {
   liga: ['ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],

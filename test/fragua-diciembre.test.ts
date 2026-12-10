@@ -568,3 +568,31 @@ test('#417: listar una carpeta (paginada), crear carpetas anidadas, copiar, y mo
     if (env.s === undefined) delete process.env.GOOGLE_OAUTH_SECRETO; else process.env.GOOGLE_OAUTH_SECRETO = env.s
   }
 })
+
+// ─── #415: los artefactos son destino propio ─────────
+
+test('#415: un artefacto en el título va a su módulo (no a la web, ni a la forja de la noche); si solo lo nombra el detalle, se pregunta; queda la superficie', async () => {
+  const db = abrir(':memory:')
+  const { HERRAMIENTAS } = await import('../src/chat/herramientas.ts')
+  const { conCanal } = await import('../src/telegram.ts')
+  const fm = await import('../src/fragua-modulos.ts')
+  const { propuestasParaForjar } = await import('../src/fragua.ts')
+  const proponer = (a: any) => HERRAMIENTAS.find((h) => h.nombre === 'proponer_mejora')!.ejecutar({ area: 'pantalla', prioridad: 'media', aparte: true, ...a }, { db, conversacionId: null } as any) as Promise<any>
+  const slop = await conCanal({ nombre: 'WhatsApp', decir: async () => null, bajar: async () => ({ datos: Buffer.alloc(0), nombre: '' }) }, () =>
+    proponer({ titulo: 'Slop or Not: mazo para la app móvil', detalle: 'Que el mazo cargue las cartas nuevas.' }))
+  assert.equal(slop.forjando, false)
+  assert.match(slop.porque, /Slop or Not.*Grok/)
+  const fila = db.prepare('SELECT modulo, superficie, origen FROM propuestas WHERE id = ?').get(slop.propuesta) as any
+  assert.deepEqual({ ...fila }, { modulo: 'slopornot', superficie: 'WhatsApp', origen: 'chat' })
+  const dudosa = await proponer({ titulo: 'Que el botón de compartir funcione', detalle: 'Lo vi en Morpheon al mandar un sueño.' })
+  assert.match(dudosa.pregunta, /Morpheon/)
+  assert.equal((db.prepare('SELECT superficie FROM propuestas WHERE id = ?').get(dudosa.propuesta) as any).superficie, 'pantalla')
+  const web = await proponer({ titulo: 'Ordenar la lista de gastos por fecha', detalle: 'En la pantalla de Gasto.' })
+  assert.equal(web.pregunta, undefined)
+  const noche = propuestasParaForjar(db, 10).map((p) => p.id)
+  assert.ok(!noche.includes(slop.propuesta), 'la del artefacto no entra a la forja de la noche')
+  assert.ok(noche.includes(web.propuesta))
+  fm.cambiarModulo(db, dudosa.propuesta, 'morpheon', 'chat')
+  assert.ok(!propuestasParaForjar(db, 10).some((p) => p.id === dudosa.propuesta))
+  assert.deepEqual(fm.modulosMencionados('Slop Curator y Chwit'), ['chwit', 'slopornot'])
+})

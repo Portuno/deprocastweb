@@ -25,5 +25,5 @@ test('Fragua #366: cada propuesta dice su módulo; los de otro repo no se forjan
   assert.throws(() => cambiarModulo(db, a, 'cualquiera', 'a mano'), /El módulo/)
   const m = modulosConCuenta(db)
   assert.equal(m.find((x) => x.id === 'deprocastrust')!.abiertas, 1)
-  assert.equal(m.length, 8)
+  assert.equal(m.length, 10) // + Slop or Not y Morpheon (Fragua #415)
 })

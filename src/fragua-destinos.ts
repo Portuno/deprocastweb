@@ -110,7 +110,7 @@ export async function proponerAMano(db: Db, b: { titulo?: unknown; detalle?: unk
   const { areaOPorOrigen } = await import('./fragua-areas.ts')
   const area = areaOPorOrigen(null, `${titulo}\n${detalle}`, destino === 'mastropiero' ? 'chat' : 'pantalla')
   const prioridad = ['alta', 'media', 'baja'].includes(String(b.prioridad)) ? String(b.prioridad) : 'media'
-  const r = db.prepare(`INSERT INTO propuestas (titulo, detalle, area, destino, prioridad, estado, origen, creada_en) VALUES (?, ?, ?, ?, ?, 'abierta', 'mano', ?)`).run(titulo, detalle, area, destino, prioridad, ahora)
+  const r = db.prepare(`INSERT INTO propuestas (titulo, detalle, area, destino, prioridad, estado, origen, superficie, creada_en) VALUES (?, ?, ?, ?, ?, 'abierta', 'mano', 'web', ?)`).run(titulo, detalle, area, destino, prioridad, ahora)
   return { id: Number(r.lastInsertRowid), destino, area }
 }
 

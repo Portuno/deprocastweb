@@ -13,15 +13,22 @@ import type { Db } from './db.ts'
 import { ajuste, json } from './db.ts'
 import { destinoDeFila, repoMovil, repoWeb, type DestinoId } from './fragua-destinos.ts'
 
+/**
+ * quien: quién lo construye hoy (10/12/2026): la web y Mastropiero, Claude; la desktop y Rust, Cursor; los artefactos
+ * (apps aparte, con repo propio y conectadas a Deprocast: Slop or Not, Morpheon, el móvil), Grok. Es para el aviso, no
+ * un candado. artefacto: una app aparte (Fragua #415): es destino por sí misma, no una subcarpeta de la web.
+ */
 export const MODULOS = [
-  { id: 'deprocastweb', nombre: 'Deprocast web', aqui: true },
-  { id: 'deprocastmobile', nombre: 'Deprocast móvil', aqui: false },
-  { id: 'deprocastrust', nombre: 'Deprocast Rust', aqui: false },
-  { id: 'mastropiero', nombre: 'Mastropiero + Panteón', aqui: true },
-  { id: 'academia', nombre: 'Academia', aqui: true },
-  { id: 'chwit', nombre: 'Chwit', aqui: false },
-  { id: 'corruptopolis', nombre: 'Corruptópolis', aqui: false },
-  { id: 'terreta', nombre: 'Terreta Hub', aqui: false },
+  { id: 'deprocastweb', nombre: 'Deprocast web', aqui: true, quien: 'Claude', artefacto: false },
+  { id: 'deprocastmobile', nombre: 'Deprocast móvil', aqui: false, quien: 'Grok', artefacto: false },
+  { id: 'deprocastrust', nombre: 'Deprocast Rust', aqui: false, quien: 'Cursor', artefacto: false },
+  { id: 'mastropiero', nombre: 'Mastropiero + Panteón', aqui: true, quien: 'Claude', artefacto: false },
+  { id: 'academia', nombre: 'Academia', aqui: true, quien: 'Claude', artefacto: false },
+  { id: 'chwit', nombre: 'Chwit', aqui: false, quien: 'Grok', artefacto: true },
+  { id: 'slopornot', nombre: 'Slop or Not (Slop Curator)', aqui: false, quien: 'Grok', artefacto: true },
+  { id: 'morpheon', nombre: 'Morpheon', aqui: false, quien: 'Grok', artefacto: true },
+  { id: 'corruptopolis', nombre: 'Corruptópolis', aqui: false, quien: 'Claude', artefacto: true },
+  { id: 'terreta', nombre: 'Terreta Hub', aqui: false, quien: 'Grok', artefacto: true },
 ] as const
 export type ModuloId = (typeof MODULOS)[number]['id']
 export const esModulo = (x: unknown): x is ModuloId => MODULOS.some((m) => m.id === x)
@@ -30,6 +37,8 @@ const modulo = (id: ModuloId) => MODULOS.find((m) => m.id === id)!
 /** Lo que el título dice del módulo (solo el título: el detalle nombra proyectos al pasar). */
 const POR_TITULO: [RegExp, ModuloId][] = [
   [/\bchwit\b/i, 'chwit'],
+  [/\bslop\s*(or\s*not|curator|stop)\b|\bdeproslop\b/i, 'slopornot'],
+  [/\bmorpheon\b/i, 'morpheon'],
   [/\bcorrupt[oó]polis\b/i, 'corruptopolis'],
   [/\bterreta\s*hub\b/i, 'terreta'],
   [/\b(rust|deprocastrust|versi[oó]n nativa)\b/i, 'deprocastrust'],
@@ -55,15 +64,41 @@ export function repoDeModulo(db: Db | null, id: ModuloId): string {
   const env = process.env[`MASTRO_REPO_${id.toUpperCase()}`]?.trim()
   if (env) return env
   const conf = db ? json<Record<string, string>>(ajuste(db, 'fragua_repos'), {}) ?? {} : {}
-  return String(conf[id] ?? '').trim()
+  if (conf[id]) return String(conf[id]).trim()
+  // Los que se sabe dónde viven (sus remotos, 10/12/2026), del mismo dueño que la web.
+  const dueno = repoWeb().split('/')[0]
+  const conocido: Partial<Record<ModuloId, string>> = { slopornot: 'Deproslop', chwit: 'chwit' }
+  return dueno && conocido[id] ? `${dueno}/${conocido[id]}` : ''
 }
+
+/**
+ * Los artefactos y proyectos con repo propio que nombra un texto (título y detalle). Si el título no decidió y el
+ * detalle nombra alguno, no se archiva en la web en silencio: se pregunta (Fragua #415).
+ */
+export function modulosMencionados(texto: string): ModuloId[] {
+  const out = new Set<ModuloId>()
+  for (const [re, m] of POR_TITULO) if (re.test(texto) && !modulo(m).aqui) out.add(m)
+  return [...out]
+}
+
+/** La pregunta para cuando la propuesta cayó en un módulo de acá pero su texto nombra otro con repo propio, o null. */
+export function preguntaDeModulo(p: Fila): string | null {
+  const m = moduloDeFila(p)
+  if (!modulo(m).aqui) return null
+  const otros = modulosMencionados(`${p.titulo ?? ''}\n${p.detalle ?? ''}`)
+  if (!otros.length) return null
+  return `Quedó en ${modulo(m).nombre}, pero nombra ${otros.map((o) => modulo(o).nombre).join(' y ')}: ¿va ${otros.length === 1 ? 'ahí' : 'a alguno de esos'}? Si es así, cambiá su módulo.`
+}
+
+export const quienConstruye = (id: ModuloId) => modulo(id).quien
+export const nombreDeModulo = (id: ModuloId) => modulo(id).nombre
 
 /** Por qué un módulo no se forja acá (vive en otro repo), o null. */
 export function porQueNoSeForjaModulo(db: Db | null, id: ModuloId): string | null {
   const m = modulo(id)
   if (m.aqui) return null
   const repo = repoDeModulo(db, id)
-  return `${m.nombre} vive en su propio repo${repo ? ` (${repo})` : ''}: no se forja acá. Copiala para Claude Code; cuando el commit diga «Fragua #N», se cierra sola.`
+  return `${m.nombre} vive en su propio repo${repo ? ` (${repo})` : ''} y lo construye ${m.quien}: no se forja acá. Pasásela a ${m.quien}; cuando un commit de ese repo diga «Fragua #N», se cierra sola.`
 }
 
 /** Cambia el módulo dejando registro del anterior (en propuestas_areas, con «modulo:» delante). */

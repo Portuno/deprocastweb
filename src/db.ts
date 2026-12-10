@@ -2575,6 +2575,7 @@ const COLUMNAS_NUEVAS: Record<string, [string, string][]> = {
     ['cubierta_por', 'INTEGER'], // Fragua #208: la propuesta del grupo cuya forja la resolvió
     ['clave', 'TEXT'], //           Fragua #212: bloqueo:<paso>, para sumar en vez de repetir
     ['evidencia', 'TEXT'], //       Fragua #212: las horas con bloqueos, para decir si mejoró o empeoró
+    ['superficie', 'TEXT'], //      Fragua #415: por dónde llegó (WhatsApp, Telegram, pantalla, web), para ver qué superficie genera qué
     ['en_cola', 'INTEGER'], //      Fragua #215: esperando que vuelva el token para forjarse sola
     ['destino', 'TEXT'], //        web | movil | mastropiero (2/12/2026); vacío: el de su texto (fragua-destinos.ts)
   ],
