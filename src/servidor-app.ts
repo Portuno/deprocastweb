@@ -1465,8 +1465,9 @@ const rutas: [string, RegExp, Ruta][] = [
     if (token.vencido) throw new Error(`${token.aviso} ${tk.PASOS_RENOVAR}`)
     const cubre = Array.isArray(b.grupo) ? b.grupo.map(Number).filter(Boolean) : undefined
     // Al terminar, el aviso llega al chat y a sus canales con ✓ Aplicar / ✕ Descartar (Fragua #351).
-    ;(await import('./fragua-chat.ts')).forjarYAvisar(db, { propuestaId: b.propuestaId ? Number(b.propuestaId) : null, pedido: b.pedido || null, cubre })
-    return { empezada: true }
+    const fc = await import('./fragua-chat.ts')
+    const t = fc.forjarYAvisar(db, { propuestaId: b.propuestaId ? Number(b.propuestaId) : null, pedido: b.pedido || null, cubre })
+    return { empezada: !t.enCola, enCola: t.enCola, delante: t.delante, aviso: fc.avisoDeCola(t) }
   }],
   ['POST', /^\/api\/fragua\/(\d+)\/aplicar$/, async (_, [f]) => (await import('./fragua.ts')).aprobarForja(db, id(f))],
   ['POST', /^\/api\/fragua\/(\d+)\/revertir$/, async (_, [f]) => (await import('./fragua.ts')).revertirForja(db, id(f))],

@@ -432,7 +432,7 @@ export async function forjarPendientes(db: Db, o: Opciones & { limite?: number; 
   soloDelDueno()
   const forjas: Forja[] = []
   for (const p of propuestasParaForjar(db, o.limite ?? 3, { soloAutocritica: o.soloAutocritica })) {
-    const frenado = o.frenar?.() ?? null
+    const frenado = o.frenar?.() ?? (db.prepare(`SELECT 1 FROM fragua WHERE estado = 'haciendo'`).get() ? 'Hay una forja en curso (la pidió él): la noche no se le cruza' : null)
     if (frenado) return { forjas, frenado }
     forjas.push(await forjarMejora(db, { propuestaId: p.id }, o))
   }

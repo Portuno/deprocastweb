@@ -242,7 +242,7 @@ Revisá si sigue vigente en el código, implementala con tests y poné «Fragua 
     if (forjar) forjar.onclick = async () => {
       try {
         const r = await api('/fragua', { propuestaId: id })
-        toast(r.encolada ? `#${id} en cola<small>Se forja sola cuando vuelva el token.</small>` : 'A la fragua<small>Te aviso en Hoy cuando termine.</small>')
+        toast(r.encolada ? `#${id} en cola<small>Se forja sola cuando vuelva el token.</small>` : r.enCola ? `#${id} en cola<small>${r.delante === 1 ? 'Hay otra forja delante' : `Hay ${r.delante} delante`}: arranca sola.</small>` : 'A la fragua<small>Te aviso en Hoy cuando termine.</small>')
         refrescarFragua()
       } catch (e) { error(e) }
     }
@@ -283,7 +283,7 @@ Revisá si sigue vigente en el código, implementala con tests y poné «Fragua 
     const principal = Number(g.dataset.principal)
     const forjarG = $('[data-forjar-grupo]', g)
     if (forjarG) forjarG.onclick = async () => {
-      try { const r = await api('/fragua', { propuestaId: principal, grupo: ids }); toast(r.encolada ? 'En cola<small>Se forja sola cuando vuelva el token.</small>' : `El grupo a la fragua<small>Un arreglo para ${ids.length} propuestas.</small>`); refrescarFragua() } catch (e) { error(e) }
+      try { const r = await api('/fragua', { propuestaId: principal, grupo: ids }); toast(r.encolada ? 'En cola<small>Se forja sola cuando vuelva el token.</small>' : r.enCola ? 'En cola<small>Arranca sola cuando termine la que está.</small>' : `El grupo a la fragua<small>Un arreglo para ${ids.length} propuestas.</small>`); refrescarFragua() } catch (e) { error(e) }
     }
     $('[data-cubrir]', g).onclick = async () => {
       if (!(await confirmar(`¿Cerrar ${ids.length - 1} como cubiertas por #${principal}?`, { detalle: 'Queda el rastro de cuál las absorbió; se pueden reabrir.', si: 'Cubrir' }))) return

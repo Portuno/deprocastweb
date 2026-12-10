@@ -479,3 +479,40 @@ test('#418: la historia de los proyectos lee los destilados por la clave, sin or
   assert.match(texto, /INTEGER PRIMARY KEY|rowid/i)
   assert.doesNotMatch(texto, /TEMP B-TREE/i)
 })
+
+// ─── #419: pedir una forja con otra en curso la deja en cola ─────────
+
+test('#419: dos forjas pedidas a la vez no tiran «Ya hay algo en la fragua»: la segunda queda en cola y corre cuando se libera', async () => {
+  const db = abrir(':memory:')
+  const fc = await import('../src/fragua-chat.ts')
+  const corridas: number[] = []
+  let soltar!: () => void
+  const primera = new Promise<void>((ok) => { soltar = ok })
+  fc._probarTurnoFragua({
+    pausaMs: 5,
+    forjar: (async (d: any, p: { propuestaId?: number | null }) => {
+      const id = Number(d.prepare(`INSERT INTO fragua (propuesta_id, pedido, rama, estado, creada_en) VALUES (?, 'x', '', 'haciendo', ?)`).run(p.propuestaId, Date.now()).lastInsertRowid)
+      corridas.push(p.propuestaId!)
+      if (corridas.length === 1) await primera
+      d.prepare(`UPDATE fragua SET estado = 'fallo' WHERE id = ?`).run(id)
+      return { id, propuestaId: p.propuestaId, estado: 'fallo', archivos: [], resumen: null } as any
+    }) as any,
+  })
+  const errores: unknown[] = []
+  const log = console.error
+  console.error = (...a: unknown[]) => { errores.push(a) }
+  try {
+    const a = fc.forjarYAvisar(db, { propuestaId: 1 })
+    const b = fc.forjarYAvisar(db, { propuestaId: 2 })
+    assert.deepEqual(a, { enCola: false, delante: 0 })
+    assert.equal(b.enCola, true)
+    assert.equal(b.delante, 1)
+    assert.match(fc.avisoDeCola(b)!, /otra forja delante/)
+    await new Promise((ok) => setTimeout(ok, 30))
+    assert.deepEqual(corridas, [1], 'la segunda espera')
+    soltar()
+    for (let i = 0; i < 100 && corridas.length < 2; i++) await new Promise((ok) => setTimeout(ok, 10))
+    assert.deepEqual(corridas, [1, 2], 'y corre sola cuando se libera')
+    assert.ok(!errores.some((e) => /Ya hay algo en la fragua/.test(String(e))))
+  } finally { console.error = log; fc._probarTurnoFragua({ pausaMs: 5000, forjar: (await import('../src/fragua.ts')).forjarMejora }) }
+})

@@ -56,16 +56,52 @@ export function avisoDeForja(f: Forja): { texto: string; botones?: Botones } {
   }
 }
 
-/** Forja y avisa en el chat (y en sus canales, con botones) cuando termina. No espera: devuelve en el acto. */
-export function forjarYAvisar(db: Db, p: { propuestaId?: number | null; pedido?: string | null; cubre?: number[] }) {
-  void forjarMejora(db, p).then(async (f) => {
+// ─── el turno de la fragua (Fragua #419) ─────────────────────────────
+// Antes, pedir una forja con otra en curso tiraba «Ya hay algo en la fragua» (y ensuciaba el registro). Ahora espera su
+// turno: de a una y en el orden en que se pidieron; si la que está en curso la empezó otro camino (la noche, otra
+// pestaña), se espera a que se libere. Si una quedó colgada más de 3 horas, la espera se rinde y lo dice.
+let forjar = forjarMejora
+let pausa = 5000
+export function _probarTurnoFragua(o: { forjar?: typeof forjarMejora; pausaMs?: number }) {
+  if (o.forjar) forjar = o.forjar
+  if (o.pausaMs != null) pausa = o.pausaMs
+}
+let turno: Promise<unknown> = Promise.resolve()
+let esperando = 0
+const ocupada = (db: Db) => !!db.prepare(`SELECT 1 FROM fragua WHERE estado = 'haciendo'`).get()
+async function hastaQueSeLibere(db: Db) {
+  const tope = Date.now() + 3 * 3_600_000
+  while (ocupada(db)) {
+    if (Date.now() > tope) throw new Error('La forja en curso lleva más de 3 horas: esta quedó sin arrancar (pedila de nuevo cuando se libere).')
+    await new Promise((ok) => setTimeout(ok, pausa))
+  }
+}
+
+/** Cuántas forjas hay delante (la que corre y las que esperan turno). */
+export const forjasDelante = (db: Db) => esperando + (ocupada(db) ? 1 : 0)
+
+/**
+ * Forja y avisa en el chat (y en sus canales, con botones) cuando termina. No espera: devuelve en el acto, diciendo si
+ * arrancó o si quedó en cola detrás de otra (y cuántas tiene delante). Nunca tira «ya hay algo en la fragua».
+ */
+export function forjarYAvisar(db: Db, p: { propuestaId?: number | null; pedido?: string | null; cubre?: number[] }): { enCola: boolean; delante: number } {
+  const delante = forjasDelante(db)
+  esperando++
+  const corre = turno.then(() => hastaQueSeLibere(db)).finally(() => { esperando-- }).then(() => forjar(db, p))
+  turno = corre.catch(() => {})
+  void corre.then(async (f) => {
     const { mensajeDeMastropiero, conversacionHoy } = await import('./chat/index.ts')
     // Fragua #387: la misma propuesta que vuelve a fallar no se avisa otra vez (queda en La Fragua con su motivo).
     if (f.estado !== 'lista' && f.propuestaId && db.prepare(`SELECT 1 FROM fragua WHERE propuesta_id = ? AND id != ? AND estado IN ('fallo', 'rota')`).get(f.propuestaId, f.id)) return
     const a = avisoDeForja(f)
     mensajeDeMastropiero(db, conversacionHoy(db).id, a.texto, { botones: a.botones, clave: `forja:${f.id}:${f.estado}` })
   }).catch((e) => console.error('  fragua:', e instanceof Error ? e.message : e))
+  return { enCola: delante > 0, delante }
 }
+
+/** Lo que se le dice cuando la forja quedó en cola. */
+export const avisoDeCola = (r: { enCola: boolean; delante: number }) =>
+  r.enCola ? `Hay ${r.delante === 1 ? 'otra forja' : `${r.delante} forjas`} delante: esta quedó en cola y arranca sola cuando le toque; el aviso llega igual con ✓ Aplicar / ✕ Descartar.` : null
 
 /** Por qué no se puede forjar ahora mismo desde el chat (sin git ni token, o es del móvil), o null. */
 export async function porQueNoDesdeElChat(db: Db, propuestaId: number | null): Promise<string | null> {

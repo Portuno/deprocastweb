@@ -1700,8 +1700,8 @@ ${a.detalle ?? ''}`)
         const fc = await import('../fragua-chat.ts')
         const motivo = await fc.porQueNoDesdeElChat(db, propuesta)
         if (motivo) return { propuesta, estado: 'abierta', destino, forjando: false, porque: motivo }
-        fc.forjarYAvisar(db, { propuestaId: propuesta })
-        return { propuesta, estado: 'abierta', destino, forjando: true, aviso: 'Se está forjando; en unos minutos llega el aviso con ✓ Aplicar / ✕ Descartar.' }
+        const t = fc.forjarYAvisar(db, { propuestaId: propuesta })
+        return { propuesta, estado: 'abierta', destino, forjando: !t.enCola, enCola: t.enCola, aviso: fc.avisoDeCola(t) ?? 'Se está forjando; en unos minutos llega el aviso con ✓ Aplicar / ✕ Descartar.' }
       }
       return { propuesta, estado: 'abierta', destino }
     },
@@ -2719,8 +2719,8 @@ ${a.detalle ?? ''}`)
       const fc = await import('../fragua-chat.ts')
       const motivo = await fc.porQueNoDesdeElChat(db, a.propuesta ?? null)
       if (motivo) return { error: motivo }
-      fc.forjarYAvisar(db, { propuestaId: a.propuesta ?? null, pedido: a.pedido ?? null })
-      return { empezada: true, aviso: 'Va a tardar unos minutos; el aviso llega al chat con ✓ Aplicar / ✕ Descartar.' }
+      const t = fc.forjarYAvisar(db, { propuestaId: a.propuesta ?? null, pedido: a.pedido ?? null })
+      return { empezada: !t.enCola, enCola: t.enCola, aviso: fc.avisoDeCola(t) ?? 'Va a tardar unos minutos; el aviso llega al chat con ✓ Aplicar / ✕ Descartar.' }
     },
     resumen: (a) => `llevó ${a.propuesta ? `la propuesta #${a.propuesta}` : 'una mejora'} a La Fragua`,
   },
