@@ -105,11 +105,15 @@ const comoTexto = (bs: Bloque[]) => bs.flatMap((b) => b.mensajes).map((m) => {
   return `MASTROPIERO: ${m.texto ?? ''}${m.llamadas?.length ? ` (usó ${m.llamadas.map((l) => l.nombre).join(', ')})` : ''}`
 }).join('\n')
 
+/** Conversaciones con un resumen armándose detrás (esperarResumen: false). */
+const resumiendo = new WeakMap<Db, Set<number>>()
+
 /**
  * Arma el historial para el próximo llamado. `cid` sirve para recordar el resumen (null: sin resumen recordado);
- * `resumirViejo` en false (el diario) solo elide y, si hace falta, descarta.
+ * `resumirViejo` en false (el diario) solo elide y, si hace falta, descarta. `esperarResumen` en false (el chat): el resumen
+ * se arma detrás y este turno va sin él.
  */
-export async function armarHistorial(db: Db, ms: Mensaje[], o: { cid?: number | null; resumirViejo?: boolean; verImagenes?: boolean; ahora?: number } = {}): Promise<MsjModelo[]> {
+export async function armarHistorial(db: Db, ms: Mensaje[], o: { cid?: number | null; resumirViejo?: boolean; esperarResumen?: boolean; verImagenes?: boolean; ahora?: number } = {}): Promise<MsjModelo[]> {
   const bs = bloques(ms)
   const hoy = fechaLocal(o.ahora ?? Date.now())
   // La ventana reciente arranca en el anteúltimo mensaje del operador (sus dos últimos turnos).
@@ -151,14 +155,32 @@ export async function armarHistorial(db: Db, ms: Mensaje[], o: { cid?: number | 
   // Tope blando: resumir lo más viejo del medio hasta que lo que queda entre con holgura.
   if (o.resumirViejo !== false && medio.length) {
     const aResumir: Bloque[] = []
+    const sinResumir = [...medio]
     while (medio.length && pesoTotal(armar(resumen)) > TOPE_BLANDO * 0.7) aResumir.push(medio.shift()!)
-    try {
-      resumen = await resumir(db, resumen, comoTexto(aResumir))
-      if (o.cid != null && resumen) {
-        db.prepare('INSERT OR REPLACE INTO chat_resumenes (conversacion_id, hasta_id, texto, en) VALUES (?, ?, ?, ?)').run(o.cid, aResumir.at(-1)!.hastaId, resumen, Date.now())
+    const hacer = async (previo: string | null) => {
+      const r = await resumir(db, previo, comoTexto(aResumir))
+      if (o.cid != null && r) {
+        db.prepare('INSERT OR REPLACE INTO chat_resumenes (conversacion_id, hasta_id, texto, en) VALUES (?, ?, ?, ?)').run(o.cid, aResumir.at(-1)!.hastaId, r, Date.now())
       }
-    } catch {
-      // Sin resumen (el modelo falló): lo resumido no vuelve; el tope duro decide qué más sale.
+      return r
+    }
+    if (o.esperarResumen === false && o.cid != null) {
+      // El chat no espera al resumen (frenaba el turno 11 a 12 s): este turno va sin él, con el tope duro, y el resumen se
+      // arma detrás para el mensaje siguiente. Uno por conversación a la vez.
+      medio = sinResumir
+      const enCurso = resumiendo.get(db) ?? new Set<number>()
+      resumiendo.set(db, enCurso)
+      if (!enCurso.has(o.cid)) {
+        const cid = o.cid
+        enCurso.add(cid)
+        void hacer(resumen).catch(() => { /* sin resumen: el tope duro sigue mandando */ }).finally(() => enCurso.delete(cid))
+      }
+    } else {
+      try {
+        resumen = await hacer(resumen)
+      } catch {
+        // Sin resumen (el modelo falló): lo resumido no vuelve; el tope duro decide qué más sale.
+      }
     }
   }
   // Tope duro: descartar lo más viejo del medio, sin modelo. La ventana reciente no se toca.

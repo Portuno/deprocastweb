@@ -804,7 +804,7 @@ async function turno(db: Db, cid: number, c: Conversacion, texto: string, o: Opc
         void buscando.then(() => clearTimeout(reloj), () => clearTimeout(reloj))
       })])
     etapas[`archivo_${necesidad}`] = 1
-    const previos = await armarHistorial(db, historial, { cid, resumirViejo: !(c.con === MASTROPIERO && c.modo === 'diario'), verImagenes: true })
+    const previos = await armarHistorial(db, historial, { cid, resumirViejo: !(c.con === MASTROPIERO && c.modo === 'diario'), esperarResumen: false, verImagenes: true })
     etapas.historial = Date.now() - tHist
     const alGuardar = (m: Partial<Mensaje> & { rol: Mensaje['rol'] }) => {
       if (m.rol === 'asistente') { vueltas++; if (!etapas.primera) etapas.primera = Date.now() - inicio }

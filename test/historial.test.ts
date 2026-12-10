@@ -60,6 +60,29 @@ test('historial: pasado el tope blando, resume lo viejo en un bloque (sin escrib
   assert.deepEqual(h2, h)
 })
 
+test('historial: el chat no espera al resumen; se arma detrás y el mensaje siguiente ya lo usa', async () => {
+  const { db, cid } = conversacion(10, 300)
+  db.prepare(`UPDATE mensajes SET texto = ? WHERE rol = 'asistente' AND texto LIKE 'respuesta%'`).run('r'.repeat(6000))
+  let llamadas = 0
+  let soltar!: () => void
+  const listo = new Promise<void>((ok) => { soltar = ok })
+  _probarResumen(async () => { llamadas++; await listo; return 'Objetivo: probar' })
+  const h = await armarHistorial(db, mensajes(db, cid), { cid, esperarResumen: false })
+  assert.equal(llamadas, 1, 'el resumen arrancó')
+  assert.ok(!h.some((m) => m.role === 'system'), 'este turno va sin resumen')
+  assert.ok(pesoTotal(h) <= TOPE_DURO, `${pesoTotal(h)}`)
+  assert.equal(h[0].content, 'pregunta 0', 'sin resumen todavía, lo viejo no se pierde')
+  // Otro mensaje mientras se arma: no arranca un segundo resumen.
+  await armarHistorial(db, mensajes(db, cid), { cid, esperarResumen: false })
+  assert.equal(llamadas, 1)
+  soltar()
+  await new Promise((ok) => setImmediate(ok))
+  const h2 = await armarHistorial(db, mensajes(db, cid), { cid, esperarResumen: false })
+  assert.equal(llamadas, 1, 'el resumen guardado se reusa')
+  assert.match(String(h2[0].content), /Objetivo: probar/)
+  assert.ok(pesoTotal(h2) <= TOPE_BLANDO, `${pesoTotal(h2)}`)
+})
+
 test('historial: si el resumen falla o no alcanza, el tope duro descarta lo más viejo sin tocar lo reciente; el diario no se resume', async () => {
   const { db, cid } = conversacion(12, 300)
   db.prepare(`UPDATE mensajes SET texto = ? WHERE rol = 'operador'`).run('o'.repeat(9000))
