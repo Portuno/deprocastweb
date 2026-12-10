@@ -394,16 +394,27 @@ export const blobAVec = deBlob
  * Los vectores de los ítems de un tipo, en memoria mientras no cambien (Fragua #418): leerlos todos en cada turno del chat
  * era una lectura entera de la tabla, sin ceder, cada vez. Se rehace solo si cambió cuántos hay o el último id.
  */
-const cacheItems = new WeakMap<Db, Map<string, { firma: string; mapa: Map<number, Float32Array> }>>()
+const cacheItems = new WeakMap<Db, Map<string, { firma: string; ultimo: number; mapa: Map<number, Float32Array> }>>()
 export function vectoresDe(db: Db, tipo: 'memoria' | 'quantomo'): Map<number, Float32Array> {
   const f = db.prepare('SELECT COUNT(*) AS n, MAX(id) AS m FROM vec_items WHERE tipo = ?').get(tipo) as { n: number; m: number | null }
   const firma = `${f.n}:${f.m}`
-  const porTipo = cacheItems.get(db) ?? new Map()
+  const porTipo = cacheItems.get(db) ?? new Map<string, { firma: string; ultimo: number; mapa: Map<number, Float32Array> }>()
   cacheItems.set(db, porTipo)
   const ya = porTipo.get(tipo)
   if (ya?.firma === firma) return ya.mapa
+  // Casi siempre solo se sumaron ítems (un recuerdo nuevo por turno): se leen esos y nada más. Releer la tabla entera
+  // trababa el turno 1,8 s en la nube (10/12/2026). Si además se borró o cambió algo, no cierra la cuenta y se relee todo.
+  if (ya && f.m != null && f.m > ya.ultimo) {
+    const nuevos = db.prepare('SELECT id, vec FROM vec_items WHERE tipo = ? AND id > ?').all(tipo, ya.ultimo) as { id: number; vec: Uint8Array }[]
+    if (ya.mapa.size + nuevos.length === f.n) {
+      const mapa = new Map(ya.mapa)
+      for (const r of nuevos) mapa.set(r.id, deBlob(r.vec))
+      porTipo.set(tipo, { firma, ultimo: f.m, mapa })
+      return mapa
+    }
+  }
   const mapa = new Map((db.prepare('SELECT id, vec FROM vec_items WHERE tipo = ?').all(tipo) as { id: number; vec: Uint8Array }[]).map((r) => [r.id, deBlob(r.vec)]))
-  porTipo.set(tipo, { firma, mapa })
+  porTipo.set(tipo, { firma, ultimo: f.m ?? 0, mapa })
   return mapa
 }
 
