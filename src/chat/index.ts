@@ -773,6 +773,9 @@ async function turno(db: Db, cid: number, c: Conversacion, texto: string, o: Opc
   let vueltas = 0
   let contextoTokens: number | null = null
   const usadas: string[] = []
+  // Cada paso del turno con su tiempo (lo que tardó el modelo en cada vuelta y cada herramienta): va a /version.
+  const pasos: { que: string; ms: number }[] = []
+  let marca = inicio
   let corregido: string[] = []
   let final = ''
   const vivo: EnVivo = { borrador: '', herramienta: null, argumentos: null }
@@ -806,6 +809,11 @@ async function turno(db: Db, cid: number, c: Conversacion, texto: string, o: Opc
     const alGuardar = (m: Partial<Mensaje> & { rol: Mensaje['rol'] }) => {
       if (m.rol === 'asistente') { vueltas++; if (!etapas.primera) etapas.primera = Date.now() - inicio }
       if (m.rol === 'herramienta' && m.herramienta) { usadas.push(m.herramienta); try { anotarUso(db, 'herramienta', m.herramienta) } catch { /* no frena */ } }
+      if ((m.rol === 'asistente' || (m.rol === 'herramienta' && m.herramienta)) && pasos.length < 60) {
+        const ahora = Date.now()
+        pasos.push({ que: m.rol === 'asistente' ? 'modelo' : m.herramienta!, ms: ahora - marca })
+        marca = ahora
+      }
       guardar(db, cid, m)
     }
     const nuevos = () => recienLlegados(db, cid)
@@ -891,7 +899,9 @@ ${vozPara('ceremonia')}` : ''}`, hs, previos, clase: 'mastropiero', agenteId: o.
         const previo = (db.prepare('SELECT MAX(hasta_id) AS n FROM chat_tiempos WHERE conversacion_id = ?').get(cid) as { n: number | null }).n ?? 0
         // Los tokens del turno (Fragua #339): lo que se mandó al modelo en todas sus vueltas, y cuánto era contexto fijo.
         const tokens = (db.prepare(`SELECT SUM(tokens_in) AS n FROM llamadas WHERE en >= ? AND agente_id IN ('mastropiero', 'copiloto')`).get(inicio) as { n: number | null }).n
-        db.prepare('INSERT INTO chat_tiempos (conversacion_id, tipo, total_ms, etapas, vueltas, en, desde_id, hasta_id, tokens, contexto) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(cid, c.modo === 'diario' ? 'diario' : tipo, Date.now() - inicio, JSON.stringify(etapas), vueltas, inicio, Math.max(hasta, previo), ultimo, tokens ?? null, contextoTokens)
+        // Cada llamada al modelo del turno: cuál, cuánto tardó y cuántos tokens le entraron.
+        const llamadas = (db.prepare(`SELECT modelo, latencia_ms AS ms, tokens_in AS tokens FROM llamadas WHERE en >= ? AND agente_id IN ('mastropiero', 'copiloto') ORDER BY id LIMIT 40`).all(inicio) as { modelo: string; ms: number | null; tokens: number | null }[]).map((x) => ({ ...x }))
+        db.prepare('INSERT INTO chat_tiempos (conversacion_id, tipo, total_ms, etapas, vueltas, en, desde_id, hasta_id, tokens, contexto, pasos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(cid, c.modo === 'diario' ? 'diario' : tipo, Date.now() - inicio, JSON.stringify(etapas), vueltas, inicio, Math.max(hasta, previo), ultimo, tokens ?? null, contextoTokens, JSON.stringify({ pasos, llamadas }))
       } catch { /* medir no frena */ }
     }
   }

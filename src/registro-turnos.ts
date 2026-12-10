@@ -82,7 +82,7 @@ export function marcarErrorDesdeElChat(db: Db, cid: number, texto: string, ahora
  */
 export function turnosVistos(d: Db, n = 8) {
   try {
-    return (d.prepare('SELECT en, tipo, total_ms, etapas, vueltas, tokens FROM chat_tiempos ORDER BY id DESC LIMIT ?').all(n) as { en: number; tipo: string; total_ms: number; etapas: string | null; vueltas: number; tokens: number | null }[])
-      .reverse().map((t) => ({ en: new Date(t.en).toISOString(), tipo: t.tipo, ms: t.total_ms, vueltas: t.vueltas, tokens: t.tokens, etapas: json<Record<string, number>>(t.etapas, {}) }))
+    return (d.prepare('SELECT en, tipo, total_ms, etapas, vueltas, tokens, pasos FROM chat_tiempos ORDER BY id DESC LIMIT ?').all(n) as { en: number; tipo: string; total_ms: number; etapas: string | null; vueltas: number; tokens: number | null; pasos: string | null }[])
+      .reverse().map((t) => ({ en: new Date(t.en).toISOString(), tipo: t.tipo, ms: t.total_ms, vueltas: t.vueltas, tokens: t.tokens, etapas: json<Record<string, number>>(t.etapas, {}), ...json<{ pasos?: { que: string; ms: number }[]; llamadas?: { modelo: string; ms: number | null; tokens: number | null }[] }>(t.pasos, {}) }))
   } catch { return [] }
 }

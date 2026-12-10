@@ -609,4 +609,8 @@ test('/version: los últimos turnos del chat por etapa, solo números (ni texto 
   assert.equal(t.at(-1)!.ms, 1009, 'el último al final, como las trabas')
   assert.equal(t.at(-1)!.etapas.archivo, 909)
   assert.deepEqual(Object.keys(t[0]).sort(), ['en', 'etapas', 'ms', 'tipo', 'tokens', 'vueltas'])
+  db.prepare('UPDATE chat_tiempos SET pasos = ? WHERE id = (SELECT MAX(id) FROM chat_tiempos)').run(JSON.stringify({ pasos: [{ que: 'modelo', ms: 3000 }, { que: 'leer_de_drive', ms: 40000 }], llamadas: [{ modelo: 'x', ms: 2900, tokens: 46000 }] }))
+  const u = turnosVistos(db).at(-1)!
+  assert.equal(u.pasos![1].que, 'leer_de_drive')
+  assert.equal(u.llamadas![0].tokens, 46000)
 })

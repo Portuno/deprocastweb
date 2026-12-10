@@ -57,4 +57,19 @@ describe('la velocidad del chat (plan v34, #129)', () => {
     await enviar(db, cid, 'dale')
     assert.ok(nombres[1].includes('borrador_mail'), 'el grupo de correo sigue a mano para hacer lo confirmado')
   })
+
+  it('cada vuelta queda con su paso: el modelo, cada herramienta y su tiempo (para /version)', async () => {
+    const db = abrir(':memory:')
+    const cid = conversacionHoy(db).id
+    let n = 0
+    _probarModelo(async () => (++n === 1
+      ? { texto: '', llamadas: [{ id: 'h1', nombre: 'ver_uso', argumentos: '{}' }], razonamiento: null, modelo: 'falso', tokens: 1 }
+      : { texto: 'Gastaste poco.', llamadas: [], razonamiento: null, modelo: 'falso', tokens: 1 }) as any)
+    await enviar(db, cid, 'contame cuánto gasté esta semana en el modelo')
+    const { turnosVistos } = await import('../src/registro-turnos.ts')
+    const t = turnosVistos(db).at(-1)!
+    assert.deepEqual(t.pasos!.map((p) => p.que), ['modelo', 'ver_uso', 'modelo'])
+    assert.ok(t.pasos!.every((p) => typeof p.ms === 'number' && p.ms >= 0))
+    assert.ok(Array.isArray(t.llamadas))
+  })
 })
