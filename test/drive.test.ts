@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { abrir, fijarAjuste } from '../src/db.ts'
+import { abrir, fechaLocal, fijarAjuste } from '../src/db.ts'
 import { _probarGoogle } from '../src/google/oauth.ts'
 import { alDrive, archivarConversaciones, barrerDocumentos, borrarDeDrive, estadoDrive, guardarDocumento, idDeArchivo, sincronizarCorpus, sumarCarpetaCorpus, trabajarCola } from '../src/google/drive.ts'
 
@@ -74,14 +74,17 @@ describe('Drive (plan v35, fase 2)', () => {
   it('lo que manda va a su carpeta Mastropiero (Audios/AAAA-MM), con la transcripción; las carpetas se crean una vez', async () => {
     const db = conectado()
     const g = driveFalso()
-    const ahora = new Date(2026, 10, 5, 10, 30).getTime()
+    // Hoy a las 10.30 (Fragua #420): con una fecha fija, a los 30 días la limpieza de la cola borraba lo recién subido.
+    const hoy = new Date()
+    const ahora = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate(), 10, 30).getTime()
+    const dia = fechaLocal(ahora), mes = dia.slice(0, 7)
     const id = alDrive(db, { datos: Buffer.from('OggS audio'), nombre: 'nota.ogg', tipo: 'audio', origen: 'WhatsApp', descripcion: 'Comprar pan y llamar a Ana' }, ahora)
     assert.ok(id)
     await trabajarCola(db)
     assert.equal(g.subidas.length, 1)
-    assert.deepEqual(g.carpetas.map((c) => c.nombre), ['Mastropiero', 'Audios', '2026-11'])
+    assert.deepEqual(g.carpetas.map((c) => c.nombre), ['Mastropiero', 'Audios', mes])
     assert.equal(g.carpetas[0].padre, 'root')
-    assert.equal(g.subidas[0].meta.name, '2026-11-05 10.30 · WhatsApp · nota.ogg')
+    assert.equal(g.subidas[0].meta.name, `${dia} 10.30 · WhatsApp · nota.ogg`)
     assert.equal(g.subidas[0].meta.description, 'Comprar pan y llamar a Ana')
     assert.equal(g.subidas[0].meta.parents[0], g.carpetas[2].id)
     assert.equal(fs.readdirSync(path.join(tmp, 'drive-cola')).length, 0, 'el archivo sale del disco')
@@ -89,8 +92,9 @@ describe('Drive (plan v35, fase 2)', () => {
     alDrive(db, { datos: Buffer.from('jpg'), nombre: 'foto.jpg', tipo: 'imagen', origen: 'chat' }, ahora)
     alDrive(db, { datos: Buffer.from('ogg 2'), nombre: 'otra.ogg', tipo: 'audio', origen: 'chat' }, ahora)
     await trabajarCola(db)
-    assert.deepEqual(g.carpetas.map((c) => c.nombre), ['Mastropiero', 'Audios', '2026-11', 'Imágenes', '2026-11'], 'Audios ya existía: no se vuelve a crear')
+    assert.deepEqual(g.carpetas.map((c) => c.nombre), ['Mastropiero', 'Audios', mes, 'Imágenes', mes], 'Audios ya existía: no se vuelve a crear')
     assert.equal(estadoDrive(db).cola.subidos, 3)
+    assert.deepEqual(g.subidas.map((x) => x.contenido), ['OggS audio', 'jpg', 'ogg 2'], 'sube lo que mandó, cada uno una vez')
   })
 
   it('apagado, o sin Google, no guarda nada', () => {
