@@ -516,3 +516,55 @@ test('#419: dos forjas pedidas a la vez no tiran «Ya hay algo en la fragua»: l
     assert.ok(!errores.some((e) => /Ya hay algo en la fragua/.test(String(e))))
   } finally { console.error = log; fc._probarTurnoFragua({ pausaMs: 5000, forjar: (await import('../src/fragua.ts')).forjarMejora }) }
 })
+
+// ─── #417: ordenar su Drive ─────────
+
+test('#417: listar una carpeta (paginada), crear carpetas anidadas, copiar, y mover solo lo que Google deja (lo demás dice por qué)', async () => {
+  const db = abrir(':memory:')
+  const { fijarAjuste } = await import('../src/db.ts')
+  const { _probarGoogle } = await import('../src/google/oauth.ts')
+  const d = await import('../src/google/drive.ts')
+  fijarAjuste(db, 'google_refresh', 'r1')
+  fijarAjuste(db, 'google_alcances', 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file')
+  const env = { id: process.env.GOOGLE_OAUTH_ID, s: process.env.GOOGLE_OAUTH_SECRETO }
+  process.env.GOOGLE_OAUTH_ID = 'id'; process.env.GOOGLE_OAUTH_SECRETO = 'secreto'
+  const carpetas: string[] = []
+  const movidos: string[] = []
+  const copias: { id: string; parents: string[] }[] = []
+  const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json' } })
+  const A = 'archivoDeDeprocast00001', B = 'archivoSuyoPropio000002'
+  _probarGoogle((async (u: string, init: RequestInit = {}) => {
+    const url = decodeURIComponent(String(u)).replace(/\+/g, ' '); const metodo = init.method ?? 'GET'
+    if (url.includes('oauth2.googleapis.com/token')) return json({ access_token: 'a', expires_in: 3600 })
+    if (metodo === 'POST' && url.startsWith('https://www.googleapis.com/drive/v3/files?fields=id')) { const b = JSON.parse(String(init.body)); carpetas.push(b.name); return json({ id: `carpeta${carpetas.length}xxxxxxxxxxxx` }) }
+    if (metodo === 'POST' && url.includes('/copy')) { const id = url.split('/files/')[1].split('/copy')[0]; copias.push({ id, parents: JSON.parse(String(init.body)).parents }); return json({ id: `copia-${id}`, name: `Copia de ${id}`, webViewLink: 'https://x' }) }
+    if (metodo === 'PATCH') { const id = url.split('/files/')[1].split('?')[0]; if (id === B) return json({ error: { message: 'insufficientFilePermissions' } }, 403); movidos.push(id); return json({ id, webViewLink: 'https://y' }) }
+    if (metodo === 'GET' && url.includes('fields=name,parents')) { const id = url.split('/files/')[1].split('?')[0]; return json({ name: id === A ? 'Planilla.xlsx' : 'Mio.docx', parents: ['raizVieja'] }) }
+    if (metodo === 'GET' && url.includes('in parents')) {
+      return url.includes('pageToken=p2') ? json({ files: [{ id: 'f3', name: 'C.pdf', mimeType: 'application/pdf' }] })
+        : json({ nextPageToken: 'p2', files: [{ id: 'f1', name: 'A', mimeType: 'application/vnd.google-apps.folder' }, { id: 'f2', name: 'B.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', modifiedTime: '2026-12-09T10:00:00Z' }] })
+    }
+    return json({ error: { message: `no simulado ${metodo} ${url}` } }, 500)
+  }) as any)
+  try {
+    const c = await d.crearCarpetas(db, 'Cuadernos/01 Deprocast')
+    assert.deepEqual(carpetas, ['Mastropiero', 'Cuadernos', '01 Deprocast'])
+    assert.equal(c.ruta, 'Mastropiero/Cuadernos/01 Deprocast')
+    const l = await d.listarCarpeta(db, 'Cuadernos/01 Deprocast')
+    assert.deepEqual(l.archivos.map((x) => `${x.nombre}:${x.tipo}`), ['A:carpeta', 'B.xlsx:excel', 'C.pdf:pdf'])
+    assert.equal(carpetas.length, 3, 'la ruta ya existía: no se crea de nuevo')
+    const m = await d.moverArchivos(db, [A, B], 'Cuadernos/01 Deprocast')
+    assert.deepEqual(movidos, [A])
+    assert.equal(m.sinPermiso, 1)
+    assert.equal(m.hechos.find((h) => h.archivo === B)!.ok, false)
+    assert.match(m.hechos.find((h) => h.archivo === B)!.error!, /copiar/)
+    const k = await d.copiarArchivos(db, [B], 'Cuadernos/01 Deprocast')
+    assert.ok(k.hechos[0].ok)
+    assert.equal(copias[0].id, B)
+    await assert.rejects(d.crearCarpetas(db, ''), /destino|ruta/)
+  } finally {
+    _probarGoogle(fetch)
+    if (env.id === undefined) delete process.env.GOOGLE_OAUTH_ID; else process.env.GOOGLE_OAUTH_ID = env.id
+    if (env.s === undefined) delete process.env.GOOGLE_OAUTH_SECRETO; else process.env.GOOGLE_OAUTH_SECRETO = env.s
+  }
+})

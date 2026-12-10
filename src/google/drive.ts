@@ -251,6 +251,100 @@ export async function guardarDocumento(db: Db, titulo: string, contenido: string
   return guardarEnRuta(db, ['Documentos', ...(subcarpeta?.trim() ? [subcarpeta.trim().slice(0, 80)] : [])], titulo, contenido)
 }
 
+// ─── ordenar su Drive (Fragua #417) ─────────────────────────────────────
+// Listar, crear carpetas anidadas, copiar y mover. Con los permisos de hoy (drive.readonly + drive.file) se puede listar
+// cualquier carpeta, copiar cualquier archivo y crear carpetas; MOVER solo lo que creó Deprocast: lo que creó él lo
+// mueve Google solo con el permiso completo de Drive. Eso se dice claro y se ofrece copiar; no se finge.
+
+const TIPOS_DRIVE: Record<string, string> = {
+  [CARPETA]: 'carpeta', [DOC]: 'documento', 'application/vnd.google-apps.spreadsheet': 'planilla', 'application/vnd.google-apps.presentation': 'presentación',
+  'application/pdf': 'pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'word', 'application/msword': 'word',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'excel', 'application/vnd.ms-excel': 'excel',
+}
+const tipoDrive = (mime: string) => TIPOS_DRIVE[mime] ?? (mime.startsWith('image/') ? 'imagen' : mime.startsWith('audio/') ? 'audio' : mime.startsWith('video/') ? 'video' : 'archivo')
+
+/** Una carpeta de destino: un link o id de Drive, o una ruta dentro de «Mastropiero» («Cuadernos/01 Deprocast»), que se crea si falta. */
+async function carpetaDestino(db: Db, destino: string): Promise<{ id: string; ruta: string | null }> {
+  const x = String(destino ?? '').trim()
+  if (!x) throw new Error('Falta la carpeta de destino: un link de Drive o una ruta dentro de Mastropiero («Cuadernos/01 Deprocast»).')
+  if (/drive\.google\.com|^[a-zA-Z0-9_-]{25,}$/.test(x)) return { id: idDeArchivo(x), ruta: null }
+  const ruta = x.replace(/^\/+|\/+$/g, '').replace(new RegExp(`^${RAIZ}/`, 'i'), '').split('/').map((s) => s.trim().slice(0, 100)).filter(Boolean)
+  if (!ruta.length) return { id: await carpeta(db, []), ruta: RAIZ }
+  return { id: await carpeta(db, ruta), ruta: [RAIZ, ...ruta].join('/') }
+}
+
+/** Lo que hay en una carpeta (link, id o ruta dentro de Mastropiero): nombre, tipo, fecha y link, carpetas primero. */
+export async function listarCarpeta(db: Db, carpetaDe: string, max = 300) {
+  if (!googleConectado(db)) throw new Error('Google no está conectado (Perfil → Apps conectadas).')
+  const { id, ruta } = await carpetaDestino(db, carpetaDe)
+  const out: EnCarpeta[] = []
+  let pagina: string | undefined
+  do {
+    const q = new URLSearchParams({ q: `'${id}' in parents and trashed = false`, fields: 'nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink)', pageSize: '200', orderBy: 'folder,name', ...(pagina ? { pageToken: pagina } : {}) })
+    const r = await llamarGoogle<{ files?: EnCarpeta[]; nextPageToken?: string }>(db, `${API}?${q}`)
+    out.push(...(r.files ?? []))
+    pagina = r.nextPageToken
+  } while (pagina && out.length < max)
+  return {
+    carpeta: { id, ruta, link: `https://drive.google.com/drive/folders/${id}` },
+    archivos: out.slice(0, max).map((f) => ({ id: f.id, nombre: f.name, tipo: tipoDrive(f.mimeType), modificado: f.modifiedTime?.slice(0, 10) ?? null, link: f.webViewLink ?? null })),
+    hayMas: !!pagina || out.length > max,
+  }
+}
+
+/** Crea (si faltan) las carpetas anidadas de una ruta dentro de Mastropiero y devuelve la última con su link. */
+export async function crearCarpetas(db: Db, ruta: string) {
+  if (!puedeEscribir(db)) throw new Error('Para escribir en tu Drive hay que volver a conectar Google (Perfil → Apps conectadas).')
+  const d = await carpetaDestino(db, ruta)
+  if (!d.ruta) throw new Error('Para crear carpetas, pasá una ruta dentro de Mastropiero («Cuadernos/01 Deprocast»).')
+  return { id: d.id, ruta: d.ruta, link: `https://drive.google.com/drive/folders/${d.id}` }
+}
+
+type Movido = { archivo: string; nombre: string | null; ok: boolean; link?: string | null; error?: string }
+const sinPermiso = (e: unknown) => [403, 404].includes((e as { status?: number }).status ?? 0)
+
+/** Copia archivos a una carpeta (el original queda donde estaba). Sirve para cualquier archivo que pueda leer. */
+export async function copiarArchivos(db: Db, archivos: string[], destino: string): Promise<{ carpeta: string; hechos: Movido[] }> {
+  if (!puedeEscribir(db)) throw new Error('Para escribir en tu Drive hay que volver a conectar Google (Perfil → Apps conectadas).')
+  const d = await carpetaDestino(db, destino)
+  const hechos: Movido[] = []
+  for (const a of archivos) {
+    try {
+      const id = idDeArchivo(a)
+      const r = await llamarGoogle<{ id: string; name: string; webViewLink?: string }>(db, `${API}/${encodeURIComponent(id)}/copy?fields=id,name,webViewLink`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parents: [d.id] }) })
+      hechos.push({ archivo: a, nombre: r.name, ok: true, link: r.webViewLink ?? null })
+    } catch (e) { hechos.push({ archivo: a, nombre: null, ok: false, error: e instanceof Error ? e.message : String(e) }) }
+  }
+  return { carpeta: d.ruta ?? `https://drive.google.com/drive/folders/${d.id}`, hechos }
+}
+
+/**
+ * Mueve archivos a una carpeta (les cambia la carpeta madre). Con drive.file, Google solo deja mover lo que creó
+ * Deprocast: lo demás vuelve con ok=false y el motivo, para ofrecerle copiarlo (o darle el permiso completo).
+ */
+export async function moverArchivos(db: Db, archivos: string[], destino: string): Promise<{ carpeta: string; hechos: Movido[]; sinPermiso: number }> {
+  if (!puedeEscribir(db)) throw new Error('Para escribir en tu Drive hay que volver a conectar Google (Perfil → Apps conectadas).')
+  const d = await carpetaDestino(db, destino)
+  const hechos: Movido[] = []
+  let negados = 0
+  for (const a of archivos) {
+    let nombre: string | null = null
+    try {
+      const id = idDeArchivo(a)
+      const f = await llamarGoogle<{ name: string; parents?: string[] }>(db, `${API}/${encodeURIComponent(id)}?fields=name,parents`)
+      nombre = f.name
+      if ((f.parents ?? []).includes(d.id)) { hechos.push({ archivo: a, nombre, ok: true, error: 'ya estaba ahí' }); continue }
+      const q = new URLSearchParams({ addParents: d.id, removeParents: (f.parents ?? []).join(','), fields: 'id,webViewLink' })
+      const r = await llamarGoogle<{ id: string; webViewLink?: string }>(db, `${API}/${encodeURIComponent(id)}?${q}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{}' })
+      hechos.push({ archivo: a, nombre, ok: true, link: r.webViewLink ?? null })
+    } catch (e) {
+      if (sinPermiso(e)) negados++
+      hechos.push({ archivo: a, nombre, ok: false, error: sinPermiso(e) ? 'Google no deja moverlo: no lo creó Deprocast y el permiso actual (drive.file) solo alcanza para lo suyo. Se puede copiar (el original queda), o darle a Deprocast el permiso completo de Drive.' : e instanceof Error ? e.message : String(e) })
+    }
+  }
+  return { carpeta: d.ruta ?? `https://drive.google.com/drive/folders/${d.id}`, hechos, sinPermiso: negados }
+}
+
 /** El link de una carpeta de su Drive (la crea si falta). */
 export async function linkDeCarpeta(db: Db, ruta: string[]) { const id = await carpeta(db, ruta); return { id, link: `https://drive.google.com/drive/folders/${id}` } }
 

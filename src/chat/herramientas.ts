@@ -587,6 +587,34 @@ export const HERRAMIENTAS: Herramienta[] = [
     resumen: (_, r: any) => `barrió los documentos de Drive: ${r?.documentos?.length ?? 0}, ${r?.repetidos ?? 0} repetidos, ${r?.vacios ?? 0} vacíos`,
   },
   {
+    nombre: 'listar_carpeta_drive', familia: 'lectura',
+    descripcion: 'Lo que hay en una carpeta de su Drive (link, id o ruta dentro de Mastropiero como «Cuadernos/01 Deprocast»): nombre, tipo (documento, planilla, word, excel, pdf, carpeta…), fecha e id. Para ver qué hay antes de mover o copiar.',
+    parametros: S({ carpeta: str('Link, id o ruta dentro de Mastropiero (vacía: la raíz Mastropiero)') }),
+    ejecutar: async (a, { db }) => (await import('../google/drive.ts')).listarCarpeta(db, a.carpeta || 'Mastropiero'),
+    resumen: (_, r: any) => `miró ${r?.carpeta?.ruta ?? 'una carpeta'} de tu Drive (${r?.archivos?.length ?? 0})`,
+  },
+  {
+    nombre: 'crear_carpetas_drive', familia: 'accion',
+    descripcion: 'Crea carpetas anidadas dentro de su carpeta Mastropiero de Drive («Cuadernos/01 Deprocast/Excels»), las que falten, y devuelve el link de la última. Para guardar un documento adentro, guardar_en_drive con esa carpeta.',
+    parametros: S({ ruta: str('La ruta dentro de Mastropiero, con /') }, ['ruta']),
+    ejecutar: async (a, { db }) => (await import('../google/drive.ts')).crearCarpetas(db, a.ruta),
+    resumen: (_, r: any) => `armó ${r?.ruta ?? 'la carpeta'} en tu Drive`,
+  },
+  {
+    nombre: 'copiar_en_drive', familia: 'accion',
+    descripcion: 'Copia archivos de su Drive (links o ids) a una carpeta (link, id o ruta dentro de Mastropiero, que se crea si falta). El original queda donde estaba. Sirve con cualquier archivo que él tenga.',
+    parametros: S({ archivos: { type: 'array', items: { type: 'string' }, description: 'Links o ids' }, destino: str('Carpeta de destino') }, ['archivos', 'destino']),
+    ejecutar: async (a, { db }) => (await import('../google/drive.ts')).copiarArchivos(db, a.archivos ?? [], a.destino),
+    resumen: (_, r: any) => `copió ${r?.hechos?.filter((h: any) => h.ok).length ?? 0} archivo(s) a ${r?.carpeta ?? 'una carpeta'}`,
+  },
+  {
+    nombre: 'mover_en_drive', familia: 'accion',
+    descripcion: 'Mueve archivos de su Drive (links o ids) a una carpeta (link, id o ruta dentro de Mastropiero, que se crea si falta). Google solo deja mover lo que creó Deprocast: lo que creó él vuelve con ok=false y el motivo; entonces ofrecele copiarlo (copiar_en_drive) y no digas que se movió. Al terminar, decile qué se movió y qué no.',
+    parametros: S({ archivos: { type: 'array', items: { type: 'string' }, description: 'Links o ids' }, destino: str('Carpeta de destino') }, ['archivos', 'destino']),
+    ejecutar: async (a, { db }) => (await import('../google/drive.ts')).moverArchivos(db, a.archivos ?? [], a.destino),
+    resumen: (_, r: any) => `movió ${r?.hechos?.filter((h: any) => h.ok).length ?? 0} archivo(s) a ${r?.carpeta ?? 'una carpeta'}${r?.sinPermiso ? ` (${r.sinPermiso} sin permiso)` : ''}`,
+  },
+  {
     nombre: 'buscar_en_drive', familia: 'lectura',
     descripcion: 'Busca en su Google Drive por nombre (lo más reciente primero): planillas, documentos, presentaciones, carpetas o PDF. Devuelve id, nombre, tipo y link. Para abrir una planilla, leer_hoja con su id.',
     parametros: S({ consulta: str('Parte del nombre'), tipo: str('Tipo', { enum: ['planilla', 'documento', 'presentacion', 'carpeta', 'pdf'] }), limite: int('Cuántos (máx. 50)') }, ['consulta']),
@@ -3438,7 +3466,7 @@ export const GRUPOS: Record<string, string[]> = {
   clientes: ['ver_encargos', 'crear_encargo', 'puntuar_area', 'guia_de_entrevista', 'armar_asis', 'armar_tobe', 'hoja_de_valor', 'extraccion_cliente', 'plan_extraccion', 'correo_extraccion', 'hoja_citable', 'ver_ficha', 'investigar_ficha', 'preguntar_a_logos', 'ver_posicion_ias', 'pregunta_posicion_ias', 'medir_posicion_ias'],
   programados: ['programar_encargo', 'ver_programados', 'cambiar_programado', 'borrar_programado'],
   correo: ['ver_mails', 'buscar_mails', 'leer_mail', 'borrador_mail', 'marcar_correo_atendido', 'buscar_contacto', 'ordenar_mails', 'regla_de_correo', 'aplicar_reglas_correo'],
-  drive: ['exportar_a_notebooklm', 'vincular_notebooklm', 'buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'crear_pestana'],
+  drive: ['listar_carpeta_drive', 'crear_carpetas_drive', 'copiar_en_drive', 'mover_en_drive', 'exportar_a_notebooklm', 'vincular_notebooklm', 'buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'crear_pestana'],
   web: ['ver_ranking_feed', 'ver_censo_canal', 'aprobar_censo_canal', 'seguir_en_feed', 'ver_feed', 'buscar_web', 'buscar_en', 'explorar', 'usar_alexandria', 'leer_pagina', 'guardar_link', 'importar_youtube', 'ver_youtube', 'buscar_oportunidades', 'ver_oportunidades', 'triar_oportunidades', 'redactar_oportunidad'],
   grafo: ['ver_grafo', 'conectar_conceptos', 'preguntar_al_corpus', 'ver_suenos_noche'],
   mapamundi: ['ver_mapamundi', 'disputar'],
@@ -3474,7 +3502,7 @@ export function gruposDelMensaje(mensaje: string): string[] {
   if (/cliente|encargo|discovery|as-is|to-be|kpi|transformaci|extracci|citable/.test(t)) g.push('clientes')
   if (/\bcada (lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|d[ií]a|ma[ñn]ana|noche|semana|mes|\d+ horas|hora)|todos los (d[ií]as|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados|domingos)|todas las (ma[ñn]anas|noches)|program[aá]|encargo programado|de lunes a viernes/.test(t)) g.push('programados')
   if (/\bmails?\b|correo|gmail|bandeja|inbox|borrador|me escribi[oó]|contest(ar|[aá]le) a|archiv[aá]|etiquet|le[ií]dos?\b|bolet[ií]n|newsletter|digest/.test(t)) g.push('correo')
-  if (/notebook ?lm|drive|planilla|sheets?\b|hoja de c[aá]lculo|spreadsheet|excel|docs\.google/.test(t)) g.push('drive')
+  if (/notebook ?lm|carpetas?|reorganiz|drive|planilla|sheets?\b|hoja de c[aá]lculo|spreadsheet|excel|docs\.google/.test(t)) g.push('drive')
   if (/https?:\/\/|internet|busc[aá] en la web|oportunidad|radar|link|youtube|canal|reddit|subreddit|github|repo\b|twitter|tweet|tuit|linkedin|instagram|facebook/.test(t)) g.push('web')
   if (/cuaderno|librer|libro|taller|video|juego|publicaci|post|cuenta|directo|mis redes|difund|\bpdf\b|informe|documento/.test(t)) g.push('crear')
   if (/mapamundi|hex[aá]gono|disputa|grande de la historia|\bzama\b|sagunto/.test(t)) g.push('mapamundi')
