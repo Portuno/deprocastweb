@@ -14,6 +14,8 @@ export type Traba = { ms: number; codigo: { donde: string; pct: number }[]; entr
 
 const QUIETO = new Set(['(idle)', '(root)'])
 const propio = (url: string) => /[\\/]src[\\/]/.test(url) && !/node_modules/.test(url)
+/** El envoltorio de integridad por el que pasa toda consulta (Fragua #418): su tiempo es SQLite, y es de quien consultó. */
+const envoltorio = (m: Marco) => /[\\/]src[\\/]integridad\.ts$/.test(m.url)
 const lugar = (m: Marco) => `${m.url.replace(/^.*?[\\/]src[\\/]/, 'src/').replace(/\\/g, '/')}:${m.lineNumber + 1} ${m.functionName || '(anónima)'}`
 
 /**
@@ -48,7 +50,7 @@ export function trabasDe(p: Perfil, minMs = 1000): Traba[] {
       for (let x: number | undefined = id; x !== undefined; x = padre.get(x)) {
         const m = nodos.get(x)!.callFrame
         if (!propio(m.url)) { if (!ajeno && /^file:/.test(m.url)) ajeno = `${m.functionName || '(anónima)'} (${m.url.split(/[\\/]/).pop()}:${m.lineNumber + 1})`; continue }
-        hondo ??= lugar(m)
+        if (!envoltorio(m)) hondo ??= lugar(m)
         arriba = lugar(m)
       }
       const k = hondo ?? ajeno ?? (hoja.callFrame.functionName.startsWith('(') ? hoja.callFrame.functionName : `${hoja.callFrame.functionName || '(anónima)'} (interno)`)

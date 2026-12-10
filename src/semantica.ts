@@ -390,8 +390,21 @@ export const vecABlob = (v: Float32Array) => Buffer.from(v.buffer.slice(v.byteOf
 export const blobAVec = deBlob
 
 /** Los vectores de un tipo de ítem (para ordenar por sentido o juntar repetidos). */
+/**
+ * Los vectores de los ítems de un tipo, en memoria mientras no cambien (Fragua #418): leerlos todos en cada turno del chat
+ * era una lectura entera de la tabla, sin ceder, cada vez. Se rehace solo si cambió cuántos hay o el último id.
+ */
+const cacheItems = new WeakMap<Db, Map<string, { firma: string; mapa: Map<number, Float32Array> }>>()
 export function vectoresDe(db: Db, tipo: 'memoria' | 'quantomo'): Map<number, Float32Array> {
-  return new Map((db.prepare('SELECT id, vec FROM vec_items WHERE tipo = ?').all(tipo) as { id: number; vec: Uint8Array }[]).map((r) => [r.id, deBlob(r.vec)]))
+  const f = db.prepare('SELECT COUNT(*) AS n, MAX(id) AS m FROM vec_items WHERE tipo = ?').get(tipo) as { n: number; m: number | null }
+  const firma = `${f.n}:${f.m}`
+  const porTipo = cacheItems.get(db) ?? new Map()
+  cacheItems.set(db, porTipo)
+  const ya = porTipo.get(tipo)
+  if (ya?.firma === firma) return ya.mapa
+  const mapa = new Map((db.prepare('SELECT id, vec FROM vec_items WHERE tipo = ?').all(tipo) as { id: number; vec: Uint8Array }[]).map((r) => [r.id, deBlob(r.vec)]))
+  porTipo.set(tipo, { firma, mapa })
+  return mapa
 }
 
 /** Similitud por sentido entre la consulta (vector de 1024 o 512) y un ítem (512). */
@@ -421,7 +434,9 @@ export async function archivoRelevante(db: Db, mensaje: string, o: { max?: numbe
   let vec: Float32Array | null = null
   try { vec = await vectorDe(db, limpio) } catch { return { texto: '', vec: null } }
   const piezas = (await buscarHibrido(db, limpio, 14).catch(() => [] as PiezaHallada[])).filter((p) => p.por?.includes('sentido') || p.nivel !== 'generada')
-  const qs = vec ? [...vectoresDe(db, 'quantomo')].map(([id, v]) => ({ id, sim: parecidoA(vec!, v) })).filter((x) => x.sim > 0.45).sort((a, b) => b.sim - a.sim).slice(0, 6) : []
+  // Los quántomos por el caché int8 que se llena de a tandas (Fragua #418): antes se leían todos los vectores de la tabla
+  // en cada turno, sin ceder, y era lo que más trababa el chat.
+  const qs = vec ? (await (await import('./quantomos.ts')).cercanosAVector(db, aDimsP(vec), 6)).filter((x) => x.sim > 0.45) : []
   const quantomos = qs.length ? db.prepare(`SELECT id, texto, peso, pieza_id FROM quantomos WHERE etapa = 'sellado' AND id IN (${qs.map(() => '?').join(',')})`).all(...qs.map((x) => x.id)) as { id: number; texto: string; peso: number | null; pieza_id: number | null }[] : []
   const candidatos = [
     ...piezas.map((p) => ({ clave: `p${p.id}`, texto: `«${p.titulo}»${p.fecha ? ` (${p.fecha.slice(0, 10)})` : ''}: ${p.fragmento ?? p.contenido.slice(0, 600)}`, linea: `- [#${p.id}] «${p.titulo}»${p.fecha ? ` · ${p.fecha.slice(0, 10)}` : ''} · ${p.nivel}: ${(p.fragmento ?? p.contenido).replace(/\s+/g, ' ').slice(0, 700)}` })),

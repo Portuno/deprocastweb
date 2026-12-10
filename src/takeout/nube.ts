@@ -779,8 +779,9 @@ type Mencion = { fecha: string | null; titulo: string; estado: string; ideas: st
  * el turno entre tandas (Fragua #201: de una sola pasada trababa el servidor hasta 7 s).
  */
 export async function proyectosConHistoria(db: Db, lote_: string) {
-  // De a 500 (leer las salidas de todos de un tirón trababa casi medio segundo con miles de destilados).
-  const tanda = db.prepare(`SELECT pieza_id, salida FROM takeout_destilado WHERE (lote = ? OR ? = '${REPROCESO}') AND estado = 'hecho' AND salida IS NOT NULL AND pieza_id > ? ORDER BY pieza_id LIMIT 500`)
+  // De a 500 (leer las salidas de todos de un tirón trababa casi medio segundo con miles de destilados). Por la clave
+  // (NOT INDEXED, Fragua #418): con el índice de estado, cada tanda ordenaba todos los hechos y trababa 1,8 s.
+  const tanda = db.prepare(`SELECT pieza_id, salida FROM takeout_destilado NOT INDEXED WHERE (lote = ? OR ? = '${REPROCESO}') AND estado = 'hecho' AND salida IS NOT NULL AND pieza_id > ? ORDER BY pieza_id LIMIT 500`)
   const filas: { pieza_id: number; salida: string }[] = []
   for (let ultimo = 0; ;) {
     const xs = tanda.all(lote_, lote_, ultimo) as { pieza_id: number; salida: string }[]

@@ -162,9 +162,11 @@ export async function marcarNovedad(db: Db, limite = 100): Promise<number> {
     const v = new Float32Array(f.vec.buffer.slice(f.vec.byteOffset, f.vec.byteOffset + f.vec.byteLength))
     let mejor = { id: null as number | null, sim: 0 }
     for (let k = 0; k < c.ids.length && c.ids[k] < f.id; k++) {
+      if (k && k % 10_000 === 0) await soltar() // con decenas de miles, una sola comparación ya rozaba los 200 ms (Fragua #418)
       const q = c.q[k]
       let s = 0
-      for (let i = 0; i < Math.min(v.length, q.length); i++) s += v[i] * q[i]
+      const d = Math.min(v.length, q.length)
+      for (let i = 0; i < d; i++) s += v[i] * q[i]
       s *= c.esc[k]
       if (s > mejor.sim) mejor = { id: c.ids[k], sim: s }
     }

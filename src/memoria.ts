@@ -8,7 +8,7 @@ import { pedirJson } from './modelo.ts'
 import { agregarItem, entidadDelJugador, personaje } from './personajes.ts'
 import { anotarSideQuest } from './misiones.ts'
 import { sugerirMovimiento } from './finanzas.ts'
-import { blobAVec, cosenoNormalizados, parecidoA, vectoresDe } from './semantica.ts'
+import { aDimsP, blobAVec, cosenoNormalizados, parecidoA, vectoresDe } from './semantica.ts'
 
 export const TIPOS_MEMORIA = ['hecho', 'meta', 'preferencia', 'sueño', 'vision', 'correccion'] as const
 export type TipoMemoria = (typeof TIPOS_MEMORIA)[number]
@@ -235,7 +235,8 @@ export function memoriaParaPrompt(db: Db, max = 60, mensaje = '', vec: Float32Ar
     const fijas = todas.filter((r) => r.tipo === 'correccion' || r.tipo === 'vision' || r.tipo === 'meta').slice(0, Math.ceil(max / 2))
     const palabras = new Set(normal(mensaje).split(' ').filter((w) => w.length > 3))
     const vecs = vec ? vectoresDe(db, 'memoria') : null
-    const sentido = (id: number) => (vecs?.has(id) ? parecidoA(vec!, vecs.get(id)!) : 0.3)
+    const qn = vec ? aDimsP(vec) : null // la consulta se normaliza una vez, no una por recuerdo
+    const sentido = (id: number) => (vecs?.has(id) && qn ? cosenoNormalizados(qn, vecs.get(id)!) : 0.3)
     const resto = todas.filter((r) => !fijas.includes(r))
       .map((r) => ({ r, p: (vecs?.size ? sentido(r.id) : 0) + 0.05 * normal(r.texto).split(' ').filter((w) => palabras.has(w)).length }))
       .sort((a, b) => b.p - a.p || b.r.fecha.localeCompare(a.r.fecha))

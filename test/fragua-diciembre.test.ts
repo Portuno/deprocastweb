@@ -457,3 +457,25 @@ test('#379: una fuente entera se marca «solo guardar» o «destilar siempre», 
   assert.equal(r.tokensSinUso, 500)
   assert.match(c.textoInforme(r), /50 %/)
 })
+
+// ─── #418: el envoltorio de integridad no es el culpable ─────────
+
+test('#418: el tiempo de SQLite dentro del envoltorio de integridad se le atribuye a quien hizo la consulta', async () => {
+  const { trabasDe } = await import('../src/trabas.ts')
+  const m = (id: number, url: string, functionName: string, lineNumber: number, children: number[] = []) => ({ id, callFrame: { url, functionName, lineNumber }, children })
+  const perfil = {
+    nodes: [m(1, '', '(root)', 0, [2]), m(2, 'file:///app/src/semantica.ts', 'archivoRelevante', 416, [3]), m(3, 'file:///app/src/integridad.ts', 'st.<computed>', 90, [4]), m(4, '', 'all', 0)],
+    samples: Array(150).fill(4),
+    timeDeltas: Array(150).fill(10_000),
+  }
+  const [t] = trabasDe(perfil as any, 1000)
+  assert.equal(t.codigo[0].donde, 'src/semantica.ts:417 archivoRelevante')
+})
+
+test('#418: la historia de los proyectos lee los destilados por la clave, sin ordenar todos los hechos en cada tanda', async () => {
+  const db = abrir(':memory:')
+  const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT pieza_id, salida FROM takeout_destilado NOT INDEXED WHERE (lote = ? OR ? = 'x') AND estado = 'hecho' AND salida IS NOT NULL AND pieza_id > ? ORDER BY pieza_id LIMIT 500`).all('a', 'a', 0) as { detail: string }[]
+  const texto = plan.map((p) => p.detail).join(' | ')
+  assert.match(texto, /INTEGER PRIMARY KEY|rowid/i)
+  assert.doesNotMatch(texto, /TEMP B-TREE/i)
+})
