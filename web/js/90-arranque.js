@@ -115,7 +115,9 @@ const ESPACIOS = [
   { id: 'chat', nombre: 'Chat', ico: 'message-circle', tecla: 'c', vistas: [['chat', 'Chat']] },
   { id: 'plan', nombre: 'Plan', ico: 'target', tecla: 'p', vistas: [['misiones', 'Misiones'], ['calendario', 'Calendario'], ['linea', 'Línea'], ['mapa', 'Mapa']] },
   { id: 'vida', nombre: 'Vida', ico: 'heart-pulse', tecla: 'v', vistas: [['diariodia', 'Diario del día'], ['salud', 'Salud'], ['meditacion', 'Meditación'], ['tudia', 'Tu día en capas'], ['personas', 'Personas'], ['escalas', 'Diario por escalas'], ['compras', 'Compras'], ['suministros', 'Suministros'], ['reservas', 'Reservas'], ['monedero', 'Monedero'], ['capsulas', 'Cápsulas'], ['jugador', 'Jugador'], ['suenos', 'Sueños']] },
-  { id: 'aprender', nombre: 'Aprender', ico: 'graduation-cap', tecla: 'a', vistas: [['aprender', 'Academia'], ['dominios', 'Dominios'], ['idiomas', 'Idiomas'], ['criba72', 'Criba del 72'], ['criba', 'Criba lúdica']] },
+  // La Academia es un edificio: su botón lleva a su propia página (/academia/). El tutor de clases y lo demás de
+  // aprender siguen como pestañas de este espacio (se llega por sus links, la paleta o el Menú general).
+  { id: 'aprender', nombre: 'Academia', ico: 'graduation-cap', tecla: 'a', edificio: '/academia/', vistas: [['aprender', 'Tutor'], ['dominios', 'Dominios'], ['idiomas', 'Idiomas'], ['criba72', 'Criba del 72'], ['criba', 'Criba lúdica']] },
   { id: 'grafo', nombre: 'Grafo', ico: 'waypoints', tecla: 'r', vistas: [['grafo', 'Grafo'], ['grafos', 'Mis grafos'], ['grafosalud', 'Salud']] },
   { id: 'agentes', nombre: 'Agentes', ico: 'bot', tecla: 'e', vistas: [['agsala', 'Sala'], ['agmisiones', 'Misiones'], ['programados', 'Programados'], ['agpistas', 'Pistas'], ['agtemporada', 'Temporada'], ['juego', 'Corridas'], ['logos', 'Los Logos'], ['liga', 'Roster'], ['forja', 'Forja'], ['encargos', 'Encargos'], ['cementerio', 'Cementerio']] },
   { id: 'mapamundi', nombre: 'Mapamundi', ico: 'hexagon', tecla: 'w', vistas: [['mapamundi', 'Mapamundi']] },
@@ -135,13 +137,19 @@ let usoVistas = {}
 api('/uso/vistas').then((u) => (usoVistas = u ?? {})).catch(() => {})
 
 function pintarNav() {
-  $('#nav-espacios').innerHTML = ESPACIOS.map((e) => `<button data-espacio="${e.id}" class="${e.id === 'maquina' ? 'nav-maquina' : ''}" title="${esc(e.nombre)}${e.vistas.length > 1 ? ` · ${e.vistas.map(([, n]) => n).join(', ')}` : ''} (g ${e.tecla})">${ico(e.ico)}<span>${esc(e.nombre)}</span></button>`).join('')
+  $('#nav-espacios').innerHTML = ESPACIOS.map((e) => `<button data-espacio="${e.id}" class="${e.id === 'maquina' ? 'nav-maquina' : ''}${e.edificio ? ' nav-edificio' : ''}" title="${esc(e.nombre)}${e.vistas.length > 1 ? ` · ${e.vistas.map(([, n]) => n).join(', ')}` : ''} (g ${e.tecla})">${ico(e.ico)}<span>${esc(e.nombre)}</span></button>`).join('')
 }
 
 /** Entrar a un espacio: a la última pestaña que abrió ahí; si nunca, a la que más usa (o la primera). */
 function irAEspacio(id) {
   const e = ESPACIOS.find((x) => x.id === id)
+  if (e?.edificio) return entrarAEdificio(e.edificio)
   if (e) irA(vistaDeEntrada(e))
+}
+/** Entrar a un edificio (una página propia dentro de Deprocast): la pantalla se funde y se cruza la puerta. */
+function entrarAEdificio(url) {
+  document.body.classList.add('cruzando')
+  setTimeout(() => location.assign((document.documentElement.dataset.base ?? '') + url), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220)
 }
 /** La pestaña por la que se entra a un espacio: la última que abrió ahí; si nunca, la que más usa. */
 function vistaDeEntrada(e) {
@@ -173,6 +181,7 @@ $('#nav-espacios').addEventListener('click', (e) => {
 $('#nav-espacios').addEventListener('pointerover', (e) => {
   const b = e.target.closest('button[data-espacio]')
   const esp = b && ESPACIOS.find((x) => x.id === b.dataset.espacio)
+  if (esp?.edificio) { if (!esp.precargado) { esp.precargado = true; fetch(`${esp.edificio}corpus.json`).catch(() => {}) } return }
   if (esp) precargarVista(vistaDeEntrada(esp))
 })
 $('#pestanas').addEventListener('pointerover', (e) => {

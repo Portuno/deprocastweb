@@ -41,7 +41,7 @@ const QUE_ES_VISTA = {
   capsulas: ['Cápsulas del tiempo: mensajes para tu yo futuro.'],
   jugador: ['Tu personaje: nivel, inventario e historia.'],
   suenos: ['Tus sueños anotados y lo que dicen.', 'suenos'],
-  aprender: ['La Academia: un tutor de seis niveles por dominio.'],
+  aprender: ['El tutor de clases: seis niveles por dominio (la Academia es el edificio).'],
   dominios: ['Cada dominio con su página propia, que crece sola.', 'dominios'],
   idiomas: ['Práctica de idiomas con tarjetas y conversación.', 'idiomas'],
   criba72: ['La Criba del 72: puntuar tu archivo del 1 al 12.'],
@@ -92,7 +92,11 @@ async function montarMenu() {
     ['hojas', 'Cuadernos a mano', 'notebook-pen', `${c.cuadernosHuion ?? 0} cuaderno${c.cuadernosHuion === 1 ? '' : 's'} · ${c.hojas ?? 0} hoja${c.hojas === 1 ? '' : 's'}`],
     ['compras', 'Compras', 'list', `${c.compras ?? 0} por comprar`],
   ]
+  let edificios = []
+  try { edificios = (await api('/edificios')).edificios ?? [] } catch { /* sin edificios */ }
+  const base = document.documentElement.dataset.base ?? ''
   $('#menu-g').innerHTML = `
+    ${edificios.length ? `<h2 class="sub">Edificios</h2><section class="menu-edificios">${edificios.map((e) => `<a class="menu-edificio" ${e.entrada ? `href="${esc(e.entrada.startsWith('/') ? base + e.entrada : e.entrada)}"` : 'aria-disabled="true"'} title="${esc(e.lema)}">${ico(e.ico, 'grande')}<span><b>${esc(e.nombre)}</b><small>${esc(e.detalle)}</small></span><span class="estado">${esc(e.estado)}</span></a>`).join('')}</section>` : ''}
     <section class="menu-paginas">${destacadas.map(([v, t, i, s]) => `<a class="menu-pagina" href="${rutaA(v)}">${ico(i, 'grande')}<span><b>${esc(t)}</b><small>${esc(s)}</small></span></a>`).join('')}</section>
     <div class="menu-espacios">${ESPACIOS.filter((e) => e.id !== 'menu').map((e) => `<section class="menu-espacio">
       <h2>${ico(e.ico)} ${esc(e.nombre)} <kbd title="Atajo">g ${e.tecla}</kbd></h2>

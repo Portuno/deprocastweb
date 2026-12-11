@@ -222,6 +222,16 @@ body.jugando .mercurio { animation: pulso 1.2s ease-in-out infinite; }
 .nav-espacios button.activo { color: var(--texto); background: var(--panel-2); box-shadow: inset 2px 0 0 var(--acento); }
 .nav-espacios button.activo .ico { color: var(--acento-texto); }
 .nav-espacios .nav-maquina { margin-top: auto; }
+/* Los edificios (la Academia): su botón lleva el hilo de oro de su puerta; al entrar, la pantalla se funde. */
+.nav-espacios .nav-edificio { position: relative; }
+.nav-espacios .nav-edificio::after { content: ''; position: absolute; right: 8px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--oro); box-shadow: 0 0 0 2px var(--acento-suave); }
+body.cruzando .lienzo, body.cruzando .nav, body.cruzando .hud { transition: opacity .2s ease, filter .2s ease; opacity: 0; filter: blur(2px); }
+.menu-edificios { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.menu-edificio { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--linea); text-decoration: none; color: inherit; background: linear-gradient(180deg, var(--acento-suave), transparent); }
+.menu-edificio:hover { border-color: var(--oro); }
+.menu-edificio[aria-disabled="true"] { opacity: .55; pointer-events: none; }
+.menu-edificio small { display: block; opacity: .75; }
+.menu-edificio .estado { margin-left: auto; font-size: var(--t-2); padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; opacity: .8; white-space: nowrap; }
 body.nav-mini .nav-espacios button span { display: none; }
 body.nav-mini .nav-espacios button { justify-content: center; }
 .pestanas-espacio { display: flex; gap: var(--e-1); padding: 0 var(--e-5); border-bottom: 1px solid var(--linea); overflow-x: auto; flex-shrink: 0; background: var(--fondo); }

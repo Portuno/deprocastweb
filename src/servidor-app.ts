@@ -1149,6 +1149,34 @@ const rutas: [string, RegExp, Ruta][] = [
     }
   }],
   ['POST', /^\/api\/academia\/sugerir$/, async () => { soloNube('Qué te conviene aprender'); return { sugeridos: await (await import('./academia.ts')).sugerirAprendizajes(db) } }],
+  // Los edificios y el de la Academia (corpus Gnosis, con su página en /academia/): su guardado, el modelo y la voz que
+  // antes le daba claude.ai, y lo que cruza con el resto de Deprocast (eventos, recomendaciones por proyecto).
+  ['GET', /^\/api\/edificios$/, async () => ({ edificios: await (await import('./edificios/index.ts')).listarEdificios(db) })],
+  ['GET', /^\/api\/edificios\/academia\/col$/, async (_, __, q) => ({ docs: (await import('./edificios/academia.ts')).leerColeccion(db, String(q?.get('ruta') ?? '')) })],
+  ['POST', /^\/api\/edificios\/academia\/doc$/, async (b) => (await import('./edificios/academia.ts')).escribirDoc(db, String(b.ruta ?? ''), b.datos)],
+  ['GET', /^\/api\/edificios\/academia\/contexto$/, async () => (await import('./edificios/academia.ts')).contexto(db)],
+  ['POST', /^\/api\/edificios\/academia\/eventos\/(\d+)$/, async (b, [e]) => (await import('./edificios/academia.ts')).decidirEvento(db, id(e), { estado: b.estado, dominio: b.dominio ?? null, nivel: b.nivel == null ? null : Number(b.nivel) })],
+  ['POST', /^\/api\/edificios\/academia\/evento$/, async (b) => (await import('./edificios/academia.ts')).recibirEvento(db, b)],
+  ['POST', /^\/api\/edificios\/academia\/datos$/, async (b) => (await import('./edificios/academia.ts')).importarDatos(db, b)],
+  ['GET', /^\/api\/edificios\/academia\/exportar$/, async () => (await import('./edificios/academia.ts')).exportar(db)],
+  ['POST', /^\/api\/edificios\/academia\/clasificar$/, async (b) => ({ coincidencias: (await import('./edificios/academia.ts')).clasificar(String(b.texto ?? ''), { max: 5 }) })],
+  ['POST', /^\/api\/edificios\/academia\/modelo$/, async (b) => {
+    soloNube('El tutor de la Academia')
+    const { llamarModelo } = await import('./modelo.ts')
+    const r = await llamarModelo({ db, clase: 'mastropiero', agenteId: 'academia' }, {
+      mensajes: Array.isArray(b.mensajes) ? b.mensajes.slice(-40) : [{ role: 'user', content: String(b.mensajes ?? '') }],
+      herramientas: Array.isArray(b.herramientas) ? b.herramientas : [], json: !!b.json, temperatura: b.json ? 0.5 : 0.4, maxTokens: Math.min(8000, Number(b.maxTokens) || 4000),
+    })
+    return { texto: r.texto, llamadas: r.llamadas, modelo: r.modelo }
+  }],
+  ['POST', /^\/api\/edificios\/academia\/voz$/, async (b) => {
+    const { decir } = await import('./voz.ts')
+    const { tramosParaDecir } = await import('./academia.ts')
+    const { dirAdjuntos } = await import('./chat/adjuntos.ts')
+    const urls: string[] = []
+    for (const t of tramosParaDecir(String(b.texto ?? '').slice(0, 2000))) { const u = await decir(db, t, dirAdjuntos()); if (u) urls.push(u) }
+    return { urls }
+  }],
   // Su material: un link, un texto, un archivo ya subido (/api/chat/archivo) o una obra; y si sirve o no.
   ['POST', /^\/api\/academia\/(\d+)\/material$/, async (b, [a]) => ({ material: await (await import('./academia.ts')).sumarMaterial(db, id(a), { url: b.url ?? null, texto: b.texto ?? null, titulo: b.titulo ?? null, archivo: b.archivo ?? null, nombre: b.nombre ?? null, obraId: b.obraId ? Number(b.obraId) : null }) })],
   ['POST', /^\/api\/academia\/(\d+)\/material\/(\d+)$/, async (b, [a, f]) => ({ material: (await import('./academia.ts')).marcarMaterial(db, id(a), id(f), { util: b.util == null ? undefined : Number(b.util), quitar: !!b.quitar }) })],
@@ -2832,6 +2860,11 @@ const servidor = http.createServer(async (req, res) => {
         const r = importarEstado(db, texto, { forzar: url.searchParams.get('forzar') === '1' })
         return void res.end(JSON.stringify(r))
       }
+      // El edificio de la Academia: el zip que exporta (corpus.json y propuestas.json) o el corpus.json solo.
+      if (req.method === 'POST' && url.pathname === '/api/edificios/academia/cargar') {
+        const buf = await leerCrudo(req, 40 * 1024 * 1024)
+        return void res.end(JSON.stringify(await (await import('./edificios/academia.ts')).cargarEdificio(buf, url.searchParams.get('nombre') || '')))
+      }
       // Un audio para el diario: se transcribe y entra como mensaje del operador.
       if (req.method === 'POST' && url.pathname === '/api/diario/audio') {
         const cid = Number(url.searchParams.get('conversacion'))
@@ -2956,6 +2989,20 @@ const servidor = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }))
     }
     return
+  }
+  // El edificio de la Academia: su página (web/academia/) y su corpus, que es una carga (data/academia/, fuera del código).
+  if (url.pathname === '/academia') return void res.writeHead(301, { location: '/academia/' }).end()
+  if (url.pathname === '/academia/' || url.pathname === '/academia/index.html') return servirEstatico(req, res, path.join(WEB, 'academia', 'index.html'), 'text/html; charset=utf-8')
+  if (url.pathname === '/academia/corpus.json' || url.pathname === '/academia/propuestas.json') {
+    const ac = await import('./edificios/academia.ts')
+    const x = ac.servible(url.pathname.endsWith('corpus.json') ? ac.archivoCorpus() : ac.archivoPropuestas())
+    if (!x) return void res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: 'Falta subir el edificio' }))
+    const comunes = { etag: x.etag, vary: 'accept-encoding', 'cache-control': 'no-cache' }
+    if (req.headers['if-none-match'] === x.etag) return void res.writeHead(304, comunes).end()
+    const ae = String(req.headers['accept-encoding'] ?? '')
+    const [cuerpo, cod] = x.br && /\bbr\b/.test(ae) ? [x.br, 'br'] : x.gz && /\bgzip\b/.test(ae) ? [x.gz, 'gzip'] : [x.crudo, null]
+    res.writeHead(200, { ...comunes, 'content-type': 'application/json; charset=utf-8', 'content-length': cuerpo.length, ...(cod ? { 'content-encoding': cod } : {}) })
+    return void res.end(req.method === 'HEAD' ? undefined : cuerpo)
   }
   const archivo = path.join(WEB, url.pathname === '/' ? 'index.html' : path.normalize(url.pathname))
   // El Deprocast de un usuario que se quedó sin pantalla (la carpeta de su versión se borró en un deploy): se reinicia

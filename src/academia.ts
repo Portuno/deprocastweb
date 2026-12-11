@@ -20,6 +20,7 @@ import { pedirVisual } from './taller-cola.ts'
 import { leerArtefacto } from './taller.ts'
 import { anotarSilencioso, leccionesPara } from './devoluciones.ts'
 import { anotar } from './decisiones.ts'
+import { academiaGnosisParaPrompt } from './edificios/academia.ts'
 import { anotarRespuesta, bajarDominio, conceptoPorNombre, conceptosDe, conceptosParaRepasar, deTemario, dominioHoy, frontera, guardarMapa, leerConcepto, marcarSabidos, nivelSabido, programarRepaso, ritmoDe, SABIDO, type Concepto } from './conceptos.ts'
 
 export const NIVELES_TUTOR = [
@@ -129,8 +130,11 @@ export function listarDominios(db: Db, ahora = Date.now()) {
 /** Para Mastropiero: sus dominios con el nivel en que está cada uno. */
 export function academiaParaPrompt(db: Db, ahora = Date.now()): string {
   const xs = listarDominios(db, ahora).filter((d) => d.estado === 'activo')
-  if (!xs.length) return ''
-  return `Su Academia (lo que está aprendiendo, con un tutor de 6 niveles: ${NIVELES_TUTOR.map((n) => n.nombre).join(' → ')}): ${xs.map((d) => `${d.tema} en nivel ${d.tutorNivel} (${d.nivelNombre})${d.examen ? ', con el examen habilitado' : ''}${d.ritmo && d.ritmo.estado !== 'lograda' ? ` — meta: ${d.ritmo.texto}` : ''}`).join('; ')}.`
+  // El edificio de la Academia (corpus Gnosis): sus niveles, metas, exámenes y lo que le piden sus proyectos.
+  let gnosis = ''
+  try { gnosis = academiaGnosisParaPrompt(db, ahora) } catch { /* sin edificio cargado */ }
+  if (!xs.length) return gnosis
+  return `${gnosis ? `${gnosis}\n` : ''}Su tutor de clases (lo que está aprendiendo, con un tutor de 6 niveles: ${NIVELES_TUTOR.map((n) => n.nombre).join(' → ')}): ${xs.map((d) => `${d.tema} en nivel ${d.tutorNivel} (${d.nivelNombre})${d.examen ? ', con el examen habilitado' : ''}${d.ritmo && d.ritmo.estado !== 'lograda' ? ` — meta: ${d.ritmo.texto}` : ''}`).join('; ')}.`
 }
 
 // ─── preparar ───────────────────────────────────────────────────────────

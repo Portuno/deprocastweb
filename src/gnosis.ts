@@ -58,6 +58,20 @@ export function cronicaDelDia(db: Db, fecha: string): { texto: string; entidades
   const practicas = db.prepare(`SELECT a.tema, p.minutos, p.que FROM practicas p JOIN aprendizajes a ON a.id = p.aprendizaje_id WHERE p.fecha = ?`).all(fecha) as { tema: string; minutos: number | null; que: string | null }[]
   if (practicas.length) partes.push(`## Aprendizaje\n${practicas.map((x) => `${x.tema}${x.minutos ? ` ${x.minutos} min` : ''}${x.que ? `: ${x.que}` : ''}`).join('\n')}`)
 
+  // La Academia (el edificio): lo que rindió adentro y lo de afuera que reconoció como estudio.
+  const aca = db.prepare(`SELECT tipo, origen, dominio, nivel, datos FROM academia_eventos WHERE fecha = ? AND estado != 'descartado' AND tipo IN ('examen', 'nivel', 'obra_terminada', 'sesion') ORDER BY id`).all(fecha) as { tipo: string; origen: string; dominio: string | null; nivel: number | null; datos: string }[]
+  if (aca.length) {
+    const linea = (e: (typeof aca)[number]) => {
+      const d = JSON.parse(e.datos || '{}')
+      const donde = `${e.dominio ?? '?'}${e.nivel ? ` nivel ${e.nivel}` : ''}`
+      return e.tipo === 'examen' ? `Práctica de ${donde}: ${d.ok}/${d.tot}${d.aprobo ? ' (aprobada)' : ''}.`
+        : e.tipo === 'nivel' ? `Llegó al nivel ${e.nivel} de ${e.dominio}.`
+        : e.tipo === 'obra_terminada' ? `Terminó «${d.titulo ?? d.obra}» (${donde}).`
+        : `Estudio afuera en ${donde}: ${d.que ?? ''}${d.minutos ? ` (${d.minutos} min)` : ''}.`
+    }
+    partes.push(`## Academia\n${aca.map(linea).join('\n')}`)
+  }
+
   const dijo = (db.prepare(`SELECT COUNT(*) AS n FROM mensajes m JOIN conversaciones c ON c.id = m.conversacion_id WHERE m.rol = 'operador' AND c.con = 'mastropiero' AND m.en >= ? AND m.en < ?`).get(desde, hasta) as { n: number }).n
   if (!partes.length) return { texto: '', entidades: [] }
   const encabezado = `# Crónica del ${new Date(`${fecha}T12:00:00`).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}${dijo ? `\n(Le habló a Mastropiero ${dijo} ${dijo === 1 ? 'vez' : 'veces'}.)` : ''}`

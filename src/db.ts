@@ -2092,6 +2092,27 @@ CREATE TABLE IF NOT EXISTS practicas (
   creado_en INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS practicas_aprendizaje ON practicas(aprendizaje_id, fecha);
+-- El edificio de la Academia (corpus Gnosis): sus documentos (perfil, repaso, curaduría; la página los guarda como
+-- en su base de antes, por ruta) y los eventos gnosis-evento que van y vienen entre la Academia y el resto de Deprocast.
+CREATE TABLE IF NOT EXISTS academia_docs (
+  ruta TEXT PRIMARY KEY,               -- data/users/yo/perfil, curaduria/dist-robot…
+  datos TEXT NOT NULL,                 -- JSON
+  en INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS academia_eventos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  clave TEXT UNIQUE,                   -- de dónde salió (mision:12, pieza:40, examen:robot.2:2026-12-10): no se repite
+  fecha TEXT NOT NULL,
+  tipo TEXT NOT NULL,                  -- sesion | obra_terminada | proyecto | nota | pregunta | meta | fuente | examen | nivel
+  origen TEXT NOT NULL,                -- deprocast (lo que hizo afuera) | academia (lo que hizo adentro) | app
+  dominio TEXT,
+  nivel INTEGER,
+  tema TEXT,
+  datos TEXT,                          -- JSON
+  estado TEXT NOT NULL DEFAULT 'nuevo', -- nuevo | aplicado | descartado
+  en INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS academia_eventos_en ON academia_eventos(estado, en);
 -- La Academia (plan v23): cada dominio con su tutor de seis niveles. Una sesión es una clase (explicación, ejemplos,
 -- preguntas y el visual que le sirve) o un examen para subir de nivel; los turnos son sus respuestas con la devolución.
 CREATE TABLE IF NOT EXISTS tutor_sesiones (

@@ -184,6 +184,7 @@ export function taxonomia(): Tipo[] {
 export const NO_SON_TAXONOMIA: Record<string, string> = {
   'src/academia.ts:NIVELES_TUTOR': 'niveles de explicación del tutor, no clasifican material',
   'src/academia.ts:VISUALES': 'formato de un visual del tutor',
+  'src/edificios/academia.ts:TIPOS_EVENTO': 'qué pasó entre la Academia y Deprocast (sesión, examen, fuente…), no clasifica material',
   'src/apps.ts:PERMISOS': 'permisos de apps externas',
   'src/ayudantes.ts:CLASES_AYUDANTE': 'subconjunto de clases de agente, ya en agente.clase',
   'src/dispositivos.ts:TIPOS_DISPOSITIVO': 'aparatos del operador',

@@ -2043,6 +2043,39 @@ ${a.detalle ?? ''}`)
     resumen: (a) => `anotó que quiere aprender ${recorte(a.tema, 40)}`,
   },
   {
+    nombre: 'ver_academia', familia: 'lectura',
+    descripcion: 'El edificio de la Academia (corpus Gnosis: 12 casas, 72 dominios, 6 niveles, quántomos con fuente): en qué nivel está en cada dominio, sus metas, los últimos exámenes, qué le conviene estudiar para destrabar cada proyecto y lo que espera su ok (fuentes de su corpus, evidencia de nivel). Con «texto», además, a qué dominios y temas de la Academia corresponde ese texto. Para «qué estudio para X», «en qué voy en la Academia», «esto de qué dominio es».',
+    parametros: S({ texto: str('Un texto para ubicar en la Academia (opcional)') }),
+    ejecutar: async (a, { db }) => {
+      const ac = await import('../edificios/academia.ts')
+      const c = ac.contexto(db)
+      if (!c.cargado) return { error: 'La Academia todavía no tiene su corpus: se sube desde /academia/ (el zip que exporta la Academia).' }
+      return {
+        resumen: ac.academiaGnosisParaPrompt(db),
+        recomendaciones: c.recomendaciones.map((r) => ({ proyecto: r.proyecto.nombre, trabado: r.trabado, por_que: r.porque, estudiar: `${r.nombre} nivel ${r.nivel}`, tema: r.temaTexto, obra: r.obra?.titulo ?? null, microtarea: r.microtarea, link: `/academia/#d-${r.dominio}` })),
+        para_revisar: c.pendientes.slice(0, 12).map((e) => ({ tipo: e.tipo, dominio: e.dominio, nivel: e.nivel, que: e.datos.titulo ?? e.datos.que ?? null })),
+        ...(a.texto ? { ubicacion: ac.clasificar(String(a.texto), { max: 4 }) } : {}),
+        donde: '/academia/',
+      }
+    },
+    resumen: () => 'miró la Academia',
+  },
+  {
+    nombre: 'avisar_academia', familia: 'accion',
+    descripcion: 'Le avisa a la Academia algo que hizo afuera (gnosis-evento): una sesión de estudio, una obra terminada, un proyecto que es evidencia de nivel, una nota o una pregunta sobre un tema. Si no sabés el dominio, pasá el texto y la Academia lo ubica. Queda para que él lo revise ahí; nada entra validado solo.',
+    parametros: S({ tipo: str('sesion | obra_terminada | proyecto | nota | pregunta'), texto: str('Qué hizo, la obra, el proyecto, la nota o la pregunta'), dominio: str('id del dominio de la Academia (opcional)'), nivel: int('1 a 6 (opcional)'), minutos: int('Para una sesión') }, ['tipo', 'texto']),
+    ejecutar: async (a, { db }) => {
+      const ac = await import('../edificios/academia.ts')
+      const x = a.dominio ? null : ac.clasificar(String(a.texto), { max: 1, min: 6 })[0] ?? null
+      const dominio = a.dominio || x?.dominio || null
+      const tipo = String(a.tipo)
+      const datos = tipo === 'sesion' ? { minutos: a.minutos ?? null, que: a.texto } : tipo === 'obra_terminada' ? { obra: a.texto, titulo: a.texto } : tipo === 'proyecto' ? { titulo: a.texto, estado: 'en curso' } : { texto: a.texto }
+      const id = ac.anotarEvento(db, { tipo, origen: 'deprocast', dominio, nivel: a.nivel ?? x?.nivel ?? null, tema: x?.tema ?? null, datos: { ...datos, de: 'chat' } })
+      return { id, dominio, nombre: x?.nombre ?? null, donde: '/academia/#deprocast' }
+    },
+    resumen: (a) => `le avisó a la Academia: ${recorte(a.texto, 40)}`,
+  },
+  {
     nombre: 'sugerir_aprendizajes', familia: 'accion',
     descripcion: 'Propone hasta 3 cosas que le conviene aprender para lo que viene (eventos con fecha, Radar) y lo que quiere (principal, primarias, metas por horizonte). Quedan en 📥 Para validar; él las acepta o descarta.',
     parametros: S({}),
@@ -3477,7 +3510,7 @@ export const GRUPOS: Record<string, string[]> = {
   plata: ['anular_movimiento', 'corregir_movimiento', 'ver_finanzas', 'fijar_meta_mes', 'ver_compras', 'marcar_compras', 'ver_monedero', 'asentar_en_monedero', 'atribuir_ingreso', 'ajustar_monedero', 'ver_mercados', 'anotar_cuotas', 'anotar_encuestas'],
   agenda: ['ver_errores_telefono', 'ver_calendario', 'crear_evento_calendario', 'editar_evento_calendario', 'borrar_evento_calendario', 'agendar_en_calendario', 'reservar', 'ver_reservas', 'actualizar_reserva', 'recordar_en_telefono', 'ver_diario_dia', 'ver_recorrido', 'buscar_por_lugar', 'guardar_lugar', 'privacidad_recorrido', 'recorrido_rango', 'ver_escala'],
   gente: ['ver_comunicaciones', 'buscar_contacto', 'ver_relaciones', 'editar_persona', 'nueva_persona', 'ver_persona', 'editar_yo', 'ver_personas', 'ficha_empresa', 'ver_ficha', 'editar_ficha', 'investigar_ficha'],
-  aprender: ['crear_aprendizaje', 'crear_dominio', 'sugerir_aprendizajes', 'buscar_fuentes_dominio', 'sumar_material_dominio', 'fijar_meta_dominio', 'entregar_proyecto', 'ver_revision', 'ver_huecos', 'preparar_sesion_tutor', 'registrar_practica', 'ver_aprendizajes', 'ver_idiomas', 'crear_idioma'],
+  aprender: ['ver_academia', 'avisar_academia', 'crear_aprendizaje', 'crear_dominio', 'sugerir_aprendizajes', 'buscar_fuentes_dominio', 'sumar_material_dominio', 'fijar_meta_dominio', 'entregar_proyecto', 'ver_revision', 'ver_huecos', 'preparar_sesion_tutor', 'registrar_practica', 'ver_aprendizajes', 'ver_idiomas', 'crear_idioma'],
   mente: ['responder_pregunta', 'votar_criba', 'ver_bucles', 'cerrar_bucle', 'ver_evidencia', 'anotar_evidencia', 'ver_suenos', 'anotar_sueno', 'ver_modelos', 'que_haria', 'sumar_modelo', 'ver_bitacora', 'ver_gemelo', 'ver_hipotesis', 'probar_hipotesis', 'ver_brujula', 'preguntarle_despues', 'ver_respuestas', 'armar_criba', 'ver_cribas', 'audio_de_voz', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo'],
   clientes: ['ver_encargos', 'crear_encargo', 'puntuar_area', 'guia_de_entrevista', 'armar_asis', 'armar_tobe', 'hoja_de_valor', 'extraccion_cliente', 'plan_extraccion', 'correo_extraccion', 'hoja_citable', 'ver_ficha', 'investigar_ficha', 'preguntar_a_logos', 'ver_posicion_ias', 'pregunta_posicion_ias', 'medir_posicion_ias'],
   programados: ['programar_encargo', 'ver_programados', 'cambiar_programado', 'borrar_programado'],
