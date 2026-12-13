@@ -2,7 +2,9 @@
  * La puerta MCP (plan v29): sus herramientas (Claude Code, Claude Desktop, otras apps suyas) usan Deprocast como cerebro.
  * - POST /mcp, JSON-RPC 2.0 sobre HTTP sin streaming (cada pedido vuelve como un JSON), sin dependencias: initialize,
  *   notifications/initialized, ping, tools/list y tools/call. Acepta lotes.
- * - Entra con el token de una app conectada que tenga el permiso «leer» (Authorization: Bearer dpc_…).
+ * - Entra con el token de una app conectada que tenga el permiso «leer», «memoria» o los dos (Authorization: Bearer
+ *   dpc_…). Cada permiso abre su lista: «leer» el archivo (HERRAMIENTAS_MCP), «memoria» lo que Mastropiero sabe del dueño
+ *   de la cuenta (HERRAMIENTAS_MEMORIA). Cada app ve y llama solo las de sus permisos.
  * - De solo lectura: expone una lista cerrada de herramientas de lectura del chat. Nada que escriba, publique, borre,
  *   mueva plata ni toque salud. Cada llamada queda registrada y hay un tope por minuto.
  */
@@ -17,6 +19,12 @@ export const HERRAMIENTAS_MCP = [
   // Explorar internet sin cuenta (plan v31): buscar adentro de una plataforma, listar y leer cualquier link.
   'buscar_en', 'explorar', 'leer_pagina',
 ]
+/**
+ * Con el permiso «memoria»: los recuerdos vigentes del dueño de la cuenta (hechos, metas, preferencias, sueños, visión)
+ * y una ficha de personaje (la suya por defecto). Es lo más personal de la cuenta: va aparte de «leer» para darlo solo a
+ * quien lo necesita (un personaje de Ludus que lee su propio perfil antes de escribir).
+ */
+export const HERRAMIENTAS_MEMORIA = ['leer_memoria', 'ver_personaje']
 export const VERSIONES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 export const TOPE_POR_MINUTO = 60
 
@@ -25,9 +33,14 @@ type Respuesta = { jsonrpc: '2.0'; id: string | number | null; result?: unknown;
 
 const ventana = new Map<number, number[]>()
 
-export function herramientasMcp(): Herramienta[] {
-  return HERRAMIENTAS_MCP.map((n) => HERRAMIENTAS.find((h) => h.nombre === n)).filter((h): h is Herramienta => !!h && h.familia === 'lectura')
+/** Las que puede ver y llamar una app, según sus permisos («leer» por defecto). Siempre de familia «lectura». */
+export function herramientasMcp(permisos: readonly string[] = ['leer']): Herramienta[] {
+  const nombres = [...(permisos.includes('leer') ? HERRAMIENTAS_MCP : []), ...(permisos.includes('memoria') ? HERRAMIENTAS_MEMORIA : [])]
+  return nombres.map((n) => HERRAMIENTAS.find((h) => h.nombre === n)).filter((h): h is Herramienta => !!h && h.familia === 'lectura')
 }
+
+/** Si una app puede entrar por la puerta MCP: con «leer» o con «memoria». */
+export const entraPorMcp = (permisos: readonly string[]) => permisos.includes('leer') || permisos.includes('memoria')
 
 /** Lo que entra por POST /mcp ya parseado. null = nada que contestar (solo notificaciones): el servidor responde 202. */
 export async function atenderMcp(db: Db, cuerpo: unknown, app: App, ahora = Date.now()): Promise<Respuesta | Respuesta[] | null> {
@@ -52,15 +65,18 @@ async function uno(db: Db, p: unknown, app: App, ahora: number): Promise<Respues
         protocolVersion: VERSIONES.includes(pedida) ? pedida : VERSIONES[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'deprocast', title: 'Deprocast', version: '1.0.0' },
-        instructions: 'Deprocast de solo lectura: su archivo (corpus), sus personas y su grafo de ideas, el Observatorio, las misiones de sus agentes, su día y sus informes (ver_informe con desde y hasta arma cualquier período). Citá las piezas con [#id].',
+        instructions: [
+          app.permisos.includes('leer') ? 'Deprocast de solo lectura: su archivo (corpus), sus personas y su grafo de ideas, el Observatorio, las misiones de sus agentes, su día y sus informes (ver_informe con desde y hasta arma cualquier período). Citá las piezas con [#id].' : '',
+          app.permisos.includes('memoria') ? 'Su memoria (leer_memoria: hechos, metas, preferencias, sueños y visión del dueño de esta cuenta) y su ficha (ver_personaje, «jugador» por defecto). Solo lectura.' : '',
+        ].filter(Boolean).join(' '),
       })
     }
     case 'ping': return ok(id, {})
     case 'tools/list':
-      return ok(id, { tools: herramientasMcp().map((h) => ({ name: h.nombre, description: h.descripcion, inputSchema: h.parametros, annotations: { readOnlyHint: true, openWorldHint: false } })) })
+      return ok(id, { tools: herramientasMcp(app.permisos).map((h) => ({ name: h.nombre, description: h.descripcion, inputSchema: h.parametros, annotations: { readOnlyHint: true, openWorldHint: false } })) })
     case 'tools/call': {
       const nombre = String(params?.name ?? '')
-      const h = herramientasMcp().find((x) => x.nombre === nombre)
+      const h = herramientasMcp(app.permisos).find((x) => x.nombre === nombre)
       if (!h) return error(id, -32602, `No existe la herramienta ${nombre || '(sin nombre)'}`)
       if (!dentroDelTope(app.id, ahora)) return ok(id, texto(`Muchas llamadas: el tope es ${TOPE_POR_MINUTO} por minuto.`, true))
       const t0 = performance.now()

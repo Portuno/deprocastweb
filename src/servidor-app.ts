@@ -1124,7 +1124,7 @@ const rutas: [string, RegExp, Ruta][] = [
   ['POST', /^\/api\/google\/cliente$/, async (b) => (await import('./google/oauth.ts')).guardarCliente(db, { json: b.json ? String(b.json) : undefined, id: b.id ? String(b.id) : undefined, secreto: b.secreto ? String(b.secreto) : undefined }, b.origen ? String(b.origen) : undefined)],
   ['POST', /^\/api\/google\/sincronizar$/, async () => (await import('./google/gmail.ts')).sincronizarGmail(db)],
   ['POST', /^\/api\/google\/desconectar$/, async () => { await (await import('./google/oauth.ts')).desconectarGoogle(db); return { ok: true } }],
-  ['GET', /^\/api\/apps-conectadas$/, async () => { const a = await import('./apps.ts'); const m = await import('./mcp.ts'); return { apps: a.listarApps(db), permisos: a.PERMISOS, mcp: { herramientas: m.HERRAMIENTAS_MCP, llamadas: m.llamadasMcp(db, 12) } } }],
+  ['GET', /^\/api\/apps-conectadas$/, async () => { const a = await import('./apps.ts'); const m = await import('./mcp.ts'); return { apps: a.listarApps(db), permisos: a.PERMISOS, mcp: { herramientas: m.HERRAMIENTAS_MCP, memoria: m.HERRAMIENTAS_MEMORIA, llamadas: m.llamadasMcp(db, 12) } } }],
   ['POST', /^\/api\/apps-conectadas$/, async (b) => (await import('./apps.ts')).crearApp(db, String(b.nombre ?? ''), Array.isArray(b.permisos) ? b.permisos : ['suenos'])],
   ['POST', /^\/api\/apps-conectadas\/(\d+)\/revocar$/, async (_, [a]) => { (await import('./apps.ts')).revocarApp(db, id(a)); return { ok: true } }],
   ['GET', /^\/api\/foco$/, async (_, __, q) => (await import('./foco.ts')).tendenciaFoco(db, Math.min(60, Number(q.get('dias')) || 14))],
@@ -2455,7 +2455,7 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
 }
 
 /**
- * La puerta MCP (plan v29): POST /mcp con el token de una app que tenga «leer». JSON-RPC sin streaming y sin sesión;
+ * La puerta MCP (plan v29): POST /mcp con el token de una app que tenga «leer» o «memoria». JSON-RPC sin streaming y sin sesión;
  * GET y DELETE no abren nada (405). Un Origin de otro sitio no entra (lo pide el protocolo contra el DNS rebinding).
  */
 async function atenderMcp(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -2463,11 +2463,13 @@ async function atenderMcp(req: http.IncomingMessage, res: http.ServerResponse) {
   if (req.method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end()
   if (!origenPermitido(req)) return responder(403, { error: 'Origen no permitido' })
   const apps = await import('./apps.ts')
-  const { app, motivo } = apps.autenticarApp(db, req.headers.authorization, 'leer')
-  if (!app) return responder(motivo === 'sin_permiso' ? 403 : 401, { error: motivo === 'sin_permiso' ? 'Esta app no tiene el permiso «leer» (MCP)' : 'Falta el token o no es válido (Authorization: Bearer dpc_…)' })
+  const mcp = await import('./mcp.ts')
+  const { app } = apps.autenticarApp(db, req.headers.authorization)
+  if (!app) return responder(401, { error: 'Falta el token o no es válido (Authorization: Bearer dpc_…)' })
+  if (!mcp.entraPorMcp(app.permisos)) return responder(403, { error: 'Esta app no tiene el permiso «leer» ni «memoria» (MCP)' })
   let cuerpo: unknown
   try { cuerpo = JSON.parse((await leerCrudo(req, 1024 * 1024)).toString('utf8')) } catch { return responder(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON inválido' } }) }
-  const r = await (await import('./mcp.ts')).atenderMcp(db, cuerpo, app)
+  const r = await mcp.atenderMcp(db, cuerpo, app)
   return r ? responder(200, r) : responder(202)
 }
 

@@ -18,6 +18,19 @@ Todo pedido lleva `Authorization: Bearer dpc_…`. El token se ve una sola vez a
 | `leer` | La puerta MCP (`POST <base>/mcp`): buscar en el corpus, leer piezas, entidades, el grafo, el día, el informe y explorar internet. Solo lectura. |
 | `cargar` | `POST <base>/api/apps/cargar`: documentos y notas al corpus. |
 | `mensaje` | `POST <base>/api/apps/mensaje`: hablarle a Mastropiero. |
+| `memoria` | Por la puerta MCP (`POST <base>/mcp`): `leer_memoria` (hechos, metas, preferencias, sueños y visión del dueño de la cuenta, filtrables por tipo u horizonte) y `ver_personaje` (su ficha: historia, inventario y misiones; «jugador» por defecto). Solo lectura y sin gastar tokens. |
+
+`leer` y `memoria` abren la misma puerta MCP, cada uno con su lista: una app ve y llama solo las herramientas de sus permisos. Con los dos, ve las dos listas.
+
+## Leer su memoria
+
+Para un agente con su propia cuenta (un personaje de Ludus, por ejemplo), su memoria es su perfil: lo que Mastropiero fue anotando de lo que cargó y de lo que le dijo. Con el permiso `memoria` lo lee al instante:
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "leer_memoria", "arguments": { "horizonte": "campamento" } } }
+```
+
+Vuelve en `result.content[0].text`, como JSON: `[{"id": 31, "fecha": "2026-12-13", "tipo": "preferencia", "horizonte": "campamento", "texto": "…"}]`. Sin argumentos, los vigentes (hasta 120), del más nuevo al más viejo.
 
 ## Cargar
 

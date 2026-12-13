@@ -2,8 +2,10 @@
  * Apps conectadas: otras apps suyas (Morpheon, la de sueños, y las que vengan) le hablan a Deprocast con un token.
  * - El token se ve UNA vez, al crearla; acá queda su hash (SHA-256) y el prefijo para reconocerlo. Se compara en tiempo
  *   constante y se puede revocar. Cada app tiene permisos por tipo: suenos, eventos, leer (la puerta MCP), cargar
- *   (documentos y notas al corpus) y mensaje (hablarle a Mastropiero). Con cargar y mensaje, un agente de afuera (un
- *   bot que usa su propia cuenta de Deprocast, por ejemplo) maneja su información adentro.
+ *   (documentos y notas al corpus), mensaje (hablarle a Mastropiero) y memoria (por la misma puerta MCP, lo que
+ *   Mastropiero sabe del dueño de la cuenta y su ficha: leer_memoria y ver_personaje). Con cargar, mensaje y memoria,
+ *   un agente de afuera (un bot que usa su propia cuenta de Deprocast, como un personaje de Ludus) maneja su
+ *   información adentro y lee su perfil sin gastar tokens.
  * - Las rutas de apps (/api/apps/…) van con «Authorization: Bearer <token>», sin la cookie de la pantalla: nada más.
  */
 import crypto from 'node:crypto'
@@ -11,7 +13,7 @@ import { json, type Db } from './db.ts'
 import { asegurarFuente, corregirPieza, insertar, piezaPorOrigen, type Nivel } from './corpus.ts'
 import { buscadorCacheado } from './entidades.ts'
 
-export const PERMISOS = ['suenos', 'eventos', 'leer', 'cargar', 'mensaje'] as const
+export const PERMISOS = ['suenos', 'eventos', 'leer', 'cargar', 'mensaje', 'memoria'] as const
 export type Permiso = (typeof PERMISOS)[number]
 export type App = { id: number; nombre: string; prefijo: string; permisos: Permiso[]; creadaEn: number; ultimaVez: number | null; usos: number; revocadaEn: number | null }
 

@@ -68,3 +68,44 @@ test('MCP: initialize, tools/list, tools/call, notificaciones, errores, lotes, t
   apps.revocarApp(db, app.id, T)
   assert.equal(apps.autenticarApp(db, `Bearer ${token}`, 'leer').motivo, 'invalido', 'revocado no entra')
 })
+
+test('Permiso «memoria»: leer_memoria y ver_personaje solo para quien lo tiene; con «leer» solo, no aparecen', async () => {
+  const db = abrir(':memory:')
+  const { recordar } = await import('../src/memoria.ts')
+  recordar(db, { texto: 'A mi editor no le gusta lo solemne', tipo: 'preferencia', horizonte: 'campamento' }, T)
+  for (const n of mcp.HERRAMIENTAS_MEMORIA) {
+    const h = HERRAMIENTAS.find((x) => x.nombre === n)
+    assert.ok(h, `${n} existe en el chat`)
+    assert.equal(h!.familia, 'lectura', `${n} es de lectura`)
+  }
+  assert.ok(mcp.HERRAMIENTAS_MEMORIA.every((n) => !mcp.HERRAMIENTAS_MCP.includes(n)), 'van aparte de «leer»')
+
+  const lector = apps.crearApp(db, 'Claude Code', ['leer'], T).app
+  const ludus = apps.crearApp(db, 'Ludus', ['memoria', 'cargar', 'mensaje'], T).app
+  const ambas = apps.crearApp(db, 'Las dos', ['leer', 'memoria'], T).app
+  const morpheon = apps.crearApp(db, 'Morpheon', ['suenos'], T).app
+  assert.equal(mcp.entraPorMcp(lector.permisos), true)
+  assert.equal(mcp.entraPorMcp(ludus.permisos), true)
+  assert.equal(mcp.entraPorMcp(morpheon.permisos), false, 'sin «leer» ni «memoria» no entra')
+
+  const nombres = async (app: any) => ((await mcp.atenderMcp(db, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, app, T)) as any).result.tools.map((t: any) => t.name)
+  assert.deepEqual(await nombres(lector), mcp.HERRAMIENTAS_MCP)
+  assert.deepEqual(await nombres(ludus), mcp.HERRAMIENTAS_MEMORIA)
+  assert.deepEqual(await nombres(ambas), [...mcp.HERRAMIENTAS_MCP, ...mcp.HERRAMIENTAS_MEMORIA])
+
+  const llamar = (app: any, name: string, args = {}) => mcp.atenderMcp(db, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }, app, T) as Promise<any>
+  const negada = await llamar(lector, 'leer_memoria')
+  assert.equal(negada.error.code, -32602, 'con «leer» solo, leer_memoria no existe')
+  const mem = await llamar(ludus, 'leer_memoria', { tipo: 'preferencia' })
+  assert.equal(mem.result.isError, false)
+  const recuerdos = JSON.parse(mem.result.content[0].text)
+  assert.equal(recuerdos[0].texto, 'A mi editor no le gusta lo solemne')
+  assert.equal(recuerdos[0].horizonte, 'campamento')
+  const ficha = await llamar(ludus, 'ver_personaje')
+  assert.equal(ficha.result.isError, false, ficha.result.content[0].text)
+  assert.equal((await llamar(ludus, 'buscar_corpus', { consulta: 'x' })).error.code, -32602, 'con «memoria» solo, el archivo no')
+
+  const ini: any = await mcp.atenderMcp(db, { jsonrpc: '2.0', id: 3, method: 'initialize', params: {} }, ludus, T)
+  assert.match(ini.result.instructions, /leer_memoria/)
+  assert.doesNotMatch(ini.result.instructions, /Observatorio/)
+})
