@@ -55,7 +55,7 @@ async function gh<T = any>(metodo: string, ruta: string, cuerpo?: unknown): Prom
   const texto = await r.text()
   const j = texto ? (() => { try { return JSON.parse(texto) } catch { return texto } })() : null
   // Fragua #277: un 403 «Resource not accessible» es un permiso que le falta al token, no un error del cambio: se dice cuál.
-  if (r.status === 403 && /not accessible/i.test(String(j?.message ?? texto))) throw Object.assign(new Error(faltaPermiso(metodo, ruta)), { status: 403, permiso: true })
+  if (r.status === 403 && /not accessible|access to repository not granted|permission/i.test(String(j?.message ?? texto))) throw Object.assign(new Error(faltaPermiso(metodo, ruta)), { status: 403, permiso: true })
   if (!r.ok) throw Object.assign(new Error(`GitHub ${r.status}: ${j?.message ?? String(texto).slice(0, 200)}`), { status: r.status })
   return j as T
 }
@@ -65,6 +65,29 @@ export function faltaPermiso(metodo: string, ruta: string): string {
   const cual = /^\/pulls/.test(ruta) ? (/\/merge$/.test(ruta) ? '«Pull requests» y «Contents» en Read and write' : '«Pull requests» en Read and write')
     : /^\/git\//.test(ruta) || metodo !== 'GET' ? '«Contents» en Read and write' : '«Contents» y «Metadata» en Read'
   return `El token de La Fragua no tiene permiso para esto (GitHub 403 en ${metodo} ${ruta}). En GitHub → Settings → Developer settings → Fine-grained tokens → el token de Deprocast → Repository permissions, dale ${cual}. No hace falta cambiarlo en NaN: el mismo token sirve apenas guardás el permiso.`
+}
+
+/**
+ * Fragua #422: ¿el token puede escribir en el repo? Se pregunta ANTES de forjar (antes se forjaba entera, minutos de
+ * modelo y de tests, y recién al final GitHub decía 403 en POST /git/blobs). Primero el permiso que GitHub dice
+ * (permissions.push), y después la prueba de verdad: crear un blob chiquito, que es justo lo que fallaba (un blob suelto
+ * no entra a ninguna rama y GitHub lo limpia solo). Devuelve el motivo si no puede, con el permiso que falta; null si
+ * puede, o si no se pudo saber (la red, un 5xx): eso no frena la forja, ya avisará el paso real.
+ */
+export async function permisoParaForjar(): Promise<{ motivo: string; status: number } | null> {
+  const corta = (e: unknown) => {
+    const x = e as { status?: number; permiso?: boolean }
+    if (x.permiso) return { motivo: (e as Error).message, status: 403 }
+    if (x.status === 401) return { motivo: 'El token de GitHub de la Fragua venció o no vale (GitHub 401).', status: 401 }
+    if (x.status === 403 || x.status === 404) return { motivo: faltaPermiso('POST', '/git/blobs'), status: x.status }
+    return null
+  }
+  try {
+    const r = await gh<{ permissions?: { push?: boolean } } | null>('GET', '')
+    if (r && typeof r === 'object' && r.permissions && r.permissions.push === false) return { motivo: faltaPermiso('POST', '/git/blobs'), status: 403 }
+  } catch (e) { const c = corta(e); if (c) return c }
+  try { await gh('POST', '/git/blobs', { content: 'La Fragua de Deprocast: prueba de permiso antes de forjar.', encoding: 'utf-8' }) } catch (e) { const c = corta(e); if (c) return c }
+  return null
 }
 
 /**

@@ -8,7 +8,7 @@
  *   descartar_forja. Nada se aplica sin su ok explícito.
  */
 import type { Db } from './db.ts'
-import { aprobarForja, descartarForja, forjarMejora, leerForja, porQueNoSePuedeForjar, type Forja } from './fragua.ts'
+import { aprobarForja, descartarForja, forjarMejora, leerForja, porQueNoSePuedeForjar, reabrirPullRequest, type Forja } from './fragua.ts'
 
 export type Botones = { texto: string; dato: string }[][]
 
@@ -44,6 +44,13 @@ export function motivoDe(salida: string | null): string {
 /** El aviso de una forja terminada: qué pasó, qué cambió y, si está lista, los botones para decidir ahí mismo. */
 export function avisoDeForja(f: Forja): { texto: string; botones?: Botones } {
   const titulo = f.pedido.split('\n')[0].slice(0, 120)
+  if (f.estado === 'permisos') {
+    return {
+      texto: `⚒ La forja #${f.id} («${titulo}») pasó el typecheck y los tests, pero GitHub no dejó abrir el pull request: ${motivoDe((f.salida ?? '').split('Pasó todo, pero GitHub no dejó abrir el pull request: ')[1] ?? null) || 'falta permiso al token'}. El cambio quedó guardado: cuando le des el permiso, el pull request se abre solo.`,
+      botones: [[{ texto: '↻ Abrir el pull request', dato: `fr:a:${f.id}` }, { texto: '✕ Descartar', dato: `fr:x:${f.id}` }]],
+    }
+  }
+  if (f.estado === 'interrumpida') return { texto: `⚒ La forja #${f.id} («${titulo}») se cortó porque el servidor se reinició${f.paso ? ` (iba por: ${f.paso})` : ''}. No cuenta como intento: la volvés a forjar desde La Fragua o pidiéndomelo.` }
   if (f.estado !== 'lista') {
     const que = f.estado === 'rota' ? `quedó hecha pero no pasa los tests${motivoDe(f.salida) ? `: ${motivoDe(f.salida)}` : ''}` : `no salió: ${motivoDe(f.salida) || 'sin motivo anotado'}`
     return { texto: `⚒ La forja #${f.id} («${titulo}») ${que}. Está en La Fragua.` }
@@ -95,6 +102,11 @@ export function forjarYAvisar(db: Db, p: { propuestaId?: number | null; pedido?:
     if (f.estado !== 'lista' && f.propuestaId && db.prepare(`SELECT 1 FROM fragua WHERE propuesta_id = ? AND id != ? AND estado IN ('fallo', 'rota')`).get(f.propuestaId, f.id)) return
     const a = avisoDeForja(f)
     mensajeDeMastropiero(db, conversacionHoy(db).id, a.texto, { botones: a.botones, clave: `forja:${f.id}:${f.estado}` })
+  }, async (e) => {
+    // Fragua #422: lo que no llega ni a arrancar (el token sin permiso, otra que se quedó colgada) también se le dice.
+    const { mensajeDeMastropiero, conversacionHoy } = await import('./chat/index.ts')
+    const que = p.propuestaId ? `la propuesta #${p.propuestaId}` : `«${String(p.pedido ?? '').split('\n')[0].slice(0, 80)}»`
+    mensajeDeMastropiero(db, conversacionHoy(db).id, `⚒ No forjé ${que}: ${e instanceof Error ? e.message : String(e)}`)
   }).catch((e) => console.error('  fragua:', e instanceof Error ? e.message : e))
   return { enCola: delante > 0, delante }
 }
@@ -122,6 +134,8 @@ export async function decidirForja(db: Db, accion: 'aplicar' | 'descartar', id: 
   if (f.estado === 'aplicada') return `La forja #${id} ya estaba aplicada.`
   if (f.estado === 'descartada') return `La forja #${id} ya estaba descartada.`
   if (accion === 'descartar') { descartarForja(db, id); return `✕ Descartada la forja #${id}.` }
+  // Fragua #422: «aplicar» una que se quedó sin permiso es abrir su pull request con lo guardado (no se mergea todavía).
+  if (f.estado === 'permisos') { const r = await reabrirPullRequest(db, id); return `↻ Abrí el pull request de la forja #${id}${r.prUrl ? ` (${r.prUrl})` : ''}. Cuando lo mires, aplicala desde La Fragua o pedímelo.` }
   if (f.estado !== 'lista') return `La forja #${id} no pasa los tests: no se aplica. Está en La Fragua.`
   const r = await aprobarForja(db, id)
   return r.modo === 'pr' ? `✓ Aprobada la forja #${id}: se mergea y la nube se actualiza sola en unos minutos.` : `✓ Aplicada la forja #${id}. Hay que reiniciar el servidor para que corra.`

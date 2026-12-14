@@ -27,20 +27,128 @@ export function misionesNombradas(db: Db, texto: string): { id: number; titulo: 
  * Lo demás que nombró (plan v38, «ya la hice» para todo): correos sin atender (por su asunto), encargos programados (por
  * su título) y propuestas abiertas de La Fragua. Así «ya le contesté» o «pausá ese» se resuelven con la herramienta justa.
  */
-function anotarMencionados(db: Db, cid: number, respuesta: string, ahora: number) {
+function anotarMencionados(db: Db, cid: number, respuesta: string, ahora: number): { tipo: string; ref: string; titulo: string }[] {
   const t = ` ${normal(respuesta)} `
   const esta = (titulo: string) => { const n = normal(titulo); return n.length >= 8 && t.includes(` ${n} `) }
   const ins = db.prepare('INSERT INTO chat_mencionados (conversacion_id, tipo, ref, titulo, en) VALUES (?, ?, ?, ?, ?) ON CONFLICT (conversacion_id, tipo, ref) DO UPDATE SET en = excluded.en')
   const tabla = (sql: string) => { try { return db.prepare(sql).all() as { ref: string | number; titulo: string }[] } catch { return [] } }
-  for (const c of tabla(`SELECT id AS ref, asunto AS titulo FROM correos WHERE atendido = 0 ORDER BY fecha DESC LIMIT 200`)) if (esta(c.titulo)) ins.run(cid, 'correo', String(c.ref), c.titulo, ahora)
-  for (const p of tabla(`SELECT id AS ref, titulo FROM programados`)) if (esta(p.titulo)) ins.run(cid, 'programado', String(p.ref), p.titulo, ahora)
-  for (const p of tabla(`SELECT id AS ref, titulo FROM propuestas WHERE estado = 'abierta' ORDER BY id DESC LIMIT 200`)) if (esta(p.titulo)) ins.run(cid, 'propuesta', String(p.ref), p.titulo, ahora)
+  const hay: { tipo: string; ref: string; titulo: string }[] = []
+  const sumar = (tipo: string, x: { ref: string | number; titulo: string }) => { ins.run(cid, tipo, String(x.ref), x.titulo, ahora); hay.push({ tipo, ref: String(x.ref), titulo: x.titulo }) }
+  for (const c of tabla(`SELECT id AS ref, asunto AS titulo FROM correos WHERE atendido = 0 ORDER BY fecha DESC LIMIT 200`)) if (esta(c.titulo)) sumar('correo', c)
+  for (const p of tabla(`SELECT id AS ref, titulo FROM programados`)) if (esta(p.titulo)) sumar('programado', p)
+  for (const p of tabla(`SELECT id AS ref, titulo FROM propuestas WHERE estado = 'abierta' ORDER BY id DESC LIMIT 200`)) if (esta(p.titulo)) sumar('propuesta', p)
+  return hay
 }
 
-/** Después de cada respuesta: lo que nombró queda como «sugerido ahora» en esa charla (reemplaza lo anterior). */
-export function anotarSugeridas(db: Db, cid: number, respuesta: string, ahora = Date.now()): number {
-  try { anotarMencionados(db, cid, respuesta, ahora) } catch { /* no frena */ }
+// ─── lo ya recordado (Fragua #427) ──────────────────────────────────────
+//
+// El chat cerraba casi cada respuesta con la misma lista de pendientes arrastrados, y él ya lo había marcado como ruido.
+// Regla: un pendiente que ya se le recordó y sigue sin acción suya deja de mencionarse. Vuelve solo si él lo nombra o si
+// cambia de estado. Vale para todas las charlas (la tabla no es por conversación) y para lo que cuelga al pie aunque no
+// sea una misión: las líneas de un cierre tipo «lo que sigue colgado» quedan anotadas por su texto.
+
+/** Si él pregunta por sus pendientes, nombrarlos es contestar, no recordar. */
+export const PIDE_PENDIENTES = /pendiente|tarea|side ?quest|qu[eé] (hago|tengo|me falta|sigue|queda)|colgad|abiert[oa]s?\b|recordame|recordarme/i
+
+const ENCABEZADO_PIE = /^(lo que (todavia )?(sigue|siguen|queda|quedan) (colgad|pendient|abiert|en el aire)|(sigue|siguen|queda|quedan) (colgad|pendient|abiert)|pendientes?\b|para no perder de vista|te recuerdo|le recuerdo|recordatorio|de lo pendiente|lo pendiente|todavia (queda|quedan|sigue|siguen))/
+
+/** Las líneas del cierre de pendientes al pie de una respuesta (vacío si no hay). */
+export function pieDePendientes(texto: string): string[] {
+  const parrafos = texto.trim().split(/\n\s*\n/).slice(-2)
+  for (let i = 0; i < parrafos.length; i++) {
+    const lineas = parrafos[i].split('\n').map((l) => l.trim()).filter(Boolean)
+    const cabeza = normal(lineas[0]?.replace(/^[#>*_\-\s]+/, '') ?? '')
+    if (!ENCABEZADO_PIE.test(cabeza)) continue
+    // Ítems: las viñetas que siguen (en este párrafo o el próximo), o lo que viene después de los dos puntos, separado.
+    const resto = [...lineas.slice(1), ...(parrafos[i + 1]?.split('\n') ?? [])].map((l) => l.trim()).filter((l) => /^([-*•·]|\d+[.)])\s+/.test(l)).map((l) => l.replace(/^([-*•·]|\d+[.)])\s+/, ''))
+    const enLinea = lineas[0].includes(':') ? lineas[0].slice(lineas[0].indexOf(':') + 1).split(/;|·|,(?= )| y (?=[A-ZÁÉÍÓÚ])/).map((x) => x.trim()) : []
+    // Dicho en prosa («lo que sigue colgado es lo de las casas y el fin de semana»): el párrafo entero, como un ítem.
+    const prosa = !resto.length && !enLinea.some((x) => x.length >= 4) ? [lineas.join(' ').slice(0, 160)] : []
+    return [...resto, ...enLinea, ...prosa].map((x) => x.replace(/[*_]/g, '').replace(/[.;,]+$/, '').trim()).filter((x) => x.length >= 4).slice(0, 12)
+  }
+  return []
+}
+
+const PALABRAS_VACIAS = new Set(['sobre', 'desde', 'hasta', 'entre', 'para', 'porque', 'todavia', 'sigue', 'queda', 'quedan', 'tenes', 'tiene', 'hacer', 'decidir', 'mandar', 'contestar', 'revisar'])
+const palabrasDe = (s: string) => normal(s).split(' ').filter((w) => w.length >= 4 && !PALABRAS_VACIAS.has(w))
+
+/** Lo nombró él: si comparte las palabras que importan del título (dos, o la única que tiene). */
+function loNombra(texto: string, titulo: string): boolean {
+  const suyas = new Set(palabrasDe(texto))
+  const del = [...new Set(palabrasDe(titulo))]
+  if (!del.length) return false
+  return del.filter((w) => suyas.has(w)).length >= Math.min(2, del.length)
+}
+
+/** El estado de hoy de lo recordado: null si ya no está pendiente (cerrado, atendido, resuelto). */
+function estadoDe(db: Db, tipo: string, ref: string): string | null {
+  try {
+    if (tipo === 'mision') { const m = leerMision(db, Number(ref)); return m && ['activa', 'sugerida', 'parcial'].includes(m.estado) ? m.estado : null }
+    if (tipo === 'correo') return (db.prepare('SELECT atendido FROM correos WHERE id = ?').get(ref) as { atendido: number } | undefined)?.atendido === 0 ? 'sin atender' : null
+    if (tipo === 'propuesta') return (db.prepare('SELECT estado FROM propuestas WHERE id = ?').get(ref) as { estado: string } | undefined)?.estado === 'abierta' ? 'abierta' : null
+    if (tipo === 'programado') { const p = db.prepare('SELECT activo FROM programados WHERE id = ?').get(ref) as { activo: number } | undefined; return p ? (p.activo ? 'activo' : 'pausado') : null }
+  } catch { return null }
+  return 'pie'
+}
+
+/** Anota lo que se le recordó en una respuesta. Si él había pedido sus pendientes, no cuenta como recordar. */
+function anotarRecordados(db: Db, items: { tipo: string; ref: string; titulo: string }[], ahora: number) {
+  const poner = db.prepare(`INSERT INTO ya_recordados (clave, tipo, titulo, estado, veces, primera, ultima) VALUES (?, ?, ?, ?, 1, ?, ?)
+    ON CONFLICT (clave) DO UPDATE SET titulo = excluded.titulo, ultima = excluded.ultima, veces = CASE WHEN ya_recordados.estado IS excluded.estado THEN ya_recordados.veces + 1 ELSE 1 END, estado = excluded.estado`)
+  for (const x of items) {
+    const estado = estadoDe(db, x.tipo, x.ref)
+    if (estado == null) continue
+    poner.run(`${x.tipo}:${x.ref}`, x.tipo, x.titulo, estado, ahora, ahora)
+  }
+}
+
+/** Lo que él escribe: si nombra algo ya recordado, vuelve a poder hablarse (lo trajo él). */
+export function anotarDelOperador(db: Db, texto: string): number {
+  try {
+    const filas = db.prepare('SELECT clave, titulo FROM ya_recordados').all() as { clave: string; titulo: string }[]
+    const borrar = db.prepare('DELETE FROM ya_recordados WHERE clave = ?')
+    let n = 0
+    for (const f of filas) if (loNombra(texto, f.titulo)) { borrar.run(f.clave); n++ }
+    return n
+  } catch { return 0 }
+}
+
+/** Lo ya recordado que sigue igual (lo que cambió de estado o se cerró sale de la lista y de la tabla). */
+export function yaRecordados(db: Db): { tipo: string; titulo: string; veces: number; ultima: number }[] {
+  let filas: { clave: string; tipo: string; titulo: string; estado: string | null; veces: number; ultima: number }[] = []
+  try { filas = db.prepare('SELECT * FROM ya_recordados ORDER BY ultima DESC LIMIT 200').all() as any[] } catch { return [] }
+  const borrar = db.prepare('DELETE FROM ya_recordados WHERE clave = ?')
+  const quedan = []
+  for (const f of filas) {
+    const estado = estadoDe(db, f.tipo, f.clave.slice(f.tipo.length + 1))
+    if (estado == null || estado !== f.estado) { borrar.run(f.clave); continue }
+    quedan.push({ tipo: f.tipo, titulo: f.titulo, veces: f.veces, ultima: f.ultima })
+  }
+  return quedan
+}
+
+/** Para el prompt: lo que no se vuelve a nombrar. Si él pidió sus pendientes en este mensaje, no viaja. */
+export function recordadosParaPrompt(db: Db, mensaje: string): string {
+  if (PIDE_PENDIENTES.test(mensaje)) return ''
+  const xs = yaRecordados(db).filter((x) => !loNombra(mensaje, x.titulo)).slice(0, 25)
+  if (!xs.length) return ''
+  return `Ya se lo recordaste y él no hizo nada con eso: no lo vuelvas a nombrar (ni al pie, ni como «lo que sigue colgado», ni de pasada) salvo que él lo traiga o cambie de estado. Nada de lista de pendientes al final de la respuesta:\n${xs.map((x) => `- ${x.titulo}`).join('\n')}`
+}
+
+/**
+ * Después de cada respuesta: lo que nombró queda como «sugerido ahora» en esa charla (reemplaza lo anterior) y como ya
+ * recordado (Fragua #427), salvo que él haya pedido sus pendientes en ese mensaje (`pidio`).
+ */
+export function anotarSugeridas(db: Db, cid: number, respuesta: string, ahora = Date.now(), o: { pidio?: string } = {}): number {
+  let otros: { tipo: string; ref: string; titulo: string }[] = []
+  try { otros = anotarMencionados(db, cid, respuesta, ahora) } catch { /* no frena */ }
   const ms = misionesNombradas(db, respuesta)
+  if (!(o.pidio && PIDE_PENDIENTES.test(o.pidio))) {
+    try {
+      const pie = pieDePendientes(respuesta).map((t) => ({ tipo: 'pie', ref: normal(t).slice(0, 80), titulo: t }))
+      anotarRecordados(db, [...ms.map((m) => ({ tipo: 'mision', ref: String(m.id), titulo: m.titulo })), ...otros, ...pie], ahora)
+    } catch { /* no frena */ }
+  }
   if (!ms.length) return 0
   db.prepare('DELETE FROM chat_sugeridas WHERE conversacion_id = ? AND en < ?').run(cid, ahora - VENTANA)
   db.prepare('UPDATE chat_sugeridas SET ultima = 0 WHERE conversacion_id = ?').run(cid)
@@ -65,8 +173,8 @@ export function sugeridasParaPrompt(db: Db, cid: number | null | undefined, ahor
   if (!s.length && !otros.length) return ''
   const COMO: Record<string, string> = { correo: 'si dice que ya contestó o que no hace falta: marcar_correo_atendido', programado: 'si pide pausarlo: cambiar_programado activo=false; borrarlo: borrar_programado', propuesta: 'si dice «esa no» o que ya está: resolver_propuestas' }
   return [
-    s.length ? `Lo que le sugeriste hace poco y sigue abierto (si dice que ya lo hizo, marcalo hecho con marcar_mision o actualizar_mision; si dice que no va o que no se lo sugieras más, descartalo; lo cerrado no se vuelve a proponer):\n${s.map((x) => `- [#${x.misionId}] ${x.titulo}`).join('\n')}` : '',
-    otros.length ? `Lo demás que le nombraste hace poco (lo que diga sobre esto, hacelo en el sistema):\n${otros.map((x) => `- ${x.tipo} ${x.ref}: «${x.titulo}» (${COMO[x.tipo] ?? ''})`).join('\n')}` : '',
+    s.length ? `Lo que le sugeriste hace poco y sigue abierto (está para saber de qué habla si contesta, no para repetírselo; si dice que ya lo hizo, marcalo hecho con marcar_mision o actualizar_mision; si dice que no va o que no se lo sugieras más, descartalo; lo cerrado no se vuelve a proponer):\n${s.map((x) => `- [#${x.misionId}] ${x.titulo}`).join('\n')}` : '',
+    otros.length ? `Lo demás que le nombraste hace poco (no lo repitas; lo que diga sobre esto, hacelo en el sistema):\n${otros.map((x) => `- ${x.tipo} ${x.ref}: «${x.titulo}» (${COMO[x.tipo] ?? ''})`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n')
 }
 

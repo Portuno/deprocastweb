@@ -708,7 +708,7 @@ CREATE TABLE IF NOT EXISTS fragua (
   propuesta_id INTEGER,
   pedido TEXT NOT NULL,
   rama TEXT NOT NULL,
-  estado TEXT NOT NULL,               -- haciendo | lista | rota | fallo | aplicada | descartada
+  estado TEXT NOT NULL,               -- haciendo | lista | rota | fallo | permisos | interrumpida | aplicada | descartada | revertida
   resumen TEXT,
   archivos TEXT,
   diff TEXT,
@@ -1734,6 +1734,16 @@ CREATE TABLE IF NOT EXISTS prensa (
   creada INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS prensa_fecha ON prensa (fecha);
+-- Lo que ya se le recordó y sigue igual (Fragua #427): no se vuelve a nombrar salvo que él lo traiga o cambie de estado.
+CREATE TABLE IF NOT EXISTS ya_recordados (
+  clave TEXT PRIMARY KEY,
+  tipo TEXT NOT NULL,
+  titulo TEXT NOT NULL,
+  estado TEXT,
+  veces INTEGER NOT NULL DEFAULT 1,
+  primera INTEGER NOT NULL,
+  ultima INTEGER NOT NULL
+);
 -- Lo que Mastropiero le sugirió hace poco en cada charla (plan v37): «ya la hice» sabe de qué habla.
 CREATE TABLE IF NOT EXISTS chat_sugeridas (
   conversacion_id INTEGER NOT NULL,
@@ -2620,7 +2630,8 @@ const COLUMNAS_NUEVAS: Record<string, [string, string][]> = {
     ['nota', 'TEXT'],
   ],
   // La Fragua en la nube (plan v38, fase 2): pull request, el commit que quedó en main y si ya se vigiló.
-  fragua: [['modo', "TEXT NOT NULL DEFAULT 'git'"], ['pr_numero', 'INTEGER'], ['pr_url', 'TEXT'], ['merge_sha', 'TEXT'], ['vigilada', 'INTEGER NOT NULL DEFAULT 0'], ['cubre', 'TEXT']],
+  // Fragua #422/#423: el último paso hecho (sobrevive a un reinicio) y, si GitHub no dejó abrir el PR, el cambio guardado.
+  fragua: [['modo', "TEXT NOT NULL DEFAULT 'git'"], ['pr_numero', 'INTEGER'], ['pr_url', 'TEXT'], ['merge_sha', 'TEXT'], ['vigilada', 'INTEGER NOT NULL DEFAULT 0'], ['cubre', 'TEXT'], ['paso', 'TEXT'], ['pendiente', 'TEXT']],
   // WhatsApp (plan v37): el mensaje crudo y si ya se atendió, para retomar lo que un reinicio cortó.
   eventos: [['motivo', 'TEXT']], // Fragua #363: por qué se archivó
   whatsapp_vistos: [

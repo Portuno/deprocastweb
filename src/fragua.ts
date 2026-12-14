@@ -12,7 +12,7 @@ import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fijarAjuste, type Db } from './db.ts'
 import { pedirJson } from './modelo.ts'
-import { abrirPullRequest, borrarCopia, cerrarPullRequest, diffDe, githubDisponible, mergearPullRequest, prepararCopia, correrNode, pruebaDeHumo, revertirEnMain } from './fragua-nube.ts'
+import { abrirPullRequest, borrarCopia, cerrarPullRequest, diffDe, githubDisponible, mergearPullRequest, permisoParaForjar, prepararCopia, correrNode, pruebaDeHumo, revertirEnMain } from './fragua-nube.ts'
 import { destinoDeFila, porQueNoSeForjaDestino } from './fragua-destinos.ts'
 import { moduloDeFila, porQueNoSeForjaModulo } from './fragua-modulos.ts'
 
@@ -21,7 +21,12 @@ export type Forja = {
   propuestaId: number | null
   pedido: string
   rama: string
-  estado: 'haciendo' | 'lista' | 'rota' | 'fallo' | 'aplicada' | 'descartada' | 'revertida'
+  /**
+   * permisos (Fragua #422): pasó todo, pero GitHub no dejó abrir el pull request; el cambio queda guardado y se abre
+   * apenas el token pueda. interrumpida (Fragua #423): el servidor se reinició a mitad; se vuelve a forjar con la misma
+   * propuesta y no cuenta como intento.
+   */
+  estado: 'haciendo' | 'lista' | 'rota' | 'fallo' | 'permisos' | 'interrumpida' | 'aplicada' | 'descartada' | 'revertida'
   /** git: una rama del repo de su compu; pr: una copia en la nube y un pull request en GitHub (plan v38, fase 2). */
   modo: 'git' | 'pr'
   prNumero: number | null
@@ -37,13 +42,15 @@ export type Forja = {
   vigilada: boolean
   /** Fragua #208: las otras propuestas del grupo que esta forja resuelve. */
   cubre: number[]
+  /** Fragua #423: el último paso por el que pasó (queda en la base: un reinicio no lo borra). */
+  paso: string | null
 }
 
 const deFila = (r: any): Forja => ({
   id: r.id, propuestaId: r.propuesta_id, pedido: r.pedido, rama: r.rama, estado: r.estado, resumen: r.resumen, archivos: r.archivos ? JSON.parse(r.archivos) : [],
   diff: r.diff, salida: r.salida, creadaEn: r.creada_en, resueltaEn: r.resuelta_en,
   modo: r.modo === 'pr' ? 'pr' : 'git', prNumero: r.pr_numero ?? null, prUrl: r.pr_url ?? null, mergeSha: r.merge_sha ?? null,
-  vigilada: r.vigilada === 1, cubre: r.cubre ? JSON.parse(r.cubre) : [],
+  vigilada: r.vigilada === 1, cubre: r.cubre ? JSON.parse(r.cubre) : [], paso: r.paso ?? null,
 })
 
 /**
@@ -60,6 +67,8 @@ export function estadoReal(f: Pick<Forja, 'estado' | 'modo' | 'rama' | 'prNumero
     case 'lista': return { ...base, clave: 'en_rama', texto: `en ${donde}, pasa typecheck y tests: falta tu ok`, pruebas: true, viejo: dias >= 7 }
     case 'rota': return { ...base, clave: 'en_rama', texto: `en ${donde}, no pasa los tests`, pruebas: false, viejo: dias >= 7 }
     case 'fallo': return { ...base, clave: 'fallo', texto: 'no salió: no hay cambio escrito', pruebas: null, viejo: false }
+    case 'permisos': return { ...base, clave: 'permisos', texto: 'pasa los tests; GitHub no dejó abrir el pull request (falta permiso al token): el cambio quedó guardado', pruebas: true, viejo: dias >= 7 }
+    case 'interrumpida': return { ...base, clave: 'interrumpida', texto: 'se cortó por un reinicio del servidor: se puede volver a forjar', pruebas: null, viejo: false }
     case 'aplicada': return f.modo === 'pr'
       ? (f.vigilada ? { ...base, clave: 'aplicada', texto: `aplicada en la nube (${f.mergeSha?.slice(0, 7) ?? 'main'}), corriendo`, pruebas: true, viejo: false }
         : { ...base, clave: 'aplicada', texto: 'aprobada: esperando que la nube la tome', pruebas: true, viejo: false })
@@ -107,8 +116,19 @@ function soloDelDueno() {
   if (process.env.MASTRO_USUARIO) throw new Error('La Fragua es solo del dueño de este Deprocast.')
 }
 
-export function retomarFragua(db: Db) {
-  db.prepare(`UPDATE fragua SET estado = 'fallo', salida = COALESCE(salida, '') || 'Se cortó: el servidor se reinició mientras forjaba. Podés volver a forjarla.' WHERE estado = 'haciendo'`).run()
+/**
+ * Fragua #423: lo que quedó «haciendo» al arrancar se cortó por un reinicio. No queda colgado ni cuenta como intento:
+ * pasa a «interrumpida», con el último paso que hizo, y se vuelve a forjar con la misma propuesta (reintentarForja).
+ * La copia a medias se borra.
+ */
+export function retomarFragua(db: Db, repo = process.cwd(), ahora = Date.now()): Forja[] {
+  const xs = (db.prepare(`SELECT * FROM fragua WHERE estado = 'haciendo'`).all() as any[]).map(deFila)
+  for (const f of xs) {
+    const nota = `Se cortó: el servidor se reinició mientras forjaba${f.paso ? ` (iba por: ${f.paso})` : ''}. No cuenta como intento: ${f.propuestaId ? `la propuesta #${f.propuestaId} sigue abierta y` : 'el pedido'} se vuelve a forjar con «Volver a forjar».`
+    db.prepare(`UPDATE fragua SET estado = 'interrumpida', resuelta_en = ?, salida = CASE WHEN salida IS NULL OR salida = '' THEN ? ELSE salida || char(10) || char(10) || ? END WHERE id = ?`).run(ahora, nota, nota, f.id)
+    try { if (f.modo === 'pr') borrarCopia(dirDe(repo, f.id)); else if (fs.existsSync(path.join(repo, '.git')) && f.rama) limpiar(repo, f, true) } catch { /* lo que no se pudo borrar no frena el arranque */ }
+  }
+  return xs.map((f) => leerForja(db, f.id)!)
 }
 
 export const leerForja = (db: Db, id: number): Forja | null => { const r = db.prepare('SELECT * FROM fragua WHERE id = ?').get(id); return r ? deFila(r) : null }
@@ -120,6 +140,8 @@ type Opciones = {
   verificar?: (dir: string, repo: string) => { ok: boolean; salida: string } | Promise<{ ok: boolean; salida: string }>
   /** La prueba de humo (levantar el servidor forjado y recorrerlo). Por defecto, la real; con `verificar` inyectado y sin esto, no corre. */
   humo?: (dir: string) => Promise<{ ok: boolean; salida: string }>
+  /** Fragua #422: si el token puede escribir en GitHub (solo en la nube). Por defecto, el de verdad. */
+  permisos?: () => Promise<{ motivo: string; status: number } | null>
 }
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -298,13 +320,24 @@ export async function forjarMejora(db: Db, p: { propuestaId?: number | null; ped
   const otras = prop ? (p.cubre ?? []).filter((x) => x !== prop.id).map((x) => db.prepare(`SELECT id, titulo, detalle FROM propuestas WHERE id = ? AND estado = 'abierta'`).get(x) as { id: number; titulo: string; detalle: string } | undefined).filter((x): x is { id: number; titulo: string; detalle: string } => !!x) : []
   const pedido = prop ? `${prop.titulo}\n\n${prop.detalle}${otras.length ? `\n\nMISMA CAUSA (un solo arreglo común que resuelva también estas):\n${otras.map((x) => `- #${x.id} ${x.titulo}: ${x.detalle.slice(0, 1200)}`).join('\n')}` : ''}` : String(p.pedido ?? '').trim()
   if (!pedido) throw new Error('¿Qué mejora querés forjar?')
+  const modo: Forja['modo'] = fs.existsSync(path.join(repo, '.git')) ? 'git' : 'pr'
+  // Fragua #422: en la nube, antes de gastar modelo y tests, ¿el token puede escribir? Si no, no se forja nada: se dice
+  // qué permiso darle y la propuesta queda en cola (no se pierde).
+  if (modo === 'pr') {
+    const no = await (o.permisos ?? permisoParaForjar)()
+    if (no) {
+      if (prop) db.prepare('UPDATE propuestas SET en_cola = ? WHERE id = ?').run(Date.now(), prop.id)
+      if (no.status === 401) fijarAjuste(db, 'fragua_token_vencido', '1')
+      throw Object.assign(new Error(`${no.motivo} No forjé nada${prop ? `: la propuesta #${prop.id} quedó en cola (La Fragua → En cola) para cuando el token pueda escribir` : ''}.`), { name: 'SinPermiso', status: no.status })
+    }
+  }
   if (db.prepare(`SELECT 1 FROM fragua WHERE estado = 'haciendo'`).get()) throw new Error('Ya hay algo en la fragua; esperá que termine')
   const r = db.prepare(`INSERT INTO fragua (propuesta_id, pedido, rama, estado, creada_en, cubre) VALUES (?, ?, '', 'haciendo', ?, ?)`).run(prop?.id ?? null, pedido, ahora, otras.length ? JSON.stringify(otras.map((x) => x.id)) : null)
   const id = Number(r.lastInsertRowid)
   const rama = `fragua/${id}`
-  const modo: Forja['modo'] = fs.existsSync(path.join(repo, '.git')) ? 'git' : 'pr'
   const dir = dirDe(repo, id)
-  const paso = (t: string) => pasoDeForja.set(id, t)
+  // Fragua #423: cada paso queda también en la base, para saber por dónde iba si un reinicio la corta.
+  const paso = (t: string) => { pasoDeForja.set(id, t); db.prepare('UPDATE fragua SET paso = ?, rama = ?, modo = ? WHERE id = ?').run(t, rama, modo, id) }
   const refs = prop ? ` (Fragua #${[prop.id, ...otras.map((x) => x.id)].join(', #')})` : ''
   let pr: { numero: number; url: string } | null = null
   // Qué motor contestó cada paso (Fragua #242): queda en el resumen de la forja.
@@ -396,6 +429,14 @@ export async function forjarMejora(db: Db, p: { propuestaId?: number | null; ped
           archivos: [...tocados].map((f) => ({ ruta: f, contenido: fs.readFileSync(path.join(dir, f), 'utf8') })), base: process.env.MASTRO_COMMIT ?? null,
         })
       } catch (e) {
+        // Fragua #422: sin permiso para escribir, lo forjado no se tira. Queda guardado (los archivos, el título y el
+        // cuerpo del PR) y la forja en «permisos»: el PR se abre apenas el token pueda (reabrirPullRequest).
+        const x = e as { status?: number; permiso?: boolean }
+        if (x.permiso || x.status === 403) {
+          const pendiente = { titulo: `${String(plan.resumen ?? pedido).split('\n')[0].slice(0, 70)}${refs}`, cuerpo: `${resumen}\n\n---\n\n\`\`\`\n${salida.slice(0, 50_000)}\n\`\`\`\n\nForjado y probado por La Fragua de Deprocast (typecheck, tests y prueba de humo). Se aprueba desde La Fragua o acá.`, archivos: [...tocados].map((f) => ({ ruta: f, contenido: fs.readFileSync(path.join(dir, f), 'utf8') })), base: process.env.MASTRO_COMMIT ?? null }
+          db.prepare('UPDATE fragua SET pendiente = ? WHERE id = ?').run(JSON.stringify(pendiente), id)
+          return fin({ estado: 'permisos', resumen, archivos: [...tocados], diff: diff.slice(0, 200_000), salida: `${salida}\n\nPasó todo, pero GitHub no dejó abrir el pull request: ${e instanceof Error ? e.message : e}\n\nEl cambio quedó guardado: apenas el token tenga el permiso, el pull request se abre solo (o tocá «Abrir el pull request» en La Fragua).` })
+        }
         // Token vencido (Fragua #215): la propuesta no se pierde, queda en cola para cuando vuelva.
         const vencio = (e as { status?: number }).status === 401
         if (vencio) { fijarAjuste(db, 'fragua_token_vencido', '1'); if (prop) db.prepare('UPDATE propuestas SET en_cola = ? WHERE id = ?').run(Date.now(), prop.id) }
@@ -421,8 +462,8 @@ export function propuestasParaForjar(db: Db, limite: number, o: { soloAutocritic
   return (db.prepare(`
     SELECT p.id, p.titulo, p.detalle, p.area, p.destino, p.modulo FROM propuestas p
     WHERE p.estado = 'abierta' ${o.soloAutocritica ? "AND p.origen = 'autocritica' AND p.prioridad = 'alta'" : ''}
-      AND NOT EXISTS (SELECT 1 FROM fragua f WHERE f.propuesta_id = p.id AND f.estado IN ('haciendo', 'lista', 'rota', 'aplicada'))
-      AND (SELECT COUNT(*) FROM fragua f WHERE f.propuesta_id = p.id) < 2
+      AND NOT EXISTS (SELECT 1 FROM fragua f WHERE f.propuesta_id = p.id AND f.estado IN ('haciendo', 'lista', 'rota', 'permisos', 'aplicada'))
+      AND (SELECT COUNT(*) FROM fragua f WHERE f.propuesta_id = p.id AND f.estado != 'interrumpida') < 2
     ORDER BY CASE p.prioridad WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END, p.id`).all() as { id: number; titulo: string; detalle: string; area: string | null; destino: string | null; modulo: string | null }[])
     // Ni las de un módulo con repo propio (un artefacto, Rust): la forja las rechazaría y la noche tiraría un error (Fragua #415).
     .filter((p) => destinoDeFila(p) !== 'movil' && !porQueNoSeForjaModulo(db, moduloDeFila(p))).slice(0, limite).map((p) => ({ id: p.id, titulo: p.titulo }))
@@ -499,4 +540,31 @@ export function descartarForja(db: Db, id: number, o: Opciones = {}, ahora = Dat
   if (f.modo === 'pr') { if (f.prNumero) void cerrarPullRequest(f.prNumero, f.rama).catch(() => {}) } else limpiar(repo, f, true)
   db.prepare(`UPDATE fragua SET estado = 'descartada', resuelta_en = ? WHERE id = ?`).run(ahora, id)
   return leerForja(db, id)!
+}
+
+/**
+ * Fragua #422: abre el pull request de una forja que pasó todo pero se quedó sin permiso en GitHub, con lo guardado
+ * (sin volver a forjar). Si el token sigue sin poder, tira el mismo aviso de qué permiso falta.
+ */
+export async function reabrirPullRequest(db: Db, id: number): Promise<Forja> {
+  soloDelDueno()
+  const f = leerForja(db, id)
+  if (!f) throw new Error(`No existe la forja ${id}`)
+  if (f.estado !== 'permisos') throw new Error(`La forja ${id} está «${f.estado}»: solo se reabre una que se quedó sin permiso en GitHub`)
+  const fila = db.prepare('SELECT pendiente FROM fragua WHERE id = ?').get(id) as { pendiente: string | null }
+  if (!fila.pendiente) throw new Error(`La forja ${id} no tiene el cambio guardado: volvé a forjarla`)
+  const p = JSON.parse(fila.pendiente) as { titulo: string; cuerpo: string; archivos: { ruta: string; contenido: string }[]; base: string | null }
+  const pr = await abrirPullRequest({ id, ...p })
+  db.prepare(`UPDATE fragua SET estado = 'lista', pr_numero = ?, pr_url = ?, pendiente = NULL WHERE id = ?`).run(pr.numero, pr.url, id)
+  return leerForja(db, id)!
+}
+
+/** Fragua #422: las que esperan permiso, cuando el token ya puede escribir. Devuelve las que abrieron su PR. */
+export async function reabrirSinPermiso(db: Db, o: { permisos?: () => Promise<{ motivo: string; status: number } | null> } = {}): Promise<Forja[]> {
+  const ids = (db.prepare(`SELECT id FROM fragua WHERE estado = 'permisos' ORDER BY id`).all() as { id: number }[]).map((x) => x.id)
+  if (!ids.length || !githubDisponible()) return []
+  if (await (o.permisos ?? permisoParaForjar)()) return []
+  const hechas: Forja[] = []
+  for (const id of ids) { try { hechas.push(await reabrirPullRequest(db, id)) } catch { /* la próxima vuelta */ } }
+  return hechas
 }

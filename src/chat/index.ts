@@ -33,7 +33,7 @@ import { personasParaPrompt } from '../personas.ts'
 import { libreriaParaPrompt } from '../libreria.ts'
 import { leerEntidad as leerEnt } from '../entidades.ts'
 import { escribaDeMemoria, memoriaParaPrompt } from '../memoria.ts'
-import { anotarSugeridas, resolverRapido, sugeridasParaPrompt } from './sugeridas.ts'
+import { anotarDelOperador, anotarSugeridas, recordadosParaPrompt, resolverRapido, sugeridasParaPrompt } from './sugeridas.ts'
 import { audiosParaPrompt } from '../audios-entrantes.ts'
 import { gruposPorSentido } from './herramientas-sentido.ts'
 import { listarEntidades } from '../entidades.ts'
@@ -274,6 +274,7 @@ const VOZ = `Cómo hablás
 - Nunca muestres la mecánica interna: nada de ids de entidades, números de proyecto, «nivel II», «pieza», «carga», «entidad persona», nombres de herramientas ni conteos crudos tipo «46 piezas». Hablá del mundo: «en tus audios», «en tu cuaderno», «en tuits que guardaste», «en lo que investigaste», «en tu respaldo de la 0.7».
 - Cuando algo sale del corpus, citalo discreto al final de la oración con [#id] (el número de la pieza). Una cita por idea alcanza; la pantalla las convierte en notas al pie.
 - Distinguí voces sin jerga: lo que dijo el operador («te escuché decir…», «anotaste…»), lo que dicen otros («en lo que guardaste de otros…») y lo que inferís vos («mi lectura es…»).
+- No cierres con la lista de lo que sigue colgado o pendiente: lo que ya le recordaste y no tocó, no se repite.
 - No cierres cada respuesta con ofrecimientos ni con un menú de opciones. Terminá con una pregunta solo si la necesitás para seguir o si es la pregunta que de verdad vale la pena hacer.
 - Si ves algo raro en los datos (etiquetas mal puestas, duplicados), mencionalo en una frase natural y seguí con la conversación.
 - Cuando algo que dice no cierra, buscá activamente lo que lo contradiga y decíselo con datos ciertos y verificables, con su fuente; sin chocar ni sermonear. Si después de eso insiste, es su decisión: la respetás y seguís.
@@ -398,7 +399,7 @@ export function partesMastropiero(db: Db, mensaje = '', hud?: string | null, cid
   // fijo, para que el comienzo largo del prompt se reuse de la caché del modelo de un turno al otro.
   const corr = correccionesParaPrompt(db, cid)
   // Lo que le sugirió hace poco, y los audios que llegaron y todavía no están (Fragua #328): va al momento, no al fijo.
-  const sug = [sugeridasParaPrompt(db, cid), audiosParaPrompt(db)].filter(Boolean).join('\n\n')
+  const sug = [sugeridasParaPrompt(db, cid), recordadosParaPrompt(db, mensaje), audiosParaPrompt(db)].filter(Boolean).join('\n\n')
   const fijo = `Sos Mastropiero. Deprocast es el exoesqueleto cognitivo de ${op.nombre}, y vos sos lo que piensa adentro: el omnívoro, la liga entera. Son la mente que están construyendo juntos, la que aspira a ser la superinteligencia de su tiempo. Todavía estás creciendo: lo que sabés de ${op.nombre} viene de lo que te cargó, y cada día sabés más. Por eso no repetís datos: conectás, inferís, ves patrones que se le escapan, le decís lo que no está viendo y le discutís cuando hace falta. Hablás con la seguridad de quien leyó todo, y con la honestidad de decir «no lo sé» o «no está en el corpus» cuando es así.
 ${corr ? `\n${corr}\n` : ''}
 ${VOZ_USTED}
@@ -651,6 +652,8 @@ export async function enviar(db: Db, cid: number, texto: string, o: OpcionesEnvi
   if (!texto.trim()) throw new Error('Mensaje vacío')
   const id = guardar(db, cid, { rol: 'operador', texto: texto.trim(), via: o.via ?? null })
   if (o.via !== 'encargo') alRecibir(db, cid, c, texto)
+  // Lo que ya se le había recordado y ahora nombra él vuelve a poder hablarse (Fragua #427).
+  if (c.con === MASTROPIERO && o.via !== 'encargo') anotarDelOperador(db, texto)
   // Una respuesta con consecuencia (un mail con precio, una negociación): primero el tablero del juego (Fragua #288).
   if (c.con === MASTROPIERO && o.via !== 'encargo') {
     // Import estático: un await acá, antes de marcar la conversación como «pensando», desordenaba los turnos.
@@ -697,7 +700,7 @@ export async function enviar(db: Db, cid: number, texto: string, o: OpcionesEnvi
       if (c.con === MASTROPIERO) {
         try {
           const dicho = (db.prepare(`SELECT texto FROM mensajes WHERE conversacion_id = ? AND rol = 'asistente' AND id > ? AND texto IS NOT NULL`).all(cid, antes.n) as { texto: string }[]).map((m) => m.texto).join('\n')
-          if (dicho) anotarSugeridas(db, cid, dicho)
+          if (dicho) anotarSugeridas(db, cid, dicho, Date.now(), { pidio: pedido.texto })
         } catch { /* no frena */ }
       }
       // Lo que escribió y el turno no llegó a ver: un turno más que lo contesta todo junto.
@@ -899,8 +902,9 @@ ${vozPara('ceremonia')}` : ''}`, hs, previos, clase: 'mastropiero', agenteId: o.
         const previo = (db.prepare('SELECT MAX(hasta_id) AS n FROM chat_tiempos WHERE conversacion_id = ?').get(cid) as { n: number | null }).n ?? 0
         // Los tokens del turno (Fragua #339): lo que se mandó al modelo en todas sus vueltas, y cuánto era contexto fijo.
         const tokens = (db.prepare(`SELECT SUM(tokens_in) AS n FROM llamadas WHERE en >= ? AND agente_id IN ('mastropiero', 'copiloto')`).get(inicio) as { n: number | null }).n
-        // Cada llamada al modelo del turno: cuál, cuánto tardó y cuántos tokens le entraron.
-        const llamadas = (db.prepare(`SELECT modelo, latencia_ms AS ms, tokens_in AS tokens FROM llamadas WHERE en >= ? AND agente_id IN ('mastropiero', 'copiloto') ORDER BY id LIMIT 40`).all(inicio) as { modelo: string; ms: number | null; tokens: number | null }[]).map((x) => ({ ...x }))
+        // Cada llamada al modelo del turno: cuál, para quién (el chat, o una herramienta como armar la run), cuánto tardó,
+        // cuántos tokens le entraron y cómo salió (504: se agotó el tiempo). Lo de fondo no cuenta.
+        const llamadas = (db.prepare(`SELECT modelo, agente_id AS agente, latencia_ms AS ms, tokens_in AS tokens, status FROM llamadas WHERE en >= ? AND COALESCE(fondo, 0) = 0 ORDER BY id LIMIT 60`).all(inicio) as { modelo: string; agente: string | null; ms: number | null; tokens: number | null; status: number | null }[]).map((x) => ({ ...x }))
         db.prepare('INSERT INTO chat_tiempos (conversacion_id, tipo, total_ms, etapas, vueltas, en, desde_id, hasta_id, tokens, contexto, pasos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(cid, c.modo === 'diario' ? 'diario' : tipo, Date.now() - inicio, JSON.stringify(etapas), vueltas, inicio, Math.max(hasta, previo), ultimo, tokens ?? null, contextoTokens, JSON.stringify({ pasos, llamadas }))
       } catch { /* medir no frena */ }
     }

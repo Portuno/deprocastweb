@@ -4,7 +4,7 @@
  * siendo fórmula y una fecha, fecha.
  */
 import type { Db } from '../db.ts'
-import { llamarGoogle } from './oauth.ts'
+import { llamarGoogle, llamarGoogleCrudo } from './oauth.ts'
 
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
 const DRIVE = 'https://www.googleapis.com/drive/v3/files'
@@ -36,14 +36,51 @@ export async function buscarEnDrive(db: Db, consulta: string, tipo?: string, lim
   return (r.files ?? []).map((f: any) => ({ id: f.id, nombre: f.name, tipo: Object.entries(TIPOS).find(([, m]) => m === f.mimeType)?.[0] ?? f.mimeType, modificado: f.modifiedTime, link: f.webViewLink }))
 }
 
-/** Leer una planilla: sin rango, sus pestañas y las primeras 200 filas de la primera. */
-export async function leerHoja(db: Db, hoja: string, r?: string) {
+/**
+ * Leer una planilla: sin rango, sus pestañas y las primeras 200 filas de la primera. Fragua #421: si es un .xlsx, .ods
+ * o .csv subido a Drive (Sheets no los abre: «The document must not be an Office file»), se baja y se lee igual, con
+ * la misma forma de respuesta.
+ */
+export type LecturaHoja = {
+  id: string; titulo: string; link: string | null; pestanas: { nombre: string; filas?: number; columnas?: number }[]; rango: string; valores: unknown[][]
+  /** Si es un archivo de Office (xlsx, ods, csv, tsv) y no una planilla de Google. */
+  formato?: string; nota?: string
+}
+export async function leerHoja(db: Db, hoja: string, r?: string): Promise<LecturaHoja> {
+  // Un link de Drive a un archivo (/file/d/…) no es de Sheets: directo a leerlo como archivo.
+  if (!/\/spreadsheets\/d\//.test(hoja) && /\/file\/d\/|[?&]id=/.test(hoja)) return leerHojaDeArchivo(db, hoja, r)
   const id = idDeHoja(hoja)
-  const meta = await llamarGoogle<any>(db, `${SHEETS}/${id}?fields=properties.title,sheets.properties(title,gridProperties(rowCount,columnCount))`)
+  let meta: any
+  try {
+    meta = await llamarGoogle<any>(db, `${SHEETS}/${id}?fields=properties.title,sheets.properties(title,gridProperties(rowCount,columnCount))`)
+  } catch (e) {
+    if (/office file|not supported for this document|FAILED_PRECONDITION|not a spreadsheet|404|not found/i.test(e instanceof Error ? e.message : String(e))) return leerHojaDeArchivo(db, id, r)
+    throw e
+  }
   const pestanas = (meta.sheets ?? []).map((s: any) => ({ nombre: s.properties.title, filas: s.properties.gridProperties?.rowCount, columnas: s.properties.gridProperties?.columnCount }))
   const cual = r || `'${pestanas[0]?.nombre ?? 'Hoja 1'}'!A1:Z200`
   const v = await llamarGoogle<any>(db, `${SHEETS}/${id}/values/${rango(cual)}`)
   return { id, titulo: meta.properties?.title, link: link(id), pestanas, rango: v.range, valores: v.values ?? [] }
+}
+
+/** Una planilla que es un archivo (xlsx, ods, csv, tsv) en su Drive: se baja y se lee sin Sheets. */
+export async function leerHojaDeArchivo(db: Db, archivo: string, r?: string): Promise<LecturaHoja> {
+  const { idDeArchivo } = await import('./drive.ts')
+  const { esPlanilla, pestanasDe, recortarRango, tipoOffice } = await import('./office.ts')
+  const id = idDeArchivo(archivo)
+  const meta = await llamarGoogle<{ name: string; mimeType: string; webViewLink?: string }>(db, `${DRIVE}/${encodeURIComponent(id)}?fields=name,mimeType,webViewLink`)
+  const tipo = tipoOffice(meta.mimeType, meta.name)
+  if (meta.mimeType === TIPOS.planilla) return leerHoja(db, `https://docs.google.com/spreadsheets/d/${id}`, r)
+  if (!tipo || !esPlanilla(tipo)) throw new Error(`«${meta.name}» no es una planilla (${meta.mimeType}): para leerlo, leer_de_drive.`)
+  const buf = await llamarGoogleCrudo(db, `${DRIVE}/${encodeURIComponent(id)}?alt=media`)
+  const pestanas = pestanasDe(buf, tipo, meta.name)
+  const corte = recortarRango(pestanas, r)
+  return {
+    id, titulo: meta.name, link: meta.webViewLink ?? null, formato: tipo,
+    pestanas: pestanas.map((p) => ({ nombre: p.nombre, filas: p.valores.length, columnas: Math.max(0, ...p.valores.map((f) => f.length)) })),
+    rango: corte.rango, valores: corte.valores,
+    nota: `Es un archivo .${tipo} (no una planilla de Google): lo leí tal cual está en Drive. Para escribirle, hay que convertirlo a planilla de Google.`,
+  }
 }
 
 /** La pestaña que nombra un rango A1 («'Por persona'!A1» o «Damnificados!B2»), o null si no nombra ninguna. */

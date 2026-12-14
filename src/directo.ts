@@ -217,6 +217,8 @@ export type Propuesta = {
   /** Una «hecha» (Fragua #331): el proyecto o entidad de la que cuelga, y la tarea que dejó desbloqueada. */
   entidadId?: number | null
   sigue?: string | null
+  /** Fragua #424: él la marcó «Hecho» al verla (ya la había hecho): nació hecha, no quedó como pendiente falsa. */
+  yaHecha?: boolean
 }
 
 const TIPOS_PROP = new Set<TipoPropuesta>(['tarea', 'hecha', 'cumplida', 'banda', 'entidad', 'conexion', 'idea', 'medio'])
@@ -305,6 +307,8 @@ function armarPropuestas(db: Db, informe: Record<string, unknown>, met: ReturnTy
     for (const a of json<string[]>(r.alias, [])) conocidas.add(norm(a))
   }
   const titulosAbiertos = [...abiertas.values()]
+  // Fragua #424: lo que ya hizo (marcado «Hecho» o cerrado en el último mes) no vuelve como tarea nueva.
+  const titulosHechos = (db.prepare(`SELECT titulo FROM misiones WHERE personaje = 'jugador' AND estado = 'hecha' AND COALESCE(cerrada_en, creada_en) >= ? ORDER BY id DESC LIMIT 300`).all(Date.now() - 30 * 86_400_000) as { titulo: string }[]).map((m) => m.titulo)
   const ps: Propuesta[] = []
   const alta = (p: Propuesta) => { ps.push(p) }
   let i = 0
@@ -341,12 +345,12 @@ function armarPropuestas(db: Db, informe: Record<string, unknown>, met: ReturnTy
   }
   for (const t of frases(informe.tareas)) {
     if (titulosAbiertos.some((a) => pareceIgual(a, t))) continue
-    if (hechos.some((h) => pareceIgual(h, t))) continue // la misma, ya hecha: no entra como pendiente
+    if (hechos.some((h) => pareceIgual(h, t)) || titulosHechos.some((h) => pareceIgual(h, t))) continue // la misma, ya hecha: no entra como pendiente
     if (siguen.some((x) => pareceIgual(x.titulo, t))) continue
     alta(base('tarea', t))
   }
   for (const x of siguen) {
-    if (titulosAbiertos.some((a) => pareceIgual(a, x.titulo))) continue
+    if (titulosAbiertos.some((a) => pareceIgual(a, x.titulo)) || titulosHechos.some((h) => pareceIgual(h, x.titulo))) continue
     const p = base('tarea', x.titulo)
     p.detalle = `Sigue de lo que ya hiciste: ${x.de}.`
     alta(p)
@@ -399,6 +403,29 @@ function armarPropuestas(db: Db, informe: Record<string, unknown>, met: ReturnTy
     alta(p)
   }
   return ps
+}
+
+/** El proyecto (o la agrupación) que nombra un texto: el de nombre más largo que aparece entero. */
+function proyectoNombradoEn(db: Db, texto: string): number | null {
+  const t = ` ${norm(texto)} `
+  const xs = db.prepare(`SELECT id, nombre, alias FROM entidades WHERE tipo IN ('proyecto', 'agrupacion', 'empresa')`).all() as { id: number; nombre: string; alias: string | null }[]
+  let mejor: { id: number; largo: number } | null = null
+  for (const e of xs) for (const n of [e.nombre, ...json<string[]>(e.alias, [])].map(norm)) if (n.length >= 4 && t.includes(` ${n} `) && (!mejor || n.length > mejor.largo)) mejor = { id: e.id, largo: n.length }
+  return mejor?.id ?? null
+}
+
+/**
+ * Fragua #424: «Hecho» sobre una tarea que propuso el Directo y que él ya hizo (la decidió en el mismo Directo, la hizo
+ * antes). Aceptarla la dejaba como pendiente falsa y descartarla perdía el registro: ahora nace hecha, colgada de su
+ * proyecto, con la fecha y lo que vio el Directo.
+ */
+function marcarYaHecha(db: Db, p: Propuesta, s: Sesion, ahora: number): Record<string, unknown> {
+  const fecha = fechaLocal(s.inicio)
+  const m = anotarSideQuest(db, { titulo: p.titulo, detalle: `Ya hecho: lo propuso el Directo del ${fecha} y lo marcaste hecho al verlo${p.detalle ? ` (${p.detalle})` : ''}.`, creadaPor: 'directo' }, ahora)
+  const proyecto = p.entidadId ?? proyectoNombradoEn(db, `${p.titulo} ${p.detalle ?? ''}`)
+  if (proyecto) db.prepare('UPDATE misiones SET entidad_id = ? WHERE id = ? AND entidad_id IS NULL').run(proyecto, m.id)
+  if (m.estado !== 'hecha') actualizarMision(db, m.id, { estado: 'hecha' }, { por: 'operador', ahora })
+  return { que: 'mision', id: m.id, estado: 'descartada' }
 }
 
 /** Aplica una propuesta aceptada. Devuelve cómo deshacerla, si se puede (para lo que hace solo). */
@@ -465,10 +492,10 @@ function aplicarPropuesta(db: Db, p: Propuesta, s: Sesion, ahora: number, sola =
 
 /** Aceptar guarda (side quest, entidad, conexión, memoria, corpus). Rechazar no guarda nada. */
 export type CambioPropuesta = { titulo?: string; tipoEntidad?: string; vincular?: number | null }
-export function resolverPropuestas(db: Db, sesionId: number, ids: string[], accion: 'aceptar' | 'rechazar', ahora = Date.now(), o: { sola?: boolean; cambios?: Record<string, CambioPropuesta> } = {}): { propuestas: Propuesta[]; sesion: Sesion } {
+export function resolverPropuestas(db: Db, sesionId: number, ids: string[], accion: 'aceptar' | 'rechazar' | 'hecho', ahora = Date.now(), o: { sola?: boolean; cambios?: Record<string, CambioPropuesta> } = {}): { propuestas: Propuesta[]; sesion: Sesion } {
   const s = leerSesion(db, sesionId)
   if (!s) throw new Error(`No existe la sesión ${sesionId}`)
-  if (accion !== 'aceptar' && accion !== 'rechazar') throw new Error('Acción inválida')
+  if (accion !== 'aceptar' && accion !== 'rechazar' && accion !== 'hecho') throw new Error('Acción inválida')
   const propuestas = propuestasDe(s)
   const pedidos = new Set(ids)
   const tocadas: Propuesta[] = []
@@ -483,9 +510,13 @@ export function resolverPropuestas(db: Db, sesionId: number, ids: string[], acci
         if (c.tipoEntidad && p.tipo === 'entidad') p.tipoEntidad = tipoEnt(c.tipoEntidad)
         if (c.vincular !== undefined) p.vincular = c.vincular && leerEntidad(db, Number(c.vincular)) ? Number(c.vincular) : null
       }
-      const deshacer = accion === 'aceptar' ? aplicarPropuesta(db, p, s, ahora, o.sola) : null
-      anotar(db, `directo:${p.tipo}`, `${sesionId}:${p.id}`, o.sola ? 'auto' : accion === 'rechazar' ? 'rechazada' : c ? 'editada' : 'aceptada', { cambios: { texto: p.titulo }, deshacer: o.sola ? deshacer : null, ahora })
-      p.estado = accion === 'aceptar' ? 'aceptada' : 'rechazada'
+      // «Hecho» es de las tareas; en una cumplida, banda o hecha es lo mismo que aceptarla, y en lo demás no aplica.
+      if (accion === 'hecho' && !['tarea', 'cumplida', 'banda', 'hecha'].includes(p.tipo)) continue
+      const deshacer = accion === 'aceptar' || (accion === 'hecho' && p.tipo !== 'tarea') ? aplicarPropuesta(db, p, s, ahora, o.sola) : accion === 'hecho' ? marcarYaHecha(db, p, s, ahora) : null
+      // Una tarea que ya estaba hecha fue una propuesta errada como pendiente: cuenta como no acertada (aprende a no proponerla).
+      anotar(db, `directo:${p.tipo}`, `${sesionId}:${p.id}`, o.sola ? 'auto' : accion === 'aceptar' ? (c ? 'editada' : 'aceptada') : 'rechazada', { cambios: accion === 'hecho' ? { texto: p.titulo, ya_hecha: true } : { texto: p.titulo }, deshacer: o.sola ? deshacer : null, ahora })
+      p.estado = accion === 'rechazar' ? 'rechazada' : 'aceptada'
+      if (accion === 'hecho' && p.tipo === 'tarea') p.yaHecha = true
       if (o.sola) p.sola = true
       tocadas.push(p)
     }

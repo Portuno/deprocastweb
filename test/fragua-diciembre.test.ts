@@ -671,3 +671,43 @@ test('el registro de turnos: en qué se fue cada uno (espera, modelo, herramient
   assert.ok(!JSON.stringify(v).includes('m1'), 'solo números y nombres de herramientas')
   assert.equal(velocidadEntre(db, ahora - 90 * 60_000, ahora).antesMediana, 7500)
 })
+
+test('armar la run no traba el chat: pasado el tope sigue de fondo y avisa en el chat cuando está', async () => {
+  const db = abrir(':memory:')
+  const { sinTrabarElChat, TOPE_EN_CHAT } = await import('../src/chat/herramientas.ts')
+  const { crearConversacion, mensajes } = await import('../src/chat/index.ts')
+  const c = crearConversacion(db)
+  const antes = TOPE_EN_CHAT.ms
+  TOPE_EN_CHAT.ms = 30
+  try {
+    // Rápida: vuelve tal cual.
+    assert.deepEqual(await sinTrabarElChat(db, c.id, Promise.resolve({ run: 1 }), 'run', () => 'x'), { run: 1 })
+    // Lenta: el turno sigue y el aviso llega solo al chat.
+    let soltar!: (v: { run: number }) => void
+    const lenta = new Promise<{ run: number }>((ok) => { soltar = ok })
+    const r = await sinTrabarElChat(db, c.id, lenta, 'run', (x) => `Lista la run ${x.run}`)
+    assert.equal((r as any).armando, true)
+    assert.match((r as any).aviso, /sigue armándose de fondo/)
+    soltar({ run: 7 })
+    await new Promise((ok) => setTimeout(ok, 20))
+    assert.ok(mensajes(db, c.id).some((m) => m.rol === 'asistente' && m.texto === 'Lista la run 7'))
+    // Si falla de fondo, también se dice.
+    let fallar!: (e: Error) => void
+    const mala = new Promise<{ run: number }>((_, mal) => { fallar = mal })
+    await sinTrabarElChat(db, c.id, mala, 'run', () => 'x')
+    fallar(new Error('el modelo no contestó'))
+    await new Promise((ok) => setTimeout(ok, 20))
+    assert.ok(mensajes(db, c.id).some((m) => m.texto === 'No pude terminar la run: el modelo no contestó'))
+  } finally { TOPE_EN_CHAT.ms = antes }
+})
+
+test('el registro separa las llamadas del chat de las de una herramienta y cuenta las que se quedaron sin respuesta', async () => {
+  const { desglose } = await import('../src/registro-turnos.ts')
+  const d = desglose({ total_ms: 400_000, etapas: JSON.stringify({ primera: 8000 }), pasos: JSON.stringify({
+    pasos: [{ que: 'modelo', ms: 8000 }, { que: 'preparar_run', ms: 370_000 }, { que: 'modelo', ms: 4000 }],
+    llamadas: [{ modelo: 'a', agente: 'mastropiero', ms: 6000, tokens: 1, status: 200 }, { modelo: 'b', agente: 'run', ms: 180_000, tokens: null, status: 504 }, { modelo: 'c', agente: 'run', ms: 180_000, tokens: null, status: 504 }, { modelo: 'a', agente: 'mastropiero', ms: 3500, tokens: 1, status: 200 }],
+  }) })
+  assert.equal(d.modelo_ms, 9500, 'las de armar la run cuentan dentro de la herramienta, no dos veces')
+  assert.equal(d.agotadas, 2)
+  assert.deepEqual(d.lento, { que: 'preparar_run', ms: 370_000 })
+})

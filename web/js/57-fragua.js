@@ -4,6 +4,7 @@
 const ESTADO_FORJA = {
   haciendo: ['forjando', 'vivo'], lista: ['pasa los tests', 'ok'], rota: ['no pasa los tests', 'mal'], fallo: ['no salió', 'mal'],
   aplicada: ['aplicada', 'ok'], descartada: ['descartada', ''], revertida: ['revertida', 'mal'],
+  permisos: ['falta permiso', 'mal'], interrumpida: ['se cortó', ''],
 }
 let fraguaEspera = null
 /** La categoría que se está mirando (Fragua #258): null = todas las de la sección. */
@@ -15,7 +16,7 @@ let frVista = 'fragua'
 let frEtapa = 'todas'
 let frForjaFiltro = 'todas'
 const ETAPAS_FR = [['abierta', 'Abiertas'], ['aceptada', 'Aceptadas'], ['en cola', 'En cola'], ['en la forja', 'En la forja'], ['descartada', 'Descartadas']]
-const FILTROS_FORJA = [['curso', 'En curso', ['haciendo']], ['fallo', 'Falló', ['rota', 'fallo']], ['listo', 'Diff listo', ['lista']], ['aplicada', 'Aplicada', ['aplicada']]]
+const FILTROS_FORJA = [['curso', 'En curso', ['haciendo']], ['fallo', 'Falló', ['rota', 'fallo', 'interrumpida']], ['listo', 'Diff listo', ['lista', 'permisos']], ['aplicada', 'Aplicada', ['aplicada']]]
 
 function montarFragua(seccion) {
   if (['web', 'movil', 'mastropiero'].includes(seccion)) { frDestino = seccion; frArea = null }
@@ -195,7 +196,7 @@ async function refrescarFragua() {
           <span class="num">#${f.id}</span>
           <span class="que"><b title="${esc(titulo)}">${esc(titulo)}</b><small>${f.propuestaId ? `propuesta #${f.propuestaId} · ` : ''}${fecha(f.creadaEn)}${f.rama && !f.real?.texto?.includes(f.rama) ? ` · <code>${esc(f.rama)}</code>` : ''}${f.real ? ` · ${esc(f.real.texto)}${f.real.viejo ? ` · <b>hace ${f.real.dias} días sin aplicar</b>` : ''}` : ''}${f.archivos?.length ? ` · ${f.archivos.length} archivo${f.archivos.length === 1 ? '' : 's'}` : ''}${f.paso ? ` · <span class="pensando">${esc(f.paso)}…</span>` : ''}</small>${f.motivo ? `<small class="fr-motivo">✕ ${esc(f.motivo)}</small>` : ''}</span>
           <span class="estado-chip ${clase}">${txt}</span>
-          ${['lista', 'rota', 'fallo', 'aplicada', 'revertida'].includes(f.estado) ? `<button class="btn btn-chico" data-ver="${f.id}">Ver</button>` : '<span></span>'}
+          ${['lista', 'rota', 'fallo', 'permisos', 'interrumpida', 'aplicada', 'revertida'].includes(f.estado) ? `<button class="btn btn-chico" data-ver="${f.id}">Ver</button>` : '<span></span>'}
         </div>`
   }
   const htmlForja = `${noSePuede ? `<p class="aviso">${esc(noSePuede)}</p>` : ''}
@@ -332,7 +333,7 @@ async function verForja(id, rama) {
     ${f.prUrl ? `<p><a href="${esc(f.prUrl)}" target="_blank" rel="noopener">Pull request #${f.prNumero} en GitHub ↗</a></p>` : ''}
     ${f.diff ? `<div class="fr-diff">${pintarDiff(f.diff)}</div>` : ''}
     ${f.salida ? `<details ${f.estado !== 'lista' ? 'open' : ''}><summary class="tenue">Salida de la verificación</summary><pre class="fr-diff">${esc(f.salida)}</pre></details>` : ''}
-    <div class="fila mt-3">${f.estado === 'lista' ? `<button class="btn btn-primario" id="fr-aplicar">${f.modo === 'pr' ? 'Aprobar (mergea el pull request)' : `Aplicar a ${esc(rama ?? 'la rama actual')}`}</button>` : ''}${['lista', 'rota', 'fallo'].includes(f.estado) ? '<button class="btn" id="fr-descartar">Descartar</button>' : ''}${f.estado === 'aplicada' && f.mergeSha ? '<button class="btn btn-peligro" id="fr-revertir">Revertir</button>' : ''}</div>`)
+    <div class="fila mt-3">${f.estado === 'lista' ? `<button class="btn btn-primario" id="fr-aplicar">${f.modo === 'pr' ? 'Aprobar (mergea el pull request)' : `Aplicar a ${esc(rama ?? 'la rama actual')}`}</button>` : ''}${f.estado === 'permisos' ? '<button class="btn btn-primario" id="fr-reintentar">Abrir el pull request</button>' : ['interrumpida', 'fallo'].includes(f.estado) ? '<button class="btn" id="fr-reintentar">Volver a forjar</button>' : ''}${['lista', 'rota', 'fallo', 'permisos', 'interrumpida'].includes(f.estado) ? '<button class="btn" id="fr-descartar">Descartar</button>' : ''}${f.estado === 'aplicada' && f.mergeSha ? '<button class="btn btn-peligro" id="fr-revertir">Revertir</button>' : ''}</div>`)
   if ($('#fr-aplicar')) $('#fr-aplicar').onclick = async () => {
     const nube = f.modo === 'pr'
     if (!(await confirmar(nube ? '¿Aprobar este cambio?' : `¿Aplicar este cambio al código (rama ${rama ?? 'actual'})?`, { detalle: nube ? 'Se mergea en GitHub y la nube se actualiza sola en unos minutos. Si la versión nueva no levanta, la revierto sola.' : 'Después hay que reiniciar el servidor.', si: nube ? 'Aprobar' : 'Aplicar el cambio' }))) return
@@ -341,6 +342,9 @@ async function verForja(id, rama) {
   if ($('#fr-revertir')) $('#fr-revertir').onclick = async () => {
     if (!(await confirmar('¿Revertir este cambio en main?', { detalle: 'Vuelve el código de antes; la nube se actualiza sola.', si: 'Revertir', peligro: true }))) return
     try { await api(`/fragua/${id}/revertir`, {}); cerrarModal(); toast('Revertida', 'suave'); refrescarFragua() } catch (e) { error(e) }
+  }
+  if ($('#fr-reintentar')) $('#fr-reintentar').onclick = async () => {
+    try { const r = await api(`/fragua/${id}/reintentar`, {}); cerrarModal(); toast(r.forja ? 'Pull request abierto' : r.aviso || 'Forjando de nuevo'); refrescarFragua() } catch (e) { error(e) }
   }
   if ($('#fr-descartar')) $('#fr-descartar').onclick = async () => { try { await api(`/fragua/${id}/descartar`, {}); cerrarModal(); refrescarFragua() } catch (e) { error(e) } }
 }

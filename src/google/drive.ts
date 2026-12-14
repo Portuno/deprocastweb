@@ -21,6 +21,7 @@ import { asegurarFuente, piezaPorOrigen, retirarPieza } from '../corpus.ts'
 import { ajuste, fechaLocal, fijarAjuste, resolverRuta, type Db } from '../db.ts'
 import { ingerir } from '../mastropiero.ts'
 import { googleConectado, llamarGoogle, llamarGoogleCrudo } from './oauth.ts'
+import { textoDe as officeATexto, tipoOffice } from './office.ts'
 
 const API = 'https://www.googleapis.com/drive/v3/files'
 const SUBIR = 'https://www.googleapis.com/upload/drive/v3/files'
@@ -389,7 +390,7 @@ export async function barrerDocumentos(db: Db, max = 60) {
     for (const f of fs_) {
       if (salida.length >= max) return
       if (f.mimeType === CARPETA) { if (profundidad < 2) await recorrer(f.id, `${nombreCarpeta}/${f.name}`, profundidad + 1); continue }
-      const largo = legible(f.mimeType) ? await textoDeArchivo(db, f.id, f.mimeType).then((t) => t.texto.trim().length).catch(() => null) : null
+      const largo = legible(f.mimeType, f.name) ? await textoDeArchivo(db, f.id, f.mimeType).then((t) => t.texto.trim().length).catch(() => null) : null
       salida.push({ id: f.id, nombre: f.name, carpeta: nombreCarpeta, modificado: f.modifiedTime ?? null, largo, link: f.webViewLink ?? null, repetido: (porNombre.get(f.name) ?? 0) > 1, vacio: largo != null && largo < 40 })
     }
   }
@@ -405,14 +406,17 @@ const EXPORTAR: Record<string, string> = {
   'application/vnd.google-apps.presentation': 'text/plain',
 }
 const TEXTO = /^text\/|application\/json$/
-export const legible = (mime: string) => !!EXPORTAR[mime] || mime === 'application/pdf' || TEXTO.test(mime)
+export const legible = (mime: string, nombre = '') => !!EXPORTAR[mime] || mime === 'application/pdf' || TEXTO.test(mime) || !!tipoOffice(mime, nombre)
 
 /** El texto de un archivo de Drive: exportado (Docs, Sheets, Slides), extraído (PDF) o tal cual (texto). */
 export async function textoDeArchivo(db: Db, id: string, mime?: string): Promise<{ nombre: string; texto: string; link: string | null; modificado: string | null }> {
   const meta = await llamarGoogle<{ name: string; mimeType: string; webViewLink?: string; modifiedTime?: string }>(db, `${API}/${encodeURIComponent(id)}?fields=name,mimeType,webViewLink,modifiedTime`)
   const tipo = mime ?? meta.mimeType
   let texto: string
+  // Fragua #421: un Excel, Word o PowerPoint subido tal cual (o un CSV con su separador y codificación) se baja y se lee acá.
+  const office = EXPORTAR[tipo] ? null : tipoOffice(tipo, meta.name)
   if (EXPORTAR[tipo]) texto = (await llamarGoogleCrudo(db, `${API}/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent(EXPORTAR[tipo])}`)).toString('utf8')
+  else if (office) texto = officeATexto(await llamarGoogleCrudo(db, `${API}/${encodeURIComponent(id)}?alt=media`), office, meta.name)
   else if (tipo === 'application/pdf') texto = (await import('../cargas/pdf.ts')).textoDePdf(await llamarGoogleCrudo(db, `${API}/${encodeURIComponent(id)}?alt=media`))
   else if (TEXTO.test(tipo)) texto = (await llamarGoogleCrudo(db, `${API}/${encodeURIComponent(id)}?alt=media`)).toString('utf8')
   else throw new Error(`Ese archivo (${tipo}) no tiene texto que leer.`)

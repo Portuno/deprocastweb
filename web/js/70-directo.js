@@ -247,8 +247,8 @@ function tableroDirecto(s) {
         ${vivos.length > 1 ? `<span class="fila"><button class="btn btn-chico" data-acc="aceptar" data-ids="${esc(ids)}">Aceptar estas</button><button class="btn btn-chico" data-acc="rechazar" data-ids="${esc(ids)}">Ninguna</button></span>` : ''}</header>
       ${xs.map((p) => p.tipo === 'entidad' && p.estado === 'pendiente' ? filaEntidad(p) : `<div class="sq ${p.estado}" data-prop="${esc(p.id)}"><span><b>${esc(p.titulo)}</b>${subtituloProp(p) ? `<small>${esc(subtituloProp(p))}</small>` : ''}</span>
         ${p.estado === 'pendiente'
-          ? `<span class="fila"><button class="btn btn-chico btn-primario" data-acc="aceptar">${verbo}</button><button class="btn btn-chico" data-acc="rechazar" title="Descartar">✕</button></span>`
-          : p.tipo === 'hecha'
+          ? `<span class="fila"><button class="btn btn-chico btn-primario" data-acc="aceptar">${verbo}</button>${p.tipo === 'tarea' ? '<button class="btn btn-chico" data-acc="hecho" title="Ya lo hiciste: queda anotada como hecha, no como pendiente">Hecho</button>' : ''}<button class="btn btn-chico" data-acc="rechazar" title="Descartar">✕</button></span>`
+          : p.tipo === 'hecha' || p.yaHecha
             ? '<em class="dir-ok" title="Lo hiciste en el acto: nace hecha, no espera tu ok">✓ <small>hecho</small></em>'
             : `<em class="dir-ok"${p.sola ? ' title="Entró sola: las ideas y lo que miraste no esperan tu ok"' : ''}>✓${p.sola ? ' <small>sola</small>' : ''}</em>`}</div>`).join('')}
     </section>`
@@ -315,7 +315,7 @@ function engancharTablero(raiz) {
         aplicarEnPantalla(sesion, r.propuestas)
         const verbos = { tarea: 'Side quest anotada', hecha: 'Anotada como hecha', cumplida: 'Marcada hecha', banda: 'Banda hecha', entidad: 'Entidad anotada', conexion: 'Conexión anotada', idea: 'Quedó en la memoria', medio: 'Entró al corpus' }
         const uno = r.propuestas.length === 1 ? r.propuestas[0] : null
-        toast(btn.dataset.acc === 'rechazar' ? (r.propuestas.length > 1 ? 'Descartadas' : 'Descartada') : (uno ? verbos[uno.tipo] ?? 'Anotado' : `${r.propuestas.length} anotadas`), 'suave')
+        toast(btn.dataset.acc === 'rechazar' ? (r.propuestas.length > 1 ? 'Descartadas' : 'Descartada') : btn.dataset.acc === 'hecho' ? 'Anotada como hecha' : (uno ? verbos[uno.tipo] ?? 'Anotado' : `${r.propuestas.length} anotadas`), 'suave')
         refrescar()
       } catch (e) { error(e); btn.disabled = false }
     }

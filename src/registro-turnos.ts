@@ -49,8 +49,10 @@ const suma = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
  */
 export function desglose(f: { total_ms: number; etapas: string | null; pasos: string | null }) {
   const etapas = json<Record<string, number>>(f.etapas, {})
-  const { pasos = [], llamadas = [] } = json<{ pasos?: { que: string; ms: number }[]; llamadas?: { modelo: string; ms: number | null; tokens: number | null }[] }>(f.pasos, {})
-  const conMs = llamadas.filter((l) => l.ms != null)
+  const { pasos = [], llamadas = [] } = json<{ pasos?: { que: string; ms: number }[]; llamadas?: { modelo: string; agente?: string | null; ms: number | null; tokens: number | null; status?: number | null }[] }>(f.pasos, {})
+  // Las del chat (las de antes del 11/12 no dicen agente: eran solo del chat). Las de una herramienta (armar la run) ya
+  // cuentan en el tiempo de esa herramienta.
+  const conMs = llamadas.filter((l) => l.ms != null && (!l.agente || l.agente === 'mastropiero' || l.agente === 'copiloto'))
   const modelo = conMs.length ? suma(conMs.map((l) => l.ms!)) : null
   const herramientas = pasos.length ? suma(pasos.filter((p) => p.que !== 'modelo').map((p) => p.ms)) : null
   // Antes del modelo: hasta la primera respuesta, menos lo que tardó esa primera llamada.
@@ -67,6 +69,8 @@ export function desglose(f: { total_ms: number; etapas: string | null; pasos: st
     enModelo: modelo != null && f.total_ms > 0 ? Math.min(1, +(modelo / f.total_ms).toFixed(2)) : null,
     lento: lento ? { que: lento[0], ms: lento[1] } : null,
     modelos: [...new Set(llamadas.map((l) => l.modelo))],
+    // Llamadas que se quedaron sin respuesta el tiempo entero (y pasaron al modelo siguiente).
+    agotadas: llamadas.filter((l) => l.status === 504).length,
     pasosHerramienta: pasos.filter((p) => p.que !== 'modelo'),
     preparar: Object.fromEntries(PREPARAR.filter((k) => etapas[k] != null).map((k) => [k, etapas[k]])) as Record<string, number>,
   }
@@ -78,6 +82,7 @@ function resumenDe(xs: ConDesglose[]) {
   const conModelo = xs.filter((t) => t.modelo_ms != null)
   return {
     msP90: percentil(xs.map((t) => t.ms), 0.9), msMax: xs.length ? Math.max(...xs.map((t) => t.ms)) : null, lentos: xs.filter((t) => t.ms > LENTO_MS).length,
+    agotadas: suma(xs.map((t) => t.agotadas)),
     antesMediana: mediana(xs.map((t) => t.antes_ms).filter((x): x is number => x != null)),
     enModelo: conModelo.length ? +(suma(conModelo.map((t) => t.modelo_ms!)) / suma(conModelo.map((t) => t.ms))).toFixed(2) : null,
   }

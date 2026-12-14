@@ -1501,6 +1501,19 @@ const rutas: [string, RegExp, Ruta][] = [
   ['POST', /^\/api\/fragua\/(\d+)\/aplicar$/, async (_, [f]) => (await import('./fragua.ts')).aprobarForja(db, id(f))],
   ['POST', /^\/api\/fragua\/(\d+)\/revertir$/, async (_, [f]) => (await import('./fragua.ts')).revertirForja(db, id(f))],
   ['POST', /^\/api\/fragua\/(\d+)\/descartar$/, (_, [f]) => descartarForja(db, id(f))],
+  // Fragua #422/#423: una sin permiso abre su PR con lo guardado; una interrumpida (o que falló) se vuelve a forjar.
+  ['POST', /^\/api\/fragua\/(\d+)\/reintentar$/, async (_, [n]) => {
+    const fr = await import('./fragua.ts')
+    const f = leerForja(db, id(n))
+    if (!f) throw new Error(`No existe la forja ${n}`)
+    if (f.estado === 'permisos') return { forja: await fr.reabrirPullRequest(db, f.id) }
+    if (!['interrumpida', 'fallo'].includes(f.estado)) throw new Error(`La forja ${f.id} está «${f.estado}»: no hay nada que reintentar`)
+    const motivo = porQueNoSePuedeForjar()
+    if (motivo) throw new Error(motivo)
+    const fc = await import('./fragua-chat.ts')
+    const t = fc.forjarYAvisar(db, { propuestaId: f.propuestaId, pedido: f.propuestaId ? null : f.pedido, cubre: f.cubre.length ? [f.propuestaId!, ...f.cubre].filter(Boolean) : undefined })
+    return { empezada: !t.enCola, enCola: t.enCola, delante: t.delante, aviso: fc.avisoDeCola(t) }
+  }],
   // Cerrada por un commit que no era (Fragua #211): vuelve a abierta y ese commit no la cierra más.
   ['POST', /^\/api\/propuestas\/(\d+)\/reabrir$/, async (_, [p]) => (await import('./fragua-commits.ts')).reabrirPropuesta(db, id(p))],
   ['POST', /^\/api\/propuestas\/(\d+)\/cola$/, async (_, [p]) => ((await import('./fragua-token.ts')).sacarDeCola(db, id(p)), { ok: true })],
@@ -3249,7 +3262,8 @@ if (!enVercel()) {
 deFondo(() => {
   if (!enVercel()) {
     retomarTandas(db)
-    retomarFragua(db)
+    // Fragua #423: una forja cortada por el reinicio no queda colgada: se le avisa, con por dónde iba.
+    for (const f of retomarFragua(db)) void import('./fragua-chat.ts').then((fc) => mensajeDeMastropiero(db, conversacionHoy(db).id, fc.avisoDeForja(f).texto)).catch(() => {})
     void procesarTandas(db).catch(() => {})
     // El Takeout sigue donde quedó: un paquete sin leer se lee, y la cola de medios y destilado sigue.
     const sinLeer = retomarTakeout(db)
@@ -3283,6 +3297,11 @@ deFondo(() => {
   setInterval(commits, 10 * 60_000).unref()
   const token = () => { const fin = marcar('fragua-token'); void import('./fragua-token.ts').then(async (tk) => {
     await tk.revisarToken(db, Date.now(), avisarFragua)
+    // Fragua #422: lo que pasó todo y esperaba permiso en GitHub abre su pull request apenas el token puede escribir.
+    for (const f of await (await import('./fragua.ts')).reabrirSinPermiso(db)) {
+      const a = (await import('./fragua-chat.ts')).avisoDeForja(f)
+      mensajeDeMastropiero(db, conversacionHoy(db).id, a.texto, { botones: a.botones, clave: `forja:${f.id}:${f.estado}`, canales: true })
+    }
     await tk.forjarCola(db, (pid) => forjarMejora(db, { propuestaId: pid }).then((f) => avisarFragua(`La propuesta #${pid} estaba en cola por el token: ya se forjó (forja #${f.id}, ${estadoReal(f)?.texto ?? f.estado}).`)))
   }).catch((e) => console.error('  fragua token:', e instanceof Error ? e.message : e)).finally(fin) }
   setTimeout(token, 120_000).unref()

@@ -28,7 +28,7 @@ import { archivar, corregir, HORIZONTES, memoriaVigente, recordar, TIPOS_MEMORIA
 import { leerJornada, progreso } from '../jornada.ts'
 import {
   actualizarMision, anotarSideQuest, arrancarRun, bandaPedida, asignarMision, avanceDe, cerrarRun, conAvance, crearMision, descartarRun, enCurso, fijarPrincipal,
-  leerRun, listarMisiones, listarPlantillas, listarReportes, listarRuns, marcarSecundaria, misionesDeRun, NIVELES_MISION, prepararRun, principalDe,
+  leerRun, listarMisiones, listarPlantillas, listarReportes, listarRuns, marcarSecundaria, misionesDeRun, NIVELES_MISION, pasoDeRun, prepararRun, principalDe,
   procesarJugador, proponerPrimarias, rehacerRun, reporteSemana, runActual, semanaDe, type Mision,
 } from '../misiones.ts'
 import { aportes, ayudantesDe, CLASES_AYUDANTE, pedirAportes, quitarAyudante, sumarAyudante } from '../ayudantes.ts'
@@ -76,6 +76,32 @@ export type Ctx = {
   hablarConAgente?: (agenteId: string, mensaje: string) => Promise<string>
   /** Un agente trabajando una misión (plan v26): cuál, quién y las URLs que de verdad volvieron en esta sesión. */
   mision?: { id: number; agenteId: string; urlsVistas: Set<string>; fin?: boolean; desde?: number; preguntas?: number }
+}
+
+/**
+ * Lo que puede tardar minutos (armar una run: el modelo, la agenda, los agentes) no traba el turno: se espera hasta
+ * TOPE_EN_CHAT y, si no terminó, sigue de fondo y avisa en el chat cuando está. 11/12/2026: un preparar_run se llevó
+ * 6 minutos de un turno.
+ */
+export const TOPE_EN_CHAT = { ms: 45_000 }
+export async function sinTrabarElChat<T extends object>(db: Db, cid: number | null, trabajo: Promise<T>, que: string, aviso: (r: T) => string): Promise<T | { armando: true; aviso: string }> {
+  let reloj: ReturnType<typeof setTimeout> | undefined
+  const tarde = new Promise<null>((ok) => { reloj = setTimeout(() => ok(null), TOPE_EN_CHAT.ms); reloj.unref?.() })
+  const r = await Promise.race([trabajo, tarde]).finally(() => clearTimeout(reloj))
+  if (r) return r
+  const decir = async (texto: string) => {
+    const { mensajeDeMastropiero, conversacionHoy } = await import('./index.ts')
+    mensajeDeMastropiero(db, cid ?? conversacionHoy(db).id, texto)
+  }
+  void trabajo.then((x) => decir(aviso(x)), (e) => decir(`No pude terminar la ${que}: ${e instanceof Error ? e.message : String(e)}`)).catch(() => {})
+  const paso = pasoDeRun()
+  return { armando: true, aviso: `La ${que} sigue armándose de fondo${paso ? ` (va por: ${paso.paso})` : ''}. Cuando esté, aparece sola en el chat: no hace falta volver a pedirla.` }
+}
+
+/** El aviso en el chat cuando una run terminó de armarse de fondo. */
+function avisoDeRun(r: { run?: number | null; de?: string; a?: string; bandas?: string[]; aviso?: string; resumen?: string | null }): string {
+  if (!r.run) return r.aviso ?? 'No salió ninguna banda que entre: no armé la run.'
+  return [`Lista la run de ${r.de} a ${r.a}${r.resumen ? `: ${r.resumen}` : ''}`, ...(r.bandas ?? []).map((b) => `• ${b}`), 'La arrancás cuando quieras.'].join('\n')
 }
 
 export type Herramienta = {
@@ -158,8 +184,17 @@ export async function lineamientos(seccion?: string) {
     return { archivo: `src/${f.replace(/\\/g, '/')}`, lineas: t.split('\n').length, que_hace: recorte(doc, 220) }
   })
   if (seccion) {
-    const s = secciones.find((x) => x.titulo.toLowerCase().includes(seccion.toLowerCase()))
-    return s ? { seccion: s.titulo, texto: s.texto } : { error: `No hay sección «${seccion}»`, secciones: secciones.map((x) => x.titulo) }
+    const q = seccion.toLowerCase().trim()
+    const s = secciones.find((x) => x.titulo.toLowerCase().includes(q))
+    if (s) return { seccion: s.titulo, texto: s.texto }
+    // Fragua #426: lo pedido puede ser un apartado (### Cuatro niveles) o solo nombrarse adentro de una sección. Y si no
+    // está en ningún lado no es un error de la herramienta: se dice qué hay, sin cortar el turno ni anotar un fallo.
+    const sub = secciones.flatMap((x) => x.texto.split(/\n(?=### )/).slice(1).map((t) => ({ titulo: `${x.titulo} › ${(t.match(/^### (.+)/)?.[1] ?? '').trim()}`, texto: t.trim() })))
+      .find((x) => x.titulo.toLowerCase().includes(q))
+    if (sub) return { seccion: sub.titulo, texto: sub.texto }
+    const nombran = secciones.filter((x) => x.texto.toLowerCase().includes(q))
+    if (nombran.length) return { seccion: null, no_es_seccion: `«${seccion}» no es una sección; se nombra en: ${nombran.map((x) => x.titulo).join(', ')}`, secciones: secciones.map((x) => x.titulo), coincidencias: nombran.slice(0, 2).map((x) => ({ seccion: x.titulo, texto: recorte(x.texto, 4000) })) }
+    return { seccion: null, no_es_seccion: `No hay sección «${seccion}»`, secciones: secciones.map((x) => x.titulo), [q.replace(/\s+/g, '_')]: [] }
   }
   return { secciones: secciones.map((x) => x.titulo), readme: recorte(readme, 14000), mapa_del_codigo: codigo, taxonomia: 'Pedí la sección «Taxonomía» (o usá ver_taxonomia) para ver todos los tipos de clasificación.' }
 }
@@ -368,7 +403,7 @@ export const HERRAMIENTAS: Herramienta[] = [
   // ─── Drive y Sheets (plan v35) ───
   {
     nombre: 'leer_de_drive', familia: 'lectura',
-    descripcion: 'Lee un archivo de su Google Drive (link o id): un documento, una planilla (como CSV), una presentación, un PDF o un texto. Para buscarlo por nombre, buscar_en_drive.',
+    descripcion: 'Lee un archivo de su Google Drive (link o id): un documento, una planilla (como CSV), una presentación, un PDF o un texto; también los de Office subidos tal cual (.xlsx, .docx, .pptx, .ods, .odt) y CSV/TSV. Para buscarlo por nombre, buscar_en_drive.',
     parametros: S({ archivo: str('Link o id del archivo') }, ['archivo']),
     ejecutar: async (a, { db }) => { const d = await import('../google/drive.ts'); const r = await d.textoDeArchivo(db, d.idDeArchivo(a.archivo ?? a.link ?? a.url ?? a.id)); return { ...r, texto: recorte(r.texto, 20_000) } },
     resumen: (_, r) => `leyó «${r?.nombre ?? ''}» de tu Drive`,
@@ -623,7 +658,7 @@ export const HERRAMIENTAS: Herramienta[] = [
   },
   {
     nombre: 'leer_hoja', familia: 'lectura',
-    descripcion: 'Lee una planilla de Google Sheets (link o id): sus pestañas y los valores. Sin rango, las primeras 200 filas de la primera pestaña; con rango en notación A1 («\'Gastos\'!A1:F50»).',
+    descripcion: 'Lee una planilla (link o id): de Google Sheets o un Excel/.ods/.csv subido a su Drive. Sus pestañas y los valores. Sin rango, las primeras 200 filas de la primera pestaña; con rango en notación A1 («\'Gastos\'!A1:F50»).',
     parametros: S({ hoja: str('Link o id de la planilla'), rango: str('Rango A1, opcional') }, ['hoja']),
     ejecutar: async (a, { db }) => (await import('../google/sheets.ts')).leerHoja(db, a.hoja, a.rango || undefined),
     resumen: (_, r) => `leyó la planilla «${r?.titulo ?? ''}» (${r?.valores?.length ?? 0} filas)`,
@@ -2583,25 +2618,26 @@ ${a.detalle ?? ''}`)
       recursos: str('Dónde está, qué tiene, si puede salir o llamar'), incluir: { type: 'array', items: { type: 'string' }, description: 'Proyectos o personas a meter (nombre, o «persona:Nombre» para crearla)' },
       excluir: str('Lo que no quiere'), formato: str('Cómo quiere ver las tareas'),
     }),
-    ejecutar: async (a, { db }) => {
+    ejecutar: async (a, { db, conversacionId }) => {
       // Fragua #399: un día sin hueco no es un error de la herramienta: se dice, y no queda run a medias.
-      const hecho = await prepararRun(db, a).catch((e) => { if (e instanceof Error && e.name === 'RunSinMisiones') return { sinBandas: e.message }; throw e })
-      if ('sinBandas' in hecho) return { run: null, sin_bandas: true, aviso: hecho.sinBandas }
-      const { run, misiones, avisos } = hecho
-      return { run: run.id, estado: run.estado, de: run.inicio, a: run.fin, resumen: run.resumen, agentes: run.agentes.map((x) => x.nombre), avisos, bandas: misiones.map((m) => `${m.inicio} ${m.titulo}`) }
+      const armar = prepararRun(db, a).then((hecho) => {
+        const { run, misiones, avisos } = hecho
+        return { run: run.id, estado: run.estado, de: run.inicio, a: run.fin, resumen: run.resumen, agentes: run.agentes.map((x) => x.nombre), avisos, bandas: misiones.map((m) => `${m.inicio} ${m.titulo}`) }
+      }, (e) => { if (e instanceof Error && e.name === 'RunSinMisiones') return { run: null, sin_bandas: true, aviso: e.message }; throw e })
+      return sinTrabarElChat(db, conversacionId, armar, 'run', avisoDeRun)
     },
-    resumen: (_, r) => (r?.run ? `preparó una run de ${r.de} a ${r.a} (${r.bandas.length} bandas)` : 'intentó preparar una run'),
+    resumen: (_, r) => (r?.run ? `preparó una run de ${r.de} a ${r.a} (${r.bandas.length} bandas)` : r?.armando ? 'sigue armando la run de fondo' : 'intentó preparar una run'),
   },
   {
     nombre: 'rehacer_run', familia: 'accion', descripcion: 'Rehace la run viva con un cambio en palabras («más corta», «sacá lo de X», «más creativas»). Conserva lo fijado, lo marcado y lo que ya pasó.',
     parametros: S({ cambio: str('El cambio que pidió'), id: int('id de la run; vacío = la viva') }, ['cambio']),
-    ejecutar: async (a, { db }) => {
+    ejecutar: async (a, { db, conversacionId }) => {
       const id = a.id ?? runActual(db)?.id
       if (!id) return { error: 'No hay run viva para rehacer' }
-      const { run, misiones } = await rehacerRun(db, id, a.cambio)
-      return { run: run.id, de: run.inicio, a: run.fin, bandas: misiones.map((m) => `${m.inicio} ${m.titulo} [${m.estado}]`) }
+      const rehacer = rehacerRun(db, id, a.cambio).then(({ run, misiones }) => ({ run: run.id, de: run.inicio, a: run.fin, bandas: misiones.map((m) => `${m.inicio} ${m.titulo} [${m.estado}]`) }))
+      return sinTrabarElChat(db, conversacionId, rehacer, 'run rehecha', avisoDeRun)
     },
-    resumen: () => 'rehízo la run',
+    resumen: (_, r) => (r?.armando ? 'sigue rehaciendo la run de fondo' : 'rehízo la run'),
   },
   {
     nombre: 'arrancar_run', familia: 'accion', descripcion: 'Arranca la run propuesta. Por defecto se corre entera a ahora si se tardó («correla»); con desde_ahora queda con sus horas y sigue por la banda que toca (las pasadas no se entregan). Solo cuando él dice que arranca. (La run de hoy ya arranca sola un minuto antes de su primera banda; si llegó tarde, él elige.)',
