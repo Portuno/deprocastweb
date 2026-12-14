@@ -46,7 +46,7 @@ import { guardarYo, leerYo } from './yo.ts'
 import { cambiarEntrada, disparadorDe, escribir, leerBitacora } from './bitacora.ts'
 import { anotar as anotarEnCriba, anotarSolo, cribar, deshacerUltima, marcador, siguiente } from './criba.ts'
 import { RESULTADOS, tabla as tablaEconomia, TARIFAS } from './economia.ts'
-import { exportarEstadoDeAPoco, importarEstado, importarEstadoArchivo } from './exportacion.ts'
+import { armarExportacion, estadoExportacion, exportarEstadoDeAPoco, importarEstado, importarEstadoArchivo, rutaDeExportacion } from './exportacion.ts'
 import { aplicarZona, recibirZona } from './zona.ts'
 import { anotarUso, verUso } from './uso.ts'
 import { armarSandbox, espacioDeProyecto } from './proyectos.ts'
@@ -481,6 +481,9 @@ const rutas: [string, RegExp, Ruta][] = [
   ['GET', /^\/api\/segmento\/entidades$/, async (_, __, q) => (await import('./segmento.ts')).buscarEntidades(db, { q: q.get('q') ?? '', tipo: q.get('tipo') || undefined })],
   ['POST', /^\/api\/segmento\/vecindario$/, async (b) => (await import('./segmento.ts')).vecindario(db, Array.isArray(b.ids) ? b.ids : [])],
   ['POST', /^\/api\/segmento\/previa$/, async (b) => (await import('./segmento.ts')).previa(db, b.esquema ?? {})],
+  // Exportar todo en dos pasos: se arma de fondo (con su avance) y, lista, se baja con su peso a la vista.
+  ['GET', /^\/api\/exportar\/estado$/, () => estadoExportacion(db)],
+  ['POST', /^\/api\/exportar\/armar$/, (b) => armarExportacion(db, { archivos: b.archivos !== false && b.archivos !== 0 })],
   ['POST', /^\/api\/segmento\/exportar$/, async (b) => {
     const s = await import('./segmento.ts')
     if (b.esquemaId) s.usarEsquema(db, Number(b.esquemaId))
@@ -2698,6 +2701,13 @@ const servidor = http.createServer(async (req, res) => {
     return void res.end('\uFEFF' + aCsv(listarObras(db, { tipo })))
   }
   // Exportación de estado: se arma en data/exportaciones/ y se baja tal cual (puede pesar decenas de MB).
+  // Una exportación ya armada: con su peso, y con Range para que el navegador pueda reanudarla si se corta.
+  const bajar = /^\/api\/exportar\/archivo\/([^/]+)$/.exec(url.pathname)
+  if ((req.method === 'GET' || req.method === 'HEAD') && bajar) {
+    const ruta = rutaDeExportacion(decodeURIComponent(bajar[1]))
+    if (!ruta) return void res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: 'Esa exportación ya no está' }))
+    return void servirArchivo(req, res, ruta, { 'content-type': 'application/json; charset=utf-8', 'content-disposition': `attachment; filename="${path.basename(ruta)}"`, 'cache-control': 'no-store' })
+  }
   if (req.method === 'GET' && url.pathname === '/api/exportar') {
     try {
       // De a poco (Fragua #324): arma el archivo cediendo el turno; lo demás sigue respondiendo mientras.

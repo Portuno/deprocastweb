@@ -1,6 +1,8 @@
 'use strict'
 // Exportar e importar todo el estado: para llevar Deprocast de una compu a otra y seguir donde quedó.
 
+const pesoEs = (b) => (b >= 1e9 ? `${(b / 1e9).toLocaleString('es-AR', { maximumFractionDigits: 2 })} GB` : b >= 1e6 ? `${(b / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`)
+
 function modalEstado() {
   abrirModal(`<button class="btn btn-chico cerrar" data-cerrar>✕</button><h2>Exportar o importar</h2>
     <div class="seccion">
@@ -11,8 +13,9 @@ function modalEstado() {
     <div class="seccion">
       <h3>Exportar todo</h3>
       <p class="tenue">Un solo JSON con todo: corpus, memoria, misiones, runs, chats, personas, plata, bitácora (lo cifrado sigue cifrado), agentes, ajustes y rutinas. Con los archivos, también lo que subiste y lo del Taller. No lleva tu <code>.env</code> (las claves): copialo a mano.</p>
-      <label><input type="checkbox" id="es-archivos" checked> incluir archivos (cargas y Taller; pesa más)</label>
-      <div class="fila mt-2"><button class="btn btn-primario" id="es-exportar">⇩ Exportar</button></div>
+      <label><input type="checkbox" id="es-archivos" checked> incluir archivos (cargas y Taller<span id="es-peso-arch"></span>)</label>
+      <div class="fila mt-2"><button class="btn btn-primario" id="es-exportar">⇩ Exportar</button><span class="tenue" id="es-peso"></span></div>
+      <div class="fila mt-2" id="es-lista"></div>
     </div>
     <div class="seccion">
       <h3>Importar</h3>
@@ -21,19 +24,57 @@ function modalEstado() {
       <div id="es-info"></div>
     </div>`)
   $('#es-segmento').onclick = () => modalSegmento()
-  $('#es-exportar').onclick = () => {
+  // Exportar es armar de fondo (con su avance) y, ya lista, bajarla sabiendo cuánto pesa.
+  let estadoEs = null
+  const pintarPeso = () => {
+    const p = estadoEs?.peso
+    if (!p) return
+    $('#es-peso-arch').textContent = p.n_archivos ? ` · ${p.n_archivos.toLocaleString('es-AR')} · ${pesoEs(p.archivos)}` : ' · ninguno'
+    $('#es-peso').textContent = `≈ ${pesoEs(p.base + ($('#es-archivos').checked ? p.archivos : 0))}`
+  }
+  const pintarLista = (x, ultima) => {
+    $('#es-lista').innerHTML = x ? `<span>${ultima ? `<span class="tenue">${esc(new Date(x.fecha).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }))} · </span>` : ''}<b>${pesoEs(x.bytes)}</b> <span class="tenue">· ${x.archivos ? 'con' : 'sin'} archivos</span></span>
+      <button class="btn ${ultima ? '' : 'btn-primario'}" id="es-bajar">⇩ Bajar</button>` : ''
+    if (!x) return
+    $('#es-bajar').onclick = () => {
+      // La baja el navegador: con su peso y, si se corta, la puede reanudar.
+      const a = document.createElement('a')
+      a.href = `/api/exportar/archivo/${encodeURIComponent(x.nombre)}`
+      a.download = x.nombre
+      document.body.append(a)
+      a.click()
+      a.remove()
+      toast(`Bajando ${pesoEs(x.bytes)}<small>Queda en tu carpeta de descargas.</small>`)
+    }
+  }
+  const seguir = async () => {
+    const b = $('#es-exportar')
+    if (!b) return // se cerró
+    try { estadoEs = await api('/exportar/estado') } catch (e) { return error(e) }
+    if (!$('#es-exportar')) return
+    pintarPeso()
+    const ar = estadoEs.armado
+    if (ar?.estado === 'armando') {
+      b.disabled = true
+      b.textContent = `Armando… ${Math.floor((ar.avance ?? 0) * 100)} %`
+      $('#es-lista').innerHTML = ''
+      return void setTimeout(seguir, 1000)
+    }
+    b.disabled = false
+    b.textContent = '⇩ Exportar'
+    if (ar?.estado === 'error' && Date.now() - ar.desde < 10 * 60_000) error(new Error(ar.error || 'No se pudo armar'))
+    const lista = ar?.estado === 'lista' && ar.nombre === estadoEs.ultima?.nombre
+    pintarLista(estadoEs.ultima, !lista)
+  }
+  $('#es-archivos').onchange = pintarPeso
+  $('#es-exportar').onclick = async () => {
     const b = $('#es-exportar')
     b.disabled = true
-    b.textContent = 'Armando el archivo…'
-    // La descarga la hace el navegador (el archivo puede pesar mucho).
-    const a = document.createElement('a')
-    a.href = `/api/exportar?archivos=${$('#es-archivos').checked ? 1 : 0}`
-    a.download = ''
-    document.body.append(a)
-    a.click()
-    a.remove()
-    setTimeout(() => { b.disabled = false; b.textContent = '⇩ Exportar' ; toast('Exportando<small>Se baja a tu carpeta de descargas; también queda una copia en data/exportaciones/.</small>') }, 1500)
+    b.textContent = 'Armando…'
+    try { await api('/exportar/armar', { archivos: $('#es-archivos').checked }) } catch (e) { b.disabled = false; b.textContent = '⇩ Exportar'; return error(e) }
+    seguir()
   }
+  seguir()
   $('#es-archivo').onchange = async (ev) => {
     const archivo = ev.target.files[0]
     if (!archivo) return

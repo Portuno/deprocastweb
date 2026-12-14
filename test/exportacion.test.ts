@@ -116,3 +116,61 @@ test('Fragua #324: exportar desde el servidor cede el turno (nada traba más de 
   const deUna = exportarEstado(db, { destino: path.join(dir, 'exp2'), ahora: 5 })
   assert.equal(fs.readFileSync(deUna.ruta, 'utf8').length, fs.readFileSync(r.ruta, 'utf8').length)
 })
+
+test('exportar todo en dos pasos: se arma de fondo con su avance y su peso, y se baja ya hecha (y reanudable)', async () => {
+  const { armarExportacion, estadoExportacion, rutaDeExportacion } = await import('../src/exportacion.ts')
+  const dir = compu('dos-pasos')
+  const destino = path.join(dir, 'exp')
+  const db = abrir(':memory:')
+  const ins = db.prepare(`INSERT INTO errores (origen, texto, veces, primera, ultima) VALUES ('servidor', ?, 1, 1, 1)`)
+  for (let i = 0; i < 5000; i++) ins.run(`Un error de prueba ${i}`)
+  fs.mkdirSync(path.join(dir, 'taller'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'taller', 'obra.bin'), Buffer.alloc(300_000, 1))
+  // Lo que quedó de una exportación cortada se limpia.
+  fs.mkdirSync(destino, { recursive: true })
+  fs.writeFileSync(path.join(destino, 'deprocast-estado-20260101-000000.json.parcial'), '{"format"')
+
+  const antes = await estadoExportacion(db, { destino })
+  assert.equal(antes.peso.n_archivos, 1)
+  assert.equal(antes.peso.archivos, 400_000, 'los archivos pesan lo que pesan en base64')
+  assert.ok(antes.peso.base > 0)
+  assert.equal(antes.ultima, null)
+
+  // Sin archivos: contesta enseguida, armando.
+  const a = armarExportacion(db, { archivos: false, destino })
+  assert.equal(a.estado, 'armando')
+  assert.equal(armarExportacion(db, { archivos: false, destino }).desde, a.desde, 'una a la vez')
+  let st = await estadoExportacion(db, { destino })
+  for (let i = 0; st.armado?.estado === 'armando' && i < 500; i++) { await new Promise((ok) => setTimeout(ok, 10)); st = await estadoExportacion(db, { destino }) }
+  assert.equal(st.armado?.estado, 'lista')
+  assert.match(st.armado!.nombre!, /^deprocast-estado-\d{8}-\d{6}-sin-archivos\.json$/)
+  assert.deepEqual(st.ultima && { nombre: st.ultima.nombre, bytes: st.ultima.bytes, archivos: st.ultima.archivos }, { nombre: st.armado!.nombre, bytes: st.armado!.bytes, archivos: false })
+  assert.deepEqual(fs.readdirSync(destino).filter((n) => n.endsWith('.parcial')), [], 'lo cortado se borró')
+  const ruta = rutaDeExportacion(st.armado!.nombre!, { destino })!
+  assert.equal(JSON.parse(fs.readFileSync(ruta, 'utf8')).tables.errores.rows.length, 5000)
+  assert.equal(rutaDeExportacion('../mastro.db', { destino }), null)
+  assert.equal(rutaDeExportacion('deprocast-estado-x.json', { destino }), null)
+
+  // Bajarla: con su peso y Range (el navegador la reanuda si se corta).
+  const { servirArchivo } = await import('../src/estatico.ts')
+  const http = await import('node:http')
+  const srv = http.createServer((req, res) => servirArchivo(req, res, ruta, { 'content-type': 'application/json' }))
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok))
+  const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}/`
+  const entera = await fetch(url)
+  assert.equal(Number(entera.headers.get('content-length')), st.armado!.bytes)
+  assert.equal(entera.headers.get('accept-ranges'), 'bytes')
+  await entera.arrayBuffer()
+  const resto = await fetch(url, { headers: { range: 'bytes=100-' } })
+  assert.equal(resto.status, 206)
+  assert.equal((await resto.arrayBuffer()).byteLength, st.armado!.bytes! - 100)
+  srv.closeAllConnections()
+  srv.close()
+
+  // Con archivos: el avance llega a 1 y la última pasa a ser esa.
+  armarExportacion(db, { destino })
+  await new Promise((ok) => setTimeout(ok, 1100)) // otro segundo, otro nombre
+  for (let i = 0; (st = await estadoExportacion(db, { destino })).armado?.estado === 'armando' && i < 500; i++) await new Promise((ok) => setTimeout(ok, 10))
+  assert.equal(st.armado?.avance, 1)
+  assert.equal(st.ultima?.archivos, true)
+})

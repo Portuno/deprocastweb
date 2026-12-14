@@ -21,7 +21,7 @@ export const VERSION = 1
 const SALTEAR = /^(sqlite_|corpus_fts)/
 
 const dos = (n: number) => String(n).padStart(2, '0')
-const marca = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}${dos(d.getMonth() + 1)}${dos(d.getDate())}-${dos(d.getHours())}${dos(d.getMinutes())}` }
+const marca = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}${dos(d.getMonth() + 1)}${dos(d.getDate())}-${dos(d.getHours())}${dos(d.getMinutes())}${dos(d.getSeconds())}` }
 
 export function tablasDe(db: Db): string[] {
   return (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`).all() as { name: string }[]).map((t) => t.name).filter((n) => !SALTEAR.test(n))
@@ -51,6 +51,10 @@ async function versionAppSinTrabar(): Promise<VersionApp> {
   return (versionVista = { version: versionDePackage(), commit })
 }
 
+/** Las carpetas de archivos que viajan con la base: [carpeta, prefijo]. */
+const carpetasDeArchivos = (): [string, string][] => [[dirCargas(), 'cargas/'], [dirTaller(), 'taller/']]
+const rutaBitacora = () => path.resolve(process.env.MASTRO_BITACORA ?? path.join(process.cwd(), 'data', 'bitacora.md'))
+
 /** Los archivos que acompañan a la base: { ruta relativa → ruta en disco }. */
 function archivosDe(): Map<string, string> {
   const out = new Map<string, string>()
@@ -62,12 +66,43 @@ function archivosDe(): Map<string, string> {
       else if (e.isFile()) out.set(`${prefijo}${e.name}`, abs)
     }
   }
-  recorrer(dirCargas(), 'cargas/')
-  recorrer(dirTaller(), 'taller/')
-  const bit = path.resolve(process.env.MASTRO_BITACORA ?? path.join(process.cwd(), 'data', 'bitacora.md'))
+  for (const [base, prefijo] of carpetasDeArchivos()) recorrer(base, prefijo)
+  const bit = rutaBitacora()
   if (fs.existsSync(bit)) out.set('bitacora.md', bit)
   return out
 }
+
+/** Cuántos archivos viajarían y cuánto pesan en disco, sin trabar (para decirlo antes de exportar). */
+async function pesoDeArchivos(): Promise<{ n: number; bytes: number }> {
+  let n = 0
+  let bytes = 0
+  const recorrer = async (base: string): Promise<void> => {
+    let es: fs.Dirent[]
+    try { es = await fs.promises.readdir(base, { withFileTypes: true }) } catch { return }
+    for (const e of es) {
+      const abs = path.join(base, e.name)
+      if (e.isDirectory()) await recorrer(abs)
+      else if (e.isFile()) try { bytes += (await fs.promises.stat(abs)).size; n++ } catch { /* se fue */ }
+    }
+  }
+  for (const [base] of carpetasDeArchivos()) await recorrer(base)
+  try { bytes += (await fs.promises.stat(rutaBitacora())).size; n++ } catch { /* sin bitácora */ }
+  return { n, bytes }
+}
+
+/**
+ * Cuánto pesa la base en el JSON, a ojo: lo usado de la base por 0,85 (medido: entre 0,70 y 0,97, según cuánto
+ * pesen los vectores y el índice, que no viaja).
+ */
+function pesoDeLaBase(db: Db): number {
+  const n = (q: string) => Number(Object.values((db.prepare(q).get() ?? {}) as Record<string, unknown>)[0] ?? 0)
+  return Math.max(0, Math.round((n('PRAGMA page_count') - n('PRAGMA freelist_count')) * n('PRAGMA page_size') * 0.85))
+}
+/** Lo que pesa un archivo en base64 dentro del JSON. */
+const enBase64 = (bytes: number) => Math.ceil(bytes / 3) * 4
+
+/** La carpeta donde quedan las exportaciones (al lado de la base). */
+const dirExportaciones = (destino?: string) => path.resolve(destino ?? path.join(path.dirname(resolverRuta()), 'exportaciones'))
 
 export type Manifiesto = { format: string; version: number; app: { version: string | null; commit: string | null }; exported_at: string; include_files: boolean; counts: Record<string, number>; files: number; bytes_files: number }
 
@@ -80,26 +115,36 @@ const PEDAZO = 3 * 256 * 1024
  * Los pasos de la exportación: escribe el JSON de a pedazos y para (yield) cada tanto, para que quien la corre pueda
  * ceder el turno. La base puede ser grande y los archivos más. Queda en data/exportaciones/.
  */
-function* pasosDeExportar(db: Db, o: { archivos?: boolean; destino?: string; ahora?: number }, app: VersionApp): Generator<void, { ruta: string; bytes: number; manifiesto: Manifiesto }> {
+function* pasosDeExportar(db: Db, o: { archivos?: boolean; destino?: string; ahora?: number }, app: VersionApp): Generator<number, { ruta: string; bytes: number; manifiesto: Manifiesto }> {
   const ahora = o.ahora ?? Date.now()
-  const dir = path.resolve(o.destino ?? path.join(path.dirname(resolverRuta()), 'exportaciones'))
+  const dir = dirExportaciones(o.destino)
   fs.mkdirSync(dir, { recursive: true })
-  const ruta = path.join(dir, `deprocast-estado-${marca(ahora)}.json`)
+  // Lo que dejó a medias una exportación cortada (un reinicio, el disco lleno) no sirve: se borra.
+  for (const n of fs.readdirSync(dir)) if (n.endsWith('.parcial')) try { fs.unlinkSync(path.join(dir, n)) } catch { /* en uso */ }
+  const ruta = path.join(dir, `deprocast-estado-${marca(ahora)}${o.archivos === false ? '-sin-archivos' : ''}.json`)
   const tablas = tablasDe(db)
   const archivos = o.archivos === false ? new Map<string, string>() : archivosDe()
-  yield
+  yield 0
   const counts: Record<string, number> = {}
-  for (const t of tablas) { counts[t] = contar(db, t); yield }
+  for (const t of tablas) { counts[t] = contar(db, t); yield 0 }
   let bytesArchivos = 0
   for (const a of archivos.values()) bytesArchivos += fs.statSync(a).size
+  // El avance (0 a 1): las filas pesan lo que pesaría la base y los archivos lo que pesan en base64.
+  const filasTotal = Object.values(counts).reduce((a, b) => a + b, 0) || 1
+  const pesoBase = pesoDeLaBase(db) || 1
+  const total = pesoBase + enBase64(bytesArchivos)
+  let filas = 0
+  let leidosArchivos = 0
+  const avance = () => Math.min(0.99, ((Math.min(filas, filasTotal) / filasTotal) * pesoBase + enBase64(leidosArchivos)) / total)
   const manifiesto: Manifiesto = {
     format: FORMATO, version: VERSION, app, exported_at: new Date(ahora).toISOString(), include_files: o.archivos !== false,
     counts, files: archivos.size, bytes_files: bytesArchivos,
   }
-  yield
+  yield 0
   const parcial = `${ruta}.parcial`
   const fd = fs.openSync(parcial, 'w')
   const w = (s: string) => fs.writeSync(fd, s)
+  let completa = false
   try {
     const { counts: _, ...cabecera } = manifiesto
     w(`{${JSON.stringify(cabecera).slice(1, -1)},\n"purpose":"Estado completo de Deprocast 1.0 / Mastropiero para retomar en otra compu.",\n"counts":${JSON.stringify(manifiesto.counts)},\n"tables":{`)
@@ -109,10 +154,11 @@ function* pasosDeExportar(db: Db, o: { archivos?: boolean; destino?: string; aho
       let n = 0
       for (const fila of db.prepare(`SELECT * FROM "${t}"`).iterate() as Iterable<Record<string, unknown>>) {
         w(`${n++ ? ',' : ''}\n${JSON.stringify(cols.map((c) => aJson(fila[c])))}`)
-        if (n % 200 === 0) yield
+        filas++
+        if (n % 200 === 0) yield avance()
       }
       w(']}')
-      yield
+      yield avance()
     }
     w('\n},\n"files":{')
     let k = 0
@@ -122,13 +168,15 @@ function* pasosDeExportar(db: Db, o: { archivos?: boolean; destino?: string; aho
       const fa = fs.openSync(abs, 'r')
       try {
         let leidos: number
-        while ((leidos = fs.readSync(fa, buf, 0, PEDAZO, null)) > 0) { w(buf.subarray(0, leidos).toString('base64')); yield }
+        while ((leidos = fs.readSync(fa, buf, 0, PEDAZO, null)) > 0) { w(buf.subarray(0, leidos).toString('base64')); leidosArchivos += leidos; yield avance() }
       } finally { fs.closeSync(fa) }
       w('"')
     }
     w('\n}}\n')
+    completa = true
   } finally {
     fs.closeSync(fd)
+    if (!completa) try { fs.unlinkSync(parcial) } catch { /* ya no está */ }
   }
   fs.renameSync(parcial, ruta)
   return { ruta, bytes: fs.statSync(ruta).size, manifiesto }
@@ -142,24 +190,93 @@ export function exportarEstado(db: Db, o: { archivos?: boolean; destino?: string
   return x.value
 }
 
-let exportando: Promise<{ ruta: string; bytes: number; manifiesto: Manifiesto }> | null = null
+type Exportada = { ruta: string; bytes: number; manifiesto: Manifiesto }
+let exportando: { clave: string; p: Promise<Exportada> } | null = null
+/** Por dónde va la exportación en marcha (0 a 1). */
+let avanceExportando = 0
 /**
  * La exportación desde el servidor (Fragua #324): los mismos pasos, cediendo el turno cada 25 ms (antes trababa 26–31 s
- * todo lo demás). Si ya hay una en marcha, se espera esa.
+ * todo lo demás). Si ya hay una igual en marcha, se espera esa; si es otra (con o sin archivos), arranca al terminar.
  */
-export function exportarEstadoDeAPoco(db: Db, o: { archivos?: boolean; destino?: string; ahora?: number } = {}) {
-  if (exportando) return exportando
-  exportando = (async () => {
+export function exportarEstadoDeAPoco(db: Db, o: { archivos?: boolean; destino?: string; ahora?: number } = {}): Promise<Exportada> {
+  const clave = `${o.archivos !== false}|${dirExportaciones(o.destino)}`
+  if (exportando?.clave === clave) return exportando.p
+  if (exportando) return exportando.p.catch(() => {}).then(() => exportarEstadoDeAPoco(db, o))
+  avanceExportando = 0
+  const p: Promise<Exportada> = (async () => {
     const g = pasosDeExportar(db, o, await versionAppSinTrabar())
     let t = performance.now()
     let x = g.next()
     while (!x.done) {
+      avanceExportando = x.value
       if (performance.now() - t > TURNO_MS) { await new Promise<void>((ok) => setImmediate(ok)); t = performance.now() }
       x = g.next()
     }
     return x.value
-  })().finally(() => { exportando = null })
-  return exportando
+  })().finally(() => { if (exportando?.p === p) exportando = null })
+  exportando = { clave, p }
+  return p
+}
+
+/** La exportación que se arma de fondo para bajarla después (la pantalla pregunta cómo va). */
+export type Armado = { estado: 'armando' | 'lista' | 'error'; archivos: boolean; avance: number; desde: number; nombre?: string; bytes?: number; error?: string }
+let armado: Armado | null = null
+
+/**
+ * Arma la exportación de fondo y contesta enseguida: bajarla es otro pedido, con el archivo ya hecho (y su peso). Así
+ * nadie espera minutos con la conexión abierta y muda, que la nube corta.
+ */
+export function armarExportacion(db: Db, o: { archivos?: boolean; destino?: string } = {}): Armado {
+  if (armado?.estado === 'armando') return estadoDelArmado()!
+  const a: Armado = { estado: 'armando', archivos: o.archivos !== false, avance: 0, desde: Date.now() }
+  armado = a
+  exportarEstadoDeAPoco(db, o).then(
+    (r) => Object.assign(a, { estado: 'lista', avance: 1, nombre: path.basename(r.ruta), bytes: r.bytes }),
+    (e) => {
+      const err = e as NodeJS.ErrnoException
+      Object.assign(a, { estado: 'error', error: err?.code === 'ENOSPC' ? 'No hay lugar en el disco para armarla' : err instanceof Error ? err.message : String(e) })
+    },
+  )
+  return estadoDelArmado()!
+}
+const estadoDelArmado = (): Armado | null => (armado ? { ...armado, avance: armado.estado === 'armando' ? avanceExportando : armado.avance } : null)
+
+export type Ultima = { nombre: string; bytes: number; fecha: number; archivos: boolean }
+/** La última exportación que quedó en la carpeta (para bajarla de nuevo sin rearmarla). */
+async function ultimaExportacion(dir: string): Promise<Ultima | null> {
+  let nombres: string[]
+  try { nombres = (await fs.promises.readdir(dir)).filter((n) => /^deprocast-estado-[\w-]+\.json$/.test(n)) } catch { return null }
+  let mejor: { nombre: string; st: fs.Stats } | null = null
+  for (const nombre of nombres) {
+    try { const st = await fs.promises.stat(path.join(dir, nombre)); if (!mejor || st.mtimeMs > mejor.st.mtimeMs) mejor = { nombre, st } } catch { /* se fue */ }
+  }
+  if (!mejor) return null
+  let cabeza = ''
+  try {
+    const fh = await fs.promises.open(path.join(dir, mejor.nombre), 'r')
+    try { const b = Buffer.alloc(2048); const { bytesRead } = await fh.read(b, 0, b.length, 0); cabeza = b.subarray(0, bytesRead).toString('utf8') } finally { await fh.close() }
+  } catch { /* sin cabecera */ }
+  return { nombre: mejor.nombre, bytes: mejor.st.size, fecha: Math.round(mejor.st.mtimeMs), archivos: /"include_files":true/.test(cabeza) }
+}
+
+/**
+ * Lo que la pantalla muestra antes de exportar: cuánto pesaría (la base a ojo, los archivos medidos), la que se está
+ * armando y la última que quedó lista.
+ */
+export async function estadoExportacion(db: Db, o: { destino?: string } = {}) {
+  const archivos = await pesoDeArchivos()
+  return {
+    peso: { base: pesoDeLaBase(db), archivos: enBase64(archivos.bytes), n_archivos: archivos.n },
+    armado: estadoDelArmado(),
+    ultima: await ultimaExportacion(dirExportaciones(o.destino)),
+  }
+}
+
+/** La ruta en disco de una exportación por su nombre (solo las de la carpeta), o null. */
+export function rutaDeExportacion(nombre: string, o: { destino?: string } = {}): string | null {
+  if (!/^deprocast-estado-[\w-]+\.json$/.test(nombre)) return null
+  const ruta = path.join(dirExportaciones(o.destino), nombre)
+  return fs.existsSync(ruta) ? ruta : null
 }
 
 export function leerExportacion(texto: string): { datos: any; manifiesto: Omit<Manifiesto, 'files' | 'bytes_files'> & { files: number } } {
