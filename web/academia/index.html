@@ -350,7 +350,7 @@ input[type=text],input[type=search],textarea,select{background:light-dark(rgba(2
 
 .pxgrid{display:grid;grid-template-columns:minmax(240px,1fr) 1.6fr;gap:22px;align-items:start;margin-top:14px}
 .pxpick{display:flex;flex-direction:column;gap:8px}
-.pxdrow{display:flex;gap:6px;align-items:center}.pxdrow select{flex:1;font-size:17px;padding:10px}
+.pxdrow{display:flex;gap:6px;align-items:center}.qbtn.dado{display:inline-flex;align-items:center;justify-content:center;padding:7px;min-width:38px;min-height:38px;color:var(--ink);background:var(--panel);box-shadow:0 1px 4px rgba(27,111,156,.15);transition:transform .25s}.qbtn.dado svg{width:20px;height:20px}.qbtn.dado:hover{transform:rotate(-12deg)}.qbtn.dado:active{transform:rotate(80deg) scale(.92)}.pxdrow select{flex:1;font-size:17px;padding:10px}
 .pxchips{display:flex;flex-wrap:wrap;gap:6px}.pxchips .chip{border:1px solid var(--line,#cfe0ea);background:rgba(255,255,255,.6);border-radius:999px;padding:5px 12px;font-size:14px;cursor:pointer;transition:background .2s,color .2s}.pxchips .chip.on{background:var(--ink,#0b3a53);color:#fff}
 .pxniv{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
 .pxn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 4px;border-radius:12px;border:1px solid var(--line,#cfe0ea);background:linear-gradient(#fff,#eef6fb);cursor:pointer;transition:transform .15s,box-shadow .2s,background .2s}
@@ -1011,7 +1011,7 @@ function vHoja() {
   const nq = k => (D.get(st.id).profundidad?.quantomos || []).filter(q => q.nivel === k).length;
   const sugs = queSigue(5).filter(x => x.d.profundidad);
   return `<section class="band hojaw"><div class="hbar noprint"><h1 tabindex="-1" data-k="h" style="margin:0">📓 Cuaderno</h1>
-    <label class="vh" for="hjd">Dominio</label><select id="hjd" data-k="hjd">${CAS.map(c => { const ds = c.dominios.map(id => D.get(id)).filter(d => d?.profundidad); return ds.length ? `<optgroup label="${esc(c.nombre)}">${ds.map(d => `<option value="${esc(d.id)}"${d.id === st.id ? " selected" : ""}>${esc(d.nombre)}${acr(d.id) ? ` · nivel ${acr(d.id)}` : ""}</option>`).join("")}</optgroup>` : ""; }).join("")}</select>
+    <label class="vh" for="hjd">Dominio</label><select id="hjd" data-k="hjd">${CAS.map(c => { const ds = c.dominios.map(id => D.get(id)).filter(d => d?.profundidad); return ds.length ? `<optgroup label="${esc(c.nombre)}">${ds.map(d => `<option value="${esc(d.id)}"${d.id === st.id ? " selected" : ""}>${esc(d.nombre)}${acr(d.id) ? ` · nivel ${acr(d.id)}` : ""}</option>`).join("")}</optgroup>` : ""; }).join("")}</select><button class="qbtn dado" data-hjazar="1" data-k="hjazar" title="Tema al azar" aria-label="Tema al azar">${DADO}</button>
     <button class="btn sm hstep" data-hs="-1" aria-label="Nivel anterior"${[1, 2, 3, 4, 5, 6].some(k => k < st.n && nq(k)) ? "" : " disabled"}>‹</button><label class="vh" for="hjn">Nivel</label><select id="hjn" data-k="hjn" style="width:auto">${[1, 2, 3, 4, 5, 6].map(k => `<option value="${k}"${k === st.n ? " selected" : ""}>Nivel ${k} · ${esc(nivelNombre(k))}${nq(k) ? "" : " (sin notas)"}</option>`).join("")}</select><button class="btn sm hstep" data-hs="1" aria-label="Nivel siguiente"${[1, 2, 3, 4, 5, 6].some(k => k > st.n && nq(k)) ? "" : " disabled"}>›</button>
     <div class="vsel" role="tablist" aria-label="Formato" style="margin:0">${[["cornell", "Cornell"], ["fichas", "Fichas"], ["mapa", "Mapa"]].map(([k, t]) => `<a role="tab" href="#hoja" data-hf="${k}" aria-selected="${k === fmt}">${t}</a>`).join("")}</div>
     <span style="flex:1"></span><button class="btn sm" data-act="hcopy">Copiar texto</button><button class="btn sm" data-act="hprint">Imprimir</button><button class="btn sm pri" data-hoy="cua">La copié</button></div>
@@ -1224,9 +1224,14 @@ function vRepasoFSRS() {
   return wrap(sub, card);
 }
 function pxSel() {
-  if (!S.pxSel) { const u = perfil.pxUlt, sig = queSigue(1)[0]; S.pxSel = u && D.get(u.dom) ? { ...u } : sig ? { dom: sig.d.id, n: sig.nv } : { dom: (C.dominios.find(d => est(d.id).interes) || C.dominios[0]).id, n: 1 }; }
+  if (!S.pxSel) { const u = perfil.pxUlt, sig = queSigue(1)[0]; S.pxSel = u && D.get(u.dom) ? { dom: u.dom, n: ver(u.dom) >= u.n ? pxNivel(u.dom) : u.n } : sig ? { dom: sig.d.id, n: sig.nv } : { dom: (C.dominios.find(d => est(d.id).interes) || C.dominios[0]).id, n: 1 }; }
   return S.pxSel;
 }
+// El nivel que toca al llegar a un tema: el primero sin aprobar. El dado elige otro tema al azar (de los que no están completos).
+const pxNivel = id => Math.min(6, ver(id) + 1);
+function pxDom(id) { const s = pxSel(); s.dom = id; s.n = pxNivel(id); }
+const alAzar = (ids, menos) => { const xs = ids.filter(x => x !== menos); return xs.length ? xs[Math.floor(Math.random() * xs.length)] : menos; };
+const DADO = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.5" fill="currentColor"/></svg>';
 const pxRes = (dom, n) => (perfil.practicas || []).filter(p => p.d === dom && p.n === n);
 function vRepaso() {
   if (S.pxModo === "fsrs") return vRepasoFSRS();
@@ -1246,7 +1251,7 @@ function vRepaso() {
     <div class="pxgrid">
      <div class="pxpick">
       <label class="small" for="pxd">Tema</label>
-      <div class="pxdrow"><button class="qbtn" data-pxd="-1" aria-label="Dominio anterior">‹</button><select id="pxd" data-pxsel="1" data-k="pxd">${CAS.map(c => `<optgroup label="${esc(c.nombre)}">${c.dominios.map(id => `<option value="${esc(id)}"${id === d.id ? " selected" : ""}>${esc(D.get(id).nombre.split(/[:,]/)[0])}</option>`).join("")}</optgroup>`).join("")}</select><button class="qbtn" data-pxd="1" aria-label="Dominio siguiente">›</button></div>
+      <div class="pxdrow"><button class="qbtn" data-pxd="-1" aria-label="Dominio anterior">‹</button><select id="pxd" data-pxsel="1" data-k="pxd">${CAS.map(c => `<optgroup label="${esc(c.nombre)}">${c.dominios.map(id => `<option value="${esc(id)}"${id === d.id ? " selected" : ""}>${esc(D.get(id).nombre.split(/[:,]/)[0])}</option>`).join("")}</optgroup>`).join("")}</select><button class="qbtn" data-pxd="1" aria-label="Dominio siguiente">›</button><button class="qbtn dado" data-pxazar="1" data-k="pxazar" title="Tema al azar" aria-label="Tema al azar">${DADO}</button></div>
       ${recientes.length ? `<div class="pxchips">${recientes.map(id => `<button class="chip${id === d.id ? " on" : ""}" data-pxdom="${esc(id)}" data-k="pxc-${esc(id)}">${esc(D.get(id).nombre.split(/[:,]/)[0])}</button>`).join("")}</div>` : ""}
       <span class="small">Nivel</span><div class="pxniv" role="group" aria-label="Nivel">${niv}</div>
       <p class="small mute pxkeys">Flechas ← → nivel · ↑ ↓ tema · Enter empieza</p>
@@ -1280,7 +1285,7 @@ function empezarPx(dom, n) {
 function moverPx(campo, paso) {
   const sel = pxSel();
   if (campo === "n") sel.n = Math.max(1, Math.min(6, sel.n + paso));
-  else { const ids = CAS.flatMap(c => c.dominios), i = ids.indexOf(sel.dom); sel.dom = ids[(i + paso + ids.length) % ids.length]; }
+  else { const ids = CAS.flatMap(c => c.dominios), i = ids.indexOf(sel.dom); pxDom(ids[(i + paso + ids.length) % ids.length]); }
   render();
 }
 function vPerfil() {
@@ -1611,7 +1616,9 @@ document.addEventListener("click", async e => {
   if (d.pxgo) { const s0 = pxSel(); empezarPx(s0.dom, s0.n); return; }
   if (d.pxn) { pxSel().n = +d.pxn; render(); return; }
   if (d.pxd) { moverPx("d", +d.pxd); return; }
-  if (d.pxdom) { pxSel().dom = d.pxdom; render(); return; }
+  if (d.pxdom) { pxDom(d.pxdom); render(); return; }
+  if (d.pxazar) { const ids = C.dominios.filter(x => ver(x.id) < 6).map(x => x.id); pxDom(alAzar(ids.length ? ids : C.dominios.map(x => x.id), pxSel().dom)); render(); return; }
+  if (d.hjazar) { const id = alAzar(C.dominios.filter(x => x.profundidad).map(x => x.id), S.hoja?.id); S.hoja = { id, n: nivelHoja(id), fmt: S.hoja?.fmt || "cornell" }; render(); return; }
   if (d.pxmodo) { S.pxModo = d.pxmodo === "fsrs" ? "fsrs" : null; S.rep = null; render(); return; }
   if (d.qznext) {
     const ex = d.qznext === "ex", st = ex ? S.ex : S.gen[id]; if (!st) return;
@@ -1652,7 +1659,7 @@ document.addEventListener("click", async e => {
   if (d.act === "danki") { const c = s => String(s).replace(/[\t\n\r]+/g, " "); descargar("gnosis-anki.tsv", "#separator:tab\n#html:false\n#tags column:3\n" + C.dominios.flatMap(x => (x.profundidad?.preguntas || []).map(p => `${c(p.enunciado)}\t${c(p.opciones[p.correcta] + ". " + p.explicacion)}\tgnosis::${x.id} gnosis::nivel${p.nivel}`)).join("\n"), "text/tab-separated-values"); return; }
 });
 document.addEventListener("change", e => {
-  if (e.target.dataset.pxsel) { pxSel().dom = e.target.value; render(); return; }
+  if (e.target.dataset.pxsel) { pxDom(e.target.value); render(); return; }
   const t = e.target, d = t.dataset, h = location.hash.slice(1), id = h.startsWith("d-") ? h.slice(2) : null;
   if (t.id === "decl" && id) { est(id).declarado = +t.value; guardar(); render(); return; }
   if (t.id === "hjd") { S.hoja.id = t.value; S.hoja.n = nivelHoja(t.value); render(); return; }
