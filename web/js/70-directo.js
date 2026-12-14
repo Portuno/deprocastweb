@@ -245,7 +245,7 @@ function tableroDirecto(s) {
     return `<section class="dir-grupo" data-grupo="${tipo}">
       <header><h4>${nombre}${vivos.length ? ` <em>${vivos.length}</em>` : ''}</h4>
         ${vivos.length > 1 ? `<span class="fila"><button class="btn btn-chico" data-acc="aceptar" data-ids="${esc(ids)}">Aceptar estas</button><button class="btn btn-chico" data-acc="rechazar" data-ids="${esc(ids)}">Ninguna</button></span>` : ''}</header>
-      ${xs.map((p) => p.tipo === 'entidad' && p.estado === 'pendiente' ? filaEntidad(p) : `<div class="sq ${p.estado}" data-prop="${esc(p.id)}"><span><b>${esc(p.titulo)}</b>${subtituloProp(p) ? `<small>${esc(subtituloProp(p))}</small>` : ''}</span>
+      ${xs.map((p) => p.tipo === 'entidad' && p.estado === 'pendiente' ? filaEntidad(p) : `<div class="sq ${p.estado}" data-prop="${esc(p.id)}"><span><b>${esc(p.titulo)}</b>${p.estado === 'pendiente' && p.verificada?.estado === 'sin_fuente' ? ' <small class="tenue" title="No veo en el sistema si ya está hecha">¿ya está?</small>' : ''}${subtituloProp(p) ? `<small>${esc(subtituloProp(p))}</small>` : ''}</span>
         ${p.estado === 'pendiente'
           ? `<span class="fila"><button class="btn btn-chico btn-primario" data-acc="aceptar">${verbo}</button>${p.tipo === 'tarea' ? '<button class="btn btn-chico" data-acc="hecho" title="Ya lo hiciste: queda anotada como hecha, no como pendiente">Hecho</button>' : ''}<button class="btn btn-chico" data-acc="rechazar" title="Descartar">✕</button></span>`
           : p.tipo === 'hecha' || p.yaHecha

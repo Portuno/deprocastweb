@@ -33,6 +33,7 @@ import { personasParaPrompt } from '../personas.ts'
 import { libreriaParaPrompt } from '../libreria.ts'
 import { leerEntidad as leerEnt } from '../entidades.ts'
 import { escribaDeMemoria, memoriaParaPrompt } from '../memoria.ts'
+import { cerrarLoQueDiceHecho } from '../estado-real.ts'
 import { anotarDelOperador, anotarSugeridas, recordadosParaPrompt, resolverRapido, sugeridasParaPrompt } from './sugeridas.ts'
 import { audiosParaPrompt } from '../audios-entrantes.ts'
 import { gruposPorSentido } from './herramientas-sentido.ts'
@@ -670,6 +671,10 @@ export async function enviar(db: Db, cid: number, texto: string, o: OpcionesEnvi
       guardar(db, cid, { rol: 'asistente', texto: rapida, via: 'rapida' as any })
       return { rapida }
     }
+    // Lo que dice que ya hizo cierra en el acto la misión abierta que nombra (Fragua #425), y él se entera.
+    let cerradas: { id: number; titulo: string }[] = []
+    try { cerradas = cerrarLoQueDiceHecho(db, texto) } catch { /* que lo vea el modelo */ }
+    if (cerradas.length) o = { ...o, extra: [o.extra, `Recién cerré en el sistema, porque dijo que ya lo hizo: ${cerradas.map((m) => `«${m.titulo}» (misión ${m.id})`).join(', ')}. Decíselo en una línea al pasar; si no era eso, que te pida reabrirla. No la vuelvas a proponer.`].filter(Boolean).join('\n\n') }
   }
   if (pensando.has(cid)) {
     const ya = opcionesEnCola.get(cid)

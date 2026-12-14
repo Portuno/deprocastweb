@@ -7,6 +7,7 @@
  * Los cuadros no se guardan: solo lo que se vio. Lo que dijo en voz alta sí entra, porque es suyo.
  */
 import { ajuste, fechaLocal, json, type Db } from './db.ts'
+import { contextoDeEstado, estadoReal, yaNoVa } from './estado-real.ts'
 import { anotar, haceSolo } from './decisiones.ts'
 import { asegurarFuente, insertar } from './corpus.ts'
 import { leerEntidad, buscadorDeEntidades, anotarConexion, asegurarPorNombre, editarEntidad, TIPOS_ENTIDAD, type TipoEntidad } from './entidades.ts'
@@ -219,6 +220,8 @@ export type Propuesta = {
   sigue?: string | null
   /** Fragua #424: él la marcó «Hecho» al verla (ya la había hecho): nació hecha, no quedó como pendiente falsa. */
   yaHecha?: boolean
+  /** Fragua #425: lo que se sabe de su estado al proponerla (de dónde y de cuándo); sin fuente, «no veo si ya está». */
+  verificada?: { estado: 'abierta' | 'sin_fuente'; motivo: string; fecha: string | null }
 }
 
 const TIPOS_PROP = new Set<TipoPropuesta>(['tarea', 'hecha', 'cumplida', 'banda', 'entidad', 'conexion', 'idea', 'medio'])
@@ -309,6 +312,14 @@ function armarPropuestas(db: Db, informe: Record<string, unknown>, met: ReturnTy
   const titulosAbiertos = [...abiertas.values()]
   // Fragua #424: lo que ya hizo (marcado «Hecho» o cerrado en el último mes) no vuelve como tarea nueva.
   const titulosHechos = (db.prepare(`SELECT titulo FROM misiones WHERE personaje = 'jugador' AND estado = 'hecha' AND COALESCE(cerrada_en, creada_en) >= ? ORDER BY id DESC LIMIT 300`).all(Date.now() - 30 * 86_400_000) as { titulo: string }[]).map((m) => m.titulo)
+  // Fragua #425: cada tarea se mira contra el estado real (misiones, proyectos terminados, lo que él dijo que hizo).
+  const est = contextoDeEstado(db)
+  const verificar = (p: Propuesta): boolean => {
+    const e = estadoReal(est, p.titulo, p.detalle)
+    if (yaNoVa(e)) return false
+    p.verificada = { estado: e.estado === 'abierta' ? 'abierta' : 'sin_fuente', motivo: e.motivo, fecha: e.fuente?.fecha ?? null }
+    return true
+  }
   const ps: Propuesta[] = []
   const alta = (p: Propuesta) => { ps.push(p) }
   let i = 0
@@ -347,13 +358,14 @@ function armarPropuestas(db: Db, informe: Record<string, unknown>, met: ReturnTy
     if (titulosAbiertos.some((a) => pareceIgual(a, t))) continue
     if (hechos.some((h) => pareceIgual(h, t)) || titulosHechos.some((h) => pareceIgual(h, t))) continue // la misma, ya hecha: no entra como pendiente
     if (siguen.some((x) => pareceIgual(x.titulo, t))) continue
-    alta(base('tarea', t))
+    const p = base('tarea', t)
+    if (verificar(p)) alta(p)
   }
   for (const x of siguen) {
     if (titulosAbiertos.some((a) => pareceIgual(a, x.titulo)) || titulosHechos.some((h) => pareceIgual(h, x.titulo))) continue
     const p = base('tarea', x.titulo)
     p.detalle = `Sigue de lo que ya hiciste: ${x.de}.`
-    alta(p)
+    if (verificar(p)) alta(p)
   }
   for (const e of (Array.isArray(informe.entidades) ? informe.entidades : []).slice(0, 8)) {
     if (!e || typeof e !== 'object') continue

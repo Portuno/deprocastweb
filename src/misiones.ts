@@ -6,6 +6,7 @@
  * Las runs se calibran con lo que marca y cuenta, y dejan reportes por hora, por run y por semana.
  */
 import { aprenderPesos, criterioValido, criteriosParaPrompt } from './criterios.ts'
+import { contextoDeEstado, filtrarPorEstado, yaHechoParaPrompt } from './estado-real.ts'
 import { diaSemana } from './zona.ts'
 import { bloquesDelDia } from './horario.ts'
 import { ajuste, fechaLocal, fijarAjuste, json, type Db } from './db.ts'
@@ -793,7 +794,7 @@ const SIN_DESCANSO = /sin (descansos?|pausas?|cortes?)|de corrido|de un tir[oó]
 const avisoCiclo = (c: [number, number] | null) => c ? `Ciclos de ${c[0]} minutos de foco y ${c[1]} de descanso lejos de la pantalla: los descansos los mete el sistema solo, no propongas pausas salvo que él las pida.` : ''
 
 async function generar(
-  db: Db, fecha: string, p: PedidoResuelto, o: { desde: number; ocupado: [number, number][]; conservadas: Mision[]; ajuste?: string | null; contexto: string; cantidad: number | null; ahora: number; anterior?: string | null },
+  db: Db, fecha: string, p: PedidoResuelto, o: { desde: number; ocupado: [number, number][]; conservadas: Mision[]; ajuste?: string | null; contexto: string; cantidad: number | null; ahora: number; anterior?: string | null; yaHecho?: string | null },
 ): Promise<{ resumen: string | null; misiones: (Propuesta & { inicio: string; fin: string })[]; modelo: string }> {
   const semana = semanaDe(o.ahora)
   const primarias = listarMisiones(db, { personaje: 'jugador', nivel: 'primaria', semana, estados: ['activa'] })
@@ -810,6 +811,7 @@ async function generar(
     primarias.length ? `\nSus primarias de la semana:\n${primarias.map((m, i) => `${i + 1}. ${m.titulo}${m.detalle ? ` — ${recorte(m.detalle, 160)}` : ''}`).join('\n')}` : '\nNo tiene primarias aceptadas esta semana.',
     o.contexto ? `\nLo que pidió meter en esta run:\n${o.contexto}` : '',
     o.anterior ? `\n${o.anterior}` : '',
+    o.yaHecho ? `\n${o.yaHecho}` : '',
     `\n${criteriosParaPrompt(db)}`,
     aportesParaRun(db, o.ahora) ? `\nLo que le dejaron sus ayudantes de la liga estos días (material: si sirve, armá bandas que lo usen y decí de quién viene):\n${aportesParaRun(db, o.ahora)}` : '',
     terciarias.length ? `\nSide quests abiertas:\n${terciarias.map((m) => `- ${m.titulo}${m.disparador ? ` (cuando: ${Object.values(m.disparador).filter(Boolean).join(', ')})` : ''}`).join('\n')}` : '',
@@ -915,12 +917,19 @@ async function prepararRunPasos(db: Db, pedido: PedidoRun, o: { ahora?: number; 
   // La corrida encadenada (#155): la anterior se cierra y lo que quedó es el punto de partida.
   const anterior = await runAnterior(db, fecha, ahora).catch(() => null)
   if (anterior?.pendientes) avisos.push(`Viene de la run del ${anterior.fecha}: ${anterior.pendientes} pendiente${anterior.pendientes === 1 ? '' : 's'} para retomar.`)
-  const base = { desde: aMin(p.inicio), ocupado: fijos.map((f) => [aMin(f.inicio), aMin(f.fin)] as [number, number]), conservadas: [], contexto: ctx.texto, cantidad: p.cantidad ?? null, ahora, anterior: anterior?.texto ?? null }
-  let g = await generar(db, fecha, p, base)
+  // Fragua #425: lo que ya está hecho o terminado no vuelve como banda (va dicho al modelo y se revisa lo que propone).
+  const est = contextoDeEstado(db, ahora)
+  const base = { desde: aMin(p.inicio), ocupado: fijos.map((f) => [aMin(f.inicio), aMin(f.fin)] as [number, number]), conservadas: [], contexto: ctx.texto, cantidad: p.cantidad ?? null, ahora, anterior: anterior?.texto ?? null, yaHecho: yaHechoParaPrompt(est, ahora) }
+  const verificar = <G extends { misiones: (Propuesta & { inicio: string; fin: string })[] }>(x: G): G => {
+    const f = filtrarPorEstado(est, x.misiones)
+    for (const s of f.sacadas) avisos.push(`Saqué «${s.x.titulo}»: ${s.motivo}.`)
+    return { ...x, misiones: f.quedan }
+  }
+  let g = verificar(await generar(db, fecha, p, base))
   // Fragua #399: sin ninguna que entre, una revisión acotada (bandas cortas en lo libre) antes de darse por vencido.
   if (!g.misiones.length) {
     paso('rearmando con bandas más cortas')
-    g = await generar(db, fecha, p, { ...base, ajuste: `La vez anterior no propusiste ninguna banda que entre de ${p.inicio} a ${p.fin} entre lo ya ocupado. Proponé al menos una, aunque sea corta (15 a 30 minutos), en el hueco libre más grande.` })
+    g = verificar(await generar(db, fecha, p, { ...base, ajuste: `La vez anterior no propusiste ninguna banda que entre de ${p.inicio} a ${p.fin} entre lo ya ocupado. Proponé al menos una, aunque sea corta (15 a 30 minutos), en el hueco libre más grande.` }))
   }
   if (!g.misiones.length) throw new RunSinMisiones(p.inicio, p.fin, fijos.length)
   const r = db.prepare(
@@ -958,7 +967,9 @@ export async function rehacerRun(db: Db, id: number, cambio: string | null, o: {
   const ctx = await reunirContexto(db, pedido.incluir, ahora, { conAgentes: false })
   const cantidad = pedido.cantidad != null ? Math.max(0, pedido.cantidad - conservadas.length) : null
   // Primero se genera; recién con lo nuevo en la mano se reemplaza lo viejo (si el modelo falla, la run queda como estaba).
-  const g = cantidad === 0 ? { resumen: run.resumen, misiones: [], modelo: run.modelo ?? '' } : await generar(db, run.fecha, pedido, { desde, ocupado, conservadas, ajuste: cambio, contexto: ctx.texto, cantidad, ahora })
+  const est = contextoDeEstado(db, ahora)
+  const g = cantidad === 0 ? { resumen: run.resumen, misiones: [], modelo: run.modelo ?? '' } : await generar(db, run.fecha, pedido, { desde, ocupado, conservadas, ajuste: cambio, contexto: ctx.texto, cantidad, ahora, yaHecho: yaHechoParaPrompt(est, ahora) })
+  g.misiones = filtrarPorEstado(est, g.misiones).quedan // Fragua #425
   // Ojo: `NOT IN (NULL)` no borra nada en SQL; sin nada que conservar, se borra todo lo de la run.
   if (conservadas.length) db.prepare(`DELETE FROM misiones WHERE run_id = ? AND id NOT IN (${conservadas.map(() => '?').join(',')})`).run(id, ...conservadas.map((m) => m.id))
   else db.prepare('DELETE FROM misiones WHERE run_id = ?').run(id)
