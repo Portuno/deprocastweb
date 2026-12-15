@@ -31,6 +31,18 @@ export function cobertura(a: unknown, b: unknown): number {
   const pb = new Set(palabras(b))
   return pa.filter((w) => pb.has(w)).length / pa.length
 }
+/**
+ * Al revés: lo que dice el título encontrado (sin subtítulo ni el nombre del autor) tiene que estar en el pedido.
+ * «Systems thinking playbook» o «Climate change: thinking in systems» no son «Thinking in Systems»; «Sun Tzu on the
+ * art of war» sí es «The art of war».
+ */
+function sobra(pedido: string, encontrado: string, autores: string): boolean {
+  const deAutor = new Set(palabras(autores))
+  const propias = [...new Set(palabras(principal(encontrado)))].filter((w) => !deAutor.has(w))
+  if (!propias.length) return false
+  const dentro = new Set(palabras(pedido))
+  return propias.filter((w) => dentro.has(w)).length / propias.length < 0.7
+}
 /** El título sin el subtítulo (lo que va antes de «:», «.» o «(»). */
 const principal = (t: string) => t.split(/\s*[:.(;]\s*/)[0] || t
 /** El apellido del primer autor («García Márquez, Gabriel», «Gabriel García Márquez», «A y B»), plano. */
@@ -46,7 +58,7 @@ const RESUMEN = /\b(summary|summaries|resumen|sinopsis|study guide|sparknotes|cl
 /** ¿Es ese libro? Título (sin subtítulo) casi entero y el apellido del autor, y que no sea un resumen ni una guía. */
 export function coincide(l: { titulo: string; autor: string }, titulo: string, autores: string): boolean {
   if (RESUMEN.test(plano(titulo)) && !RESUMEN.test(plano(l.titulo))) return false
-  if (cobertura(principal(l.titulo), titulo) < 0.75) return false
+  if (cobertura(principal(l.titulo), titulo) < 0.75 || sobra(l.titulo, titulo, autores)) return false
   const ap = apellido(l.autor)
   if (!ap || !plano(autores)) return !ap
   if (!plano(autores).includes(ap)) return false
@@ -268,20 +280,41 @@ export async function cruzarLibroteca(db: Db, o: { planilla?: string | null; car
 let red: typeof fetch = (...a) => fetch(...a)
 /** Para las pruebas: internet de mentira. */
 export function _probarRedLibroteca(f: typeof fetch) { red = f }
+let esperar = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms))
+/** Para las pruebas: sin esperas. */
+export function _probarEsperaLibroteca(f: typeof esperar) { esperar = f }
 const UA = { 'user-agent': 'Deprocast-Libroteca/1.0 (busca ediciones de dominio publico y acceso abierto)' }
-/** Un error de una fuente que puede andar más tarde (se cayó, tardó, pidió esperar): ese libro no se da por perdido. */
+/**
+ * Un error de una fuente que puede andar más tarde (Fragua #437): tardó, pidió esperar (429), se cayó (5xx) o no deja
+ * consultas automáticas ahora (403). Ese libro no se da por perdido: queda pendiente y la próxima tanda lo vuelve a
+ * buscar. El 403 se respeta tal cual (no se disfraza el pedido para saltarlo).
+ */
 class FuenteSinRespuesta extends Error {}
+// Entre pedidos a una misma casa, un respiro; si pide esperar (429/503), se espera lo que dice (hasta 30 s) y se
+// reintenta dos veces antes de dejarla para la próxima tanda.
+const ESPACIO_MS = 1500
+const ultimoPedido = new Map<string, number>()
 async function pedirJson(url: string, plazo = 30_000): Promise<any> {
   const host = new URL(url).host
-  let r: Response
-  try { r = await red(url, { headers: { ...UA, accept: 'application/json' }, signal: AbortSignal.timeout(plazo) }) } catch { throw new FuenteSinRespuesta(`${host} no respondió a tiempo`) }
-  if (r.status === 429 || r.status >= 500) throw new FuenteSinRespuesta(`${host} respondió ${r.status}${r.status === 429 ? ' (demasiados pedidos)' : ''}`)
-  // 403: esa casa no acepta consultas automáticas. Se respeta (no se disfraza el pedido) y se sigue con las demás.
-  if (!r.ok) throw new Error(`${host} respondió ${r.status}`)
-  return r.json()
+  for (let intento = 0; ; intento++) {
+    const falta = (ultimoPedido.get(host) ?? 0) + ESPACIO_MS - Date.now()
+    if (falta > 0) await esperar(falta)
+    ultimoPedido.set(host, Date.now())
+    let r: Response
+    try { r = await red(url, { headers: { ...UA, accept: 'application/json' }, signal: AbortSignal.timeout(plazo) }) } catch { throw new FuenteSinRespuesta(`${host} no respondió a tiempo`) }
+    if ((r.status === 429 || r.status === 503) && intento < 2) {
+      const pide = Number(r.headers.get('retry-after')) * 1000
+      await esperar(Math.min(30_000, pide > 0 ? pide : [3000, 10_000][intento]))
+      continue
+    }
+    if (r.status === 403 || r.status === 429 || r.status >= 500) throw new FuenteSinRespuesta(`${host} respondió ${r.status}${r.status === 429 ? ' (demasiados pedidos)' : r.status === 403 ? ' (no acepta consultas automáticas ahora)' : ''}`)
+    if (!r.ok) throw new Error(`${host} respondió ${r.status}`)
+    return r.json()
+  }
 }
 
-type Candidato = { fuente: string; titulo: string; url: string; licencia: string; ficha: string }
+/** abierto: el PDF está en el sitio de la editorial o del repositorio (acceso abierto con licencia), fuera de las casas fijas. */
+type Candidato = { fuente: string; titulo: string; url: string; licencia: string; ficha: string; abierto?: boolean }
 type Busqueda = { cand: Candidato[]; otros: string[] }
 
 async function gutenberg(l: Libro): Promise<Busqueda> {
@@ -294,6 +327,64 @@ async function gutenberg(l: Libro): Promise<Busqueda> {
     const pdf = Object.entries(b.formats ?? {}).find(([m]) => m.startsWith('application/pdf'))?.[1] as string | undefined
     if (pdf) out.cand.push({ fuente: 'Project Gutenberg', titulo: b.title, url: pdf, licencia: 'dominio público (Project Gutenberg)', ficha })
     else if (Object.keys(b.formats ?? {}).some((m) => m.startsWith('application/epub'))) out.otros.push(`EPUB en Project Gutenberg: ${ficha}`)
+  }
+  return out
+}
+
+/**
+ * Wikisource (Fragua #437): textos de dominio público o con licencia libre, revisados por su comunidad. El PDF lo arma
+ * su exportador (ws-export) con la obra entera. Se busca en español y en inglés; el título de la página es el de la obra.
+ */
+async function wikisource(l: Libro): Promise<Busqueda> {
+  const out: Busqueda = { cand: [], otros: [] }
+  const ap = apellido(l.autor)
+  for (const lengua of ['es', 'en']) {
+    const j = await pedirJson(`https://${lengua}.wikisource.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`intitle:${plano(principal(l.titulo))}${ap ? ` ${ap}` : ''}`)}&srnamespace=0&srlimit=5&format=json`)
+    const vistas = new Set<string>()
+    for (const r of j.query?.search ?? []) {
+      const raiz = String(r.title ?? '').split('/')[0]
+      if (!raiz || vistas.has(raiz)) continue
+      vistas.add(raiz)
+      // El buscador exige todas las palabras (el apellido incluido) en la página; el título tiene que ser el de la obra.
+      if (!coincide(l, raiz, ap)) continue
+      out.cand.push({ fuente: `Wikisource (${lengua})`, titulo: raiz, url: `https://ws-export.wmcloud.org/?format=pdf-a4&lang=${lengua}&page=${encodeURIComponent(raiz)}`, licencia: 'Wikisource: dominio público o licencia libre', ficha: `https://${lengua}.wikisource.org/wiki/${encodeURIComponent(raiz.replace(/ /g, '_'))}` })
+      break
+    }
+  }
+  return out
+}
+
+/** Una licencia de acceso abierto de verdad (Creative Commons o dominio público), no «gratis para leer». */
+const LICENCIA_ABIERTA = /^(cc[-_ ]?(by|0|zero)|public[-_ ]?domain|pd\b|cc0)|creativecommons\.org/i
+
+/** OpenAlex (Fragua #437): los libros en acceso abierto con su licencia y el PDF donde lo publicó la editorial. */
+async function openAlex(l: Libro): Promise<Busqueda> {
+  const out: Busqueda = { cand: [], otros: [] }
+  const j = await pedirJson(`https://api.openalex.org/works?search=${encodeURIComponent(plano(principal(l.titulo)))}&filter=is_oa:true&per-page=8`)
+  for (const w of j.results ?? []) {
+    const titulo = String(w.display_name ?? w.title ?? '')
+    if (!coincide(l, titulo, (w.authorships ?? []).map((a: any) => a.author?.display_name ?? '').join('; '))) continue
+    const vistos = new Set<string>()
+    for (const loc of [w.best_oa_location, ...(w.oa_locations ?? [])]) {
+      if (!loc?.pdf_url || !LICENCIA_ABIERTA.test(String(loc.license ?? '')) || vistos.has(loc.pdf_url)) continue
+      vistos.add(loc.pdf_url)
+      out.cand.push({ fuente: 'OpenAlex (acceso abierto)', titulo, url: loc.pdf_url, licencia: `acceso abierto (${loc.license})`, ficha: loc.landing_page_url ?? w.doi ?? w.id, abierto: true })
+    }
+  }
+  return out
+}
+
+/** DOAB (Fragua #437): el directorio de libros en acceso abierto; el PDF está en la editorial o en OAPEN. */
+async function doab(l: Libro): Promise<Busqueda> {
+  const out: Busqueda = { cand: [], otros: [] }
+  const j = await pedirJson(`https://directory.doabooks.org/rest/search?query=${encodeURIComponent(plano(principal(l.titulo)))}&expand=metadata`)
+  for (const it of Array.isArray(j) ? j.slice(0, 10) : []) {
+    const meta = (k: RegExp): string[] => (it.metadata ?? []).filter((m: { key: string }) => k.test(m.key)).map((m: { value: string }) => String(m.value))
+    const titulo = meta(/^dc\.title$/)[0] ?? it.name ?? ''
+    if (!coincide(l, titulo, meta(/^dc\.contributor\.(author|editor)$/).join('; '))) continue
+    const pdf = meta(/downloadurl/i).find((u: string) => /^https:\/\//.test(u))
+    const lic = meta(/^(dc\.rights|oapen\.license|dc\.rights\.uri)$/i).find((x: string) => LICENCIA_ABIERTA.test(x)) ?? 'acceso abierto (DOAB)'
+    if (pdf) out.cand.push({ fuente: 'DOAB', titulo, url: pdf, licencia: lic, ficha: it.handle ? `https://directory.doabooks.org/handle/${it.handle}` : 'https://directory.doabooks.org', abierto: true })
   }
   return out
 }
@@ -317,21 +408,24 @@ async function oapen(l: Libro): Promise<Busqueda> {
 // (15/12/2026) aparecieron una traducción de 2001 marcada «dominio público», un libro de 2008 con una licencia abierta
 // puesta por un tercero y un Mumford de 1934 fechado 1923. Por eso: nada de licencias declaradas, solo obras anteriores
 // a 1930 en ediciones anteriores a 1930 (y nunca anteriores a la obra), y fuera las colecciones que sube cualquiera o
-// con fechas mal cargadas.
-const COLECCIONES_NO = /inlibrary|printdisabled|lendinglibrary|opensource|community|folkscanomy|digitallibraryindia|dlarc|booksbylanguage|ia_book|unsorted/i
+// con fechas mal cargadas. Lo que está solo para préstamo (Fragua #437) no se baja: se avisa con su link, porque él sí
+// lo puede pedir prestado con su cuenta.
+const PRESTAMO = /inlibrary|printdisabled|lendinglibrary/i
+const COLECCIONES_NO = /opensource|community|folkscanomy|digitallibraryindia|dlarc|booksbylanguage|ia_book|unsorted/i
 async function internetArchive(l: Libro): Promise<Busqueda> {
   const out: Busqueda = { cand: [], otros: [] }
   const obra = anioDeObra(l.anio)
-  if (obra != null && obra >= 1930) return out
   const ap = apellido(l.autor)
   const q = `title:(${palabras(principal(l.titulo)).join(' ')}) AND mediatype:texts${ap ? ` AND creator:(${ap})` : ''}`
   const j = await pedirJson(`https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&fl[]=date&fl[]=collection&rows=8&output=json`)
   for (const d of j.response?.docs ?? []) {
+    if (!coincide(l, String(d.title ?? ''), ([] as string[]).concat(d.creator ?? []).join('; '))) continue
     const colecciones = ([] as string[]).concat(d.collection ?? [])
+    if (colecciones.some((c) => PRESTAMO.test(c))) { if (out.otros.length < 2) out.otros.push(`Internet Archive, solo préstamo (no se descarga; se pide prestado con tu cuenta): https://archive.org/details/${d.identifier}`); continue }
     if (colecciones.some((c) => COLECCIONES_NO.test(c))) continue
+    if (obra != null && obra >= 1930) continue
     const anio = anioDeObra(String(d.year ?? d.date ?? ''))
     if (!anio || anio >= 1930 || (obra != null && anio < obra - 1)) continue
-    if (!coincide(l, String(d.title ?? ''), ([] as string[]).concat(d.creator ?? []).join('; '))) continue
     const m = await pedirJson(`https://archive.org/metadata/${encodeURIComponent(d.identifier)}`)
     if (String(m.metadata?.['access-restricted-item'] ?? '') === 'true') continue
     const pdfs = (m.files ?? []).filter((f: { name: string }) => /\.pdf$/i.test(f.name))
@@ -356,24 +450,31 @@ async function googleBooks(l: Libro): Promise<Busqueda> {
   return out
 }
 
-const FUENTES = [gutenberg, oapen, internetArchive, googleBooks]
-// Solo se baja de estas casas (lo que devuelven sus buscadores), nunca de una dirección cualquiera.
-const HOSTS = /(^|\.)(gutenberg\.org|archive\.org|oapen\.org|books\.google\.com|googleusercontent\.com|googleapis\.com)$/i
+/** Las fuentes, de la más firme a la de respaldo. Si una no responde, se sigue con las demás. */
+const FUENTES: { nombre: string; buscar: (l: Libro) => Promise<Busqueda> }[] = [
+  { nombre: 'Internet Archive', buscar: internetArchive }, { nombre: 'Project Gutenberg', buscar: gutenberg }, { nombre: 'Wikisource', buscar: wikisource },
+  { nombre: 'OpenAlex', buscar: openAlex }, { nombre: 'DOAB', buscar: doab }, { nombre: 'OAPEN', buscar: oapen }, { nombre: 'Google Books', buscar: googleBooks },
+]
+// De las casas fijas se baja lo que dan sus buscadores; un PDF de acceso abierto (OpenAlex, DOAB) puede estar en el sitio
+// de la editorial: ahí vale cualquier https público, nunca una dirección interna.
+const HOSTS = /(^|\.)(gutenberg\.org|archive\.org|oapen\.org|books\.google\.com|googleusercontent\.com|googleapis\.com|wikisource\.org|wmcloud\.org|doabooks\.org)$/i
+const INTERNA = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1\]?$|\[?f[cd][0-9a-f]{2}:)|\.(local|internal|lan)$/i
 const MAX_PDF = 150 * 1024 * 1024
 
-async function bajarPdf(url: string): Promise<Buffer> {
-  const u = new URL(url)
-  if (!/^https?:$/.test(u.protocol) || !HOSTS.test(u.hostname)) throw new Error(`no bajo de ${u.hostname}`)
-  const r = await red(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(10 * 60_000) })
+async function bajarPdf(c: Pick<Candidato, 'url' | 'abierto'>): Promise<Buffer> {
+  const u = new URL(c.url)
+  const permitido = HOSTS.test(u.hostname) ? /^https?:$/.test(u.protocol) : !!c.abierto && u.protocol === 'https:' && !INTERNA.test(u.hostname)
+  if (!permitido) throw new Error(`no bajo de ${u.hostname}`)
+  const r = await red(c.url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(10 * 60_000) })
   if (!r.ok) throw new Error(`la descarga dio ${r.status}`)
   if (Number(r.headers.get('content-length')) > MAX_PDF) throw new Error('pesa más de 150 MB')
   if (!r.body) return Buffer.from(await r.arrayBuffer())
   const partes: Buffer[] = []
   let n = 0
-  for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) {
-    n += c.length
+  for await (const x of r.body as unknown as AsyncIterable<Uint8Array>) {
+    n += x.length
     if (n > MAX_PDF) throw new Error('pesa más de 150 MB')
-    partes.push(Buffer.from(c))
+    partes.push(Buffer.from(x))
   }
   return Buffer.concat(partes)
 }
@@ -416,10 +517,15 @@ export async function verificarPdf(bin: Buffer, l: { titulo: string; autor: stri
 }
 
 function asegurarIntentos(db: Db) {
-  db.exec(`CREATE TABLE IF NOT EXISTS libroteca_intentos (libro TEXT PRIMARY KEY, titulo TEXT, estado TEXT NOT NULL, fuente TEXT, link TEXT, motivo TEXT, en INTEGER NOT NULL)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS libroteca_intentos (libro TEXT PRIMARY KEY, titulo TEXT, estado TEXT NOT NULL, fuente TEXT, link TEXT, motivo TEXT, en INTEGER NOT NULL, pendientes INTEGER NOT NULL DEFAULT 0)`)
+  try { db.exec('ALTER TABLE libroteca_intentos ADD COLUMN pendientes INTEGER NOT NULL DEFAULT 0') } catch { /* ya estaba */ }
 }
+/** Cuántas pasadas seguidas quedó pendiente porque alguna fuente no contestó. */
+const vecesPendiente = (db: Db, id: string) => (db.prepare(`SELECT pendientes FROM libroteca_intentos WHERE libro = ? AND estado = 'pendiente'`).get(id) as { pendientes: number } | undefined)?.pendientes ?? 0
+const MAX_PENDIENTE = 3
 function anotar(db: Db, l: Libro, estado: 'subido' | 'no subido' | 'encontrado' | 'pendiente', x: { fuente?: string | null; link?: string | null; motivo?: string | null }, ahora: number) {
-  db.prepare('INSERT OR REPLACE INTO libroteca_intentos (libro, titulo, estado, fuente, link, motivo, en) VALUES (?, ?, ?, ?, ?, ?, ?)').run(l.id, l.titulo, estado, x.fuente ?? null, x.link ?? null, x.motivo ?? null, ahora)
+  const pendientes = estado === 'pendiente' ? vecesPendiente(db, l.id) + 1 : 0
+  db.prepare('INSERT OR REPLACE INTO libroteca_intentos (libro, titulo, estado, fuente, link, motivo, en, pendientes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(l.id, l.titulo, estado, x.fuente ?? null, x.link ?? null, x.motivo ?? null, ahora, pendientes)
 }
 
 export type Resultado = { id: string; titulo: string; subido: boolean; link?: string | null; fuente?: string; licencia?: string; ficha?: string; nota?: string; motivo?: string; alternativas?: string[] }
@@ -427,17 +533,22 @@ export type Resultado = { id: string; titulo: string; subido: boolean; link?: st
 /** Un libro: busca en las fuentes legítimas, baja, verifica y (si subir) lo sube a la carpeta. */
 export async function conseguirLibro(db: Db, l: Libro, carpeta: string, o: { subir?: boolean; ahora?: number } = {}): Promise<Resultado> {
   const ahora = o.ahora ?? Date.now()
+  asegurarIntentos(db)
   const cand: Candidato[] = []
   const otros: string[] = []
   const motivos: string[] = []
-  let sinRespuesta = false
-  for (const buscar of FUENTES) {
-    try { const r = await buscar(l); cand.push(...r.cand); otros.push(...r.otros) } catch (e) { if (e instanceof FuenteSinRespuesta) sinRespuesta = true; motivos.push(e instanceof Error ? e.message : String(e)) }
+  const callaron: string[] = []
+  const respondieron: string[] = []
+  for (const f of FUENTES) {
+    try { const r = await f.buscar(l); cand.push(...r.cand); otros.push(...r.otros); respondieron.push(f.nombre) } catch (e) {
+      if (e instanceof FuenteSinRespuesta) callaron.push(f.nombre)
+      motivos.push(e instanceof Error ? e.message : String(e))
+    }
     if (cand.length >= 3) break
   }
   for (const c of cand.slice(0, 4)) {
     try {
-      const bin = await bajarPdf(c.url)
+      const bin = await bajarPdf(c)
       const v = await verificarPdf(bin, l)
       if (!v.ok) { motivos.push(`${c.fuente}: ${v.motivo}`); continue }
       const base = { id: l.id, titulo: l.titulo, fuente: c.fuente, licencia: c.licencia, ficha: c.ficha, nota: `${v.nota}${v.paginas ? ` · ${v.paginas} páginas` : ''}` }
@@ -452,10 +563,16 @@ export async function conseguirLibro(db: Db, l: Libro, carpeta: string, o: { sub
     }
   }
   const obra = anioDeObra(l.anio)
+  // Fragua #437: si alguna fuente no respondió, no se dice «no hay»: se dice dónde no está y quién no contestó, y queda
+  // pendiente (la próxima tanda lo vuelve a buscar).
+  // Tres pasadas sin respuesta de las mismas casas: se da por no conseguido (con quién nunca contestó), para no girar
+  // para siempre.
+  const pendiente = !cand.length && callaron.length > 0 && vecesPendiente(db, l.id) + 1 < MAX_PENDIENTE
+  const derechos = obra != null && obra >= 1930 ? ` · es de ${obra}: con derechos vigentes, solo se consigue si la editorial lo publicó en acceso abierto` : ''
   const motivo = cand.length ? `ninguna edición pasó la verificación (${motivos.join(' · ')})`
-    : `no hay edición legítima en PDF en Project Gutenberg, OAPEN, Internet Archive (obras anteriores a 1930) ni Google Books (dominio público)${obra != null && obra >= 1930 ? ` · es de ${obra}: con derechos vigentes, solo se consigue si la editorial lo publicó en acceso abierto` : ''}${motivos.length ? ` · ${motivos.join(' · ')}` : ''}`
-  // Si alguna fuente no respondió, no se da por perdido: la próxima tanda lo vuelve a buscar.
-  anotar(db, l, sinRespuesta && !cand.length ? 'pendiente' : 'no subido', { motivo }, ahora)
+    : pendiente ? `no está en ${respondieron.join(', ') || 'ninguna de las que respondieron'}; no respondieron ${callaron.join(', ')}: queda pendiente para la próxima tanda${derechos}`
+    : `no hay edición legítima en PDF en ${respondieron.join(', ') || 'las fuentes'}${callaron.length ? ` (${callaron.join(', ')} no respondieron en ${MAX_PENDIENTE} pasadas)` : ''}${derechos}${motivos.length && !callaron.length ? ` · ${motivos.join(' · ')}` : ''}`
+  anotar(db, l, pendiente ? 'pendiente' : 'no subido', { motivo }, ahora)
   return { id: l.id, titulo: l.titulo, subido: false, motivo, ...(otros.length ? { alternativas: otros.slice(0, 3) } : {}) }
 }
 

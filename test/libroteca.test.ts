@@ -5,7 +5,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { abrir, fijarAjuste } from '../src/db.ts'
 import { _probarGoogle, DRIVE_COMPLETO, driveCompleto, estadoGoogle, permisosQueFaltan, urlDeConexion, volverDeGoogle, YOUTUBE } from '../src/google/oauth.ts'
-import { _probarRedLibroteca, anioDeObra, coincide, conseguirLibros, cruzar, cruzarLibroteca, librosDeFilas, nombreCorrecto, verificarPdf } from '../src/libroteca.ts'
+import { _probarEsperaLibroteca, _probarRedLibroteca, anioDeObra, conseguirLibro, coincide, conseguirLibros, cruzar, cruzarLibroteca, librosDeFilas, nombreCorrecto, verificarPdf } from '../src/libroteca.ts'
 
 const json = (x: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json', ...headers } })
 
@@ -97,6 +97,13 @@ describe('Libroteca: que sea ESE libro y legítimo (lo que enseñó la prueba co
     assert.equal(coincide({ titulo: 'Genesis', autor: 'Michel Serres' }, 'Genesis', 'Serres, Marcel de'), false)
     assert.equal(coincide({ titulo: 'Genesis', autor: 'Michel Serres' }, 'Genesis', 'Serres, Michel'), true)
   })
+  it('lo que dice el título encontrado tiene que estar en el pedido: «Systems thinking» no es «Thinking in Systems»', () => {
+    assert.equal(coincide({ titulo: 'Thinking in Systems (corpus)', autor: 'Donella Meadows' }, 'Systems thinking, systems changing', 'Meadows'), false)
+    assert.equal(coincide({ titulo: 'Thinking in Systems (corpus)', autor: 'Donella Meadows' }, 'Systems thinking playbook', 'Sweeney, Linda Booth; Meadows, Dennis'), false)
+    assert.equal(coincide({ titulo: 'Thinking in Systems (corpus)', autor: 'Donella Meadows' }, 'Climate change: thinking in systems', 'Meadows, Donella'), false)
+    assert.equal(coincide({ titulo: 'Thinking in Systems (corpus)', autor: 'Donella Meadows' }, 'Thinking in systems : a primer', 'Meadows, Donella H.'), true)
+    assert.equal(coincide({ titulo: 'The Art of War', autor: 'Sun Tzu' }, 'Sun Tzu on the art of war', 'Sun Tzu'), true)
+  })
   it('el año de la obra sale de lo que escribió en la planilla', () => {
     assert.equal(anioDeObra('1980 (ed. ing. 1985)'), 1980)
     assert.equal(anioDeObra('1927–29'), 1927)
@@ -129,6 +136,7 @@ describe('Libroteca: conseguir lo que falta, solo de fuentes legítimas (Fragua 
   const env = { id: process.env.GOOGLE_OAUTH_ID, secreto: process.env.GOOGLE_OAUTH_SECRETO }
 
   before(() => {
+    _probarEsperaLibroteca(async () => {})
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libroteca-'))
     db = abrir(path.join(dir, 'x.db'))
     process.env.GOOGLE_OAUTH_ID = 'prueba.apps.googleusercontent.com'
@@ -230,5 +238,62 @@ describe('Libroteca: conseguir lo que falta, solo de fuentes legítimas (Fragua 
     assert.ok(!otra.tanda.some((t) => t.id === 'L002' || t.id === 'L003'))
     assert.equal(otra.sin_repetir, 3) // L002 subido, L003 y L004 sin edición legítima
     assert.equal(subidas.length, 1, 'lo recién subido no se sube dos veces')
+  })
+})
+
+describe('Libroteca: más fuentes y sin dar por perdido lo que no contestó (Fragua #437)', () => {
+  const db = abrir(':memory:')
+  const libro = (id: string, titulo: string, autor: string, anio = '2010') => ({ id, titulo, autor, anio, eje: '', status: '', archivo: '', link: '', fila: 1 })
+  const esperas: number[] = []
+  const pedidos: string[] = []
+  let modo: 'abierto' | 'prestamo' | 'cerrado' = 'abierto'
+  before(() => {
+    _probarEsperaLibroteca(async (ms) => { esperas.push(ms) })
+    _probarRedLibroteca((async (u: string) => {
+      const url = String(u)
+      pedidos.push(url)
+      if (modo === 'cerrado') return url.includes('googleapis.com') ? new Response('', { status: 429, headers: { 'retry-after': '2' } }) : new Response('forbidden', { status: 403 })
+      if (url.startsWith('https://archive.org/advancedsearch.php')) return json({ response: { docs: [{ identifier: 'sistemas0000mead', title: 'Pensar en sistemas', creator: 'Meadows, Donella', year: '2008', collection: ['inlibrary', 'printdisabled'] }] } })
+      if (url.startsWith('https://api.openalex.org/works') && modo === 'abierto') return json({ results: [
+        { display_name: 'Pensar en sistemas', authorships: [{ author: { display_name: 'Donella Meadows' } }], best_oa_location: { pdf_url: 'https://127.0.0.1/robar.pdf', license: 'cc-by' }, oa_locations: [{ pdf_url: 'https://gratis.example/leer.pdf', license: null }, { pdf_url: 'https://editorial.example/pensar.pdf', license: 'cc-by-nc', landing_page_url: 'https://editorial.example/pensar' }] },
+      ] })
+      if (url === 'https://editorial.example/pensar.pdf') return new Response(new Uint8Array(pdf('Pensar en sistemas. Donella Meadows. Capitulo 1.')), { status: 200 })
+      return json({})
+    }) as typeof fetch)
+  })
+
+  it('acceso abierto con licencia: lo baja del sitio de la editorial; sin licencia o a una dirección interna, no', async () => {
+    modo = 'abierto'
+    const r = await conseguirLibro(db, libro('L151', 'Pensar en sistemas', 'Donella Meadows'), 'x', { subir: false })
+    assert.equal(r.fuente, 'OpenAlex (acceso abierto)')
+    assert.match(r.licencia!, /cc-by-nc/)
+    assert.ok(!pedidos.includes('https://127.0.0.1/robar.pdf'), 'una dirección interna no se pide')
+    assert.ok(!pedidos.includes('https://gratis.example/leer.pdf'), 'sin licencia abierta no se baja')
+  })
+
+  it('lo que Internet Archive solo presta no se baja: se avisa con su link', async () => {
+    modo = 'prestamo'
+    pedidos.length = 0
+    const r = await conseguirLibro(db, libro('L152', 'Pensar en sistemas', 'Donella Meadows'), 'x', { subir: false })
+    assert.equal(r.subido, false)
+    assert.ok(!pedidos.some((u) => u.includes('archive.org/download') || u.includes('archive.org/metadata')))
+    assert.match(r.alternativas?.join(' ') ?? '', /solo préstamo.*archive\.org\/details\/sistemas0000mead/)
+  })
+
+  it('403 y 429: espera lo que pide, reintenta, y el libro queda pendiente con quién no contestó (no «no existe»)', async () => {
+    modo = 'cerrado'
+    esperas.length = 0
+    const r = await conseguirLibro(db, libro('L200', 'Un libro cualquiera', 'Ana Gómez'), 'x', { subir: false })
+    assert.equal(r.subido, false)
+    assert.match(r.motivo!, /no respondieron .*queda pendiente/)
+    assert.doesNotMatch(r.motivo!, /no hay edición/)
+    assert.ok(esperas.includes(2000), 'esperó lo que pidió Google (retry-after)')
+    const fila = db.prepare(`SELECT estado FROM libroteca_intentos WHERE libro = 'L200'`).get() as { estado: string }
+    assert.equal(fila.estado, 'pendiente')
+    // A la tercera pasada sin respuesta deja de girar: no conseguido, diciendo quién no contestó.
+    await conseguirLibro(db, libro('L200', 'Un libro cualquiera', 'Ana Gómez'), 'x', { subir: false })
+    const tercera = await conseguirLibro(db, libro('L200', 'Un libro cualquiera', 'Ana Gómez'), 'x', { subir: false })
+    assert.match(tercera.motivo!, /no respondieron en 3 pasadas/)
+    assert.equal((db.prepare(`SELECT estado FROM libroteca_intentos WHERE libro = 'L200'`).get() as { estado: string }).estado, 'no subido')
   })
 })
