@@ -21,7 +21,7 @@ export type ArchivoLib = { id: string; nombre: string; link: string | null; carp
 
 // ─── texto ──────────────────────────────────────────────────────────────
 
-const plano = (s: unknown) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+const plano = (s: unknown) => String(s ?? '').replace(/[ʿʾʼ'’`´]/g, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 const VACIAS = new Set(['the', 'and', 'los', 'las', 'del', 'una', 'uno', 'por', 'para', 'con', 'que', 'sus', 'its', 'for', 'with', 'from', 'des', 'les', 'der', 'die', 'das', 'und', 'von', 'della', 'dei'])
 const palabras = (s: unknown) => plano(s).split(' ').filter((w) => w.length >= 3 && !VACIAS.has(w))
 /** La parte de las palabras de «a» que aparecen en «b» (0 a 1). */
@@ -48,8 +48,18 @@ export function coincide(l: { titulo: string; autor: string }, titulo: string, a
   if (RESUMEN.test(plano(titulo)) && !RESUMEN.test(plano(l.titulo))) return false
   if (cobertura(principal(l.titulo), titulo) < 0.75) return false
   const ap = apellido(l.autor)
-  return !ap || !plano(autores) || plano(autores).includes(ap)
+  if (!ap || !plano(autores)) return !ap
+  if (!plano(autores).includes(ap)) return false
+  // Un título de una palabra («Genesis») lo comparten muchos: ahí el autor tiene que estar entero (Michel Serres no
+  // es Marcel de Serres).
+  if (palabras(principal(l.titulo)).length <= 1) {
+    const nombre = palabras(String(l.autor).split(/\s*(?:;|&|\/|\sy\s|\sand\s)\s*/i)[0])
+    return nombre.every((w) => plano(autores).includes(w))
+  }
+  return true
 }
+/** El año de la obra según la planilla («1980 (ed. ing. 1985)», «1927–29», «1940 / 1944» → el primero), o null. */
+export const anioDeObra = (anio: string): number | null => { const m = /\b(1[0-9]{3}|20[0-9]{2})\b/.exec(String(anio ?? '')); return m ? Number(m[1]) : null }
 
 // ─── la planilla ────────────────────────────────────────────────────────
 
@@ -58,15 +68,24 @@ export function idDeCelda(x: unknown): string | null {
   const m = /^\s*L?\s*[-_]?\s*(\d{1,5})\s*$/i.exec(String(x ?? ''))
   return m ? `L${m[1].padStart(3, '0')}` : null
 }
-/** El ID al principio del nombre de un archivo («L007 - …», «L7_…»), o null. */
-export function idDeNombre(nombre: string): string | null {
-  const m = /^\s*L\s*[-_]?\s*(\d{1,5})(?!\d)/i.exec(nombre)
-  return m ? `L${m[1].padStart(3, '0')}` : null
+/** Los IDs al principio del nombre de un archivo («L007 - …», «L7_…», y uno que cubre dos: «L312-L346 - …»). */
+export function idsDeNombre(nombre: string): string[] {
+  const m = /^\s*(L\s*[-_]?\s*\d{1,5}(?:\s*[-_,]\s*L\d{1,5})*)(?!\d)/i.exec(nombre)
+  return m ? [...m[1].matchAll(/L\s*[-_]?\s*(\d{1,5})/gi)].map((x) => `L${x[1].padStart(3, '0')}`) : []
 }
-const tituloDeNombre = (nombre: string) => nombre.replace(/^\s*L\s*[-_]?\s*\d{1,5}\s*[-–—_.:]*\s*/i, '').replace(/\.[A-Za-z0-9]{2,5}$/, '')
-const FORMA = /^L\d{3,5} - \S.*\.[A-Za-z0-9]{2,5}$/
-/** El nombre que tiene que tener: «L### - Título.ext» (sin los caracteres que Drive o Windows no quieren). */
-export const nombreCorrecto = (l: { id: string; titulo: string }, ext = 'pdf') => `${l.id} - ${l.titulo.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150)}.${ext}`
+export const idDeNombre = (nombre: string): string | null => idsDeNombre(nombre)[0] ?? null
+const tituloDeNombre = (nombre: string) => nombre.replace(/^\s*L\s*[-_]?\s*\d{1,5}(?:\s*[-_,]\s*L\d{1,5})*\s*[-–—_.:]*\s*/i, '').replace(/\.[A-Za-z0-9]{2,5}$/, '')
+const FORMA = /^L\d{3,5}(?:-L\d{3,5})* - \S.*\.[A-Za-z0-9]{2,5}$/
+/** Partes de un mismo libro («Parte 1», «Vol. 2», «Tomo II»): no son duplicados. */
+const PARTE = /\b(parte|part|vol|volumen|volume|tomo|libro)\s*\.?\s*([0-9]+|[ivx]+)\b/i
+/**
+ * El nombre que tiene que tener, como los que ya están en la carpeta: «L### - Titulo-Con-Guiones.ext», sin tildes ni
+ * signos («Los 72 Nombres de Dios: Tecnología del Alma» → «L002 - Los-72-Nombres-de-Dios-Tecnologia-del-Alma.pdf»).
+ */
+export const nombreCorrecto = (l: { id: string; titulo: string }, ext = 'pdf') => {
+  const slug = l.titulo.replace(/[ʿʾʼ'’`´]/g, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(/\s+/).join('-').slice(0, 120).replace(/-+$/, '')
+  return `${l.id} - ${slug || 'Sin-titulo'}.${ext}`
+}
 const mismoTitulo = (enNombre: string, titulo: string) => {
   const a = plano(enNombre), b = plano(titulo)
   if (!a || !b) return false
@@ -118,17 +137,21 @@ export function cruzar(libros: Libro[], archivos: ArchivoLib[], conEje = true) {
   const porId = new Map<string, ArchivoLib[]>()
   const sinId: ArchivoLib[] = []
   for (const a of archivos) {
-    const id = idDeNombre(a.nombre)
-    if (!id) sinId.push(a)
-    else porId.set(id, [...(porId.get(id) ?? []), a])
+    const ids = idsDeNombre(a.nombre)
+    if (!ids.length) sinId.push(a)
+    for (const id of ids) porId.set(id, [...(porId.get(id) ?? []), a])
   }
   const vistos = new Map<string, number>()
   for (const l of libros) vistos.set(l.id, (vistos.get(l.id) ?? 0) + 1)
   const filas = libros.map((l) => {
     const fs = porId.get(l.id) ?? []
-    const bien = fs.filter((f) => FORMA.test(f.nombre) && mismoTitulo(tituloDeNombre(f.nombre), l.titulo))
-    const estado: EstadoReal = !fs.length ? 'falta' : fs.length > 1 ? 'duplicado' : bien.length ? 'en la carpeta' : 'nombre a corregir'
-    return { ...l, estado, excelDice: excelDiceSubido(l), archivos: fs }
+    // Dos archivos del mismo libro son duplicado salvo que sean sus partes (o el mismo libro en otro formato no cuenta aparte).
+    const repetido = fs.length > 1 && !fs.every((f) => PARTE.test(tituloDeNombre(f.nombre)))
+    const formaBien = fs.length > 0 && fs.every((f) => FORMA.test(f.nombre))
+    const estado: EstadoReal = !fs.length ? 'falta' : repetido ? 'duplicado' : formaBien ? 'en la carpeta' : 'nombre a corregir'
+    // Bien nombrado pero con otro título: casi siempre la edición en su idioma original (no es un error, se avisa).
+    const otroTitulo = estado === 'en la carpeta' && !fs.some((f) => mismoTitulo(tituloDeNombre(f.nombre), l.titulo))
+    return { ...l, estado, excelDice: excelDiceSubido(l), archivos: fs, otroTitulo }
   })
   const ids = new Set(libros.map((l) => l.id))
   const faltan = filas.filter((f) => f.estado === 'falta')
@@ -139,6 +162,7 @@ export function cruzar(libros: Libro[], archivos: ArchivoLib[], conEje = true) {
   const estaYNo = filas.filter((f) => !f.excelDice && f.estado !== 'falta')
   const duplicados = filas.filter((f) => f.estado === 'duplicado')
   const corregir = filas.filter((f) => f.estado === 'nombre a corregir')
+  const otroTitulo = filas.filter((f) => f.otroTitulo)
   const fuera = [...porId.keys()].filter((id) => !ids.has(id)).sort()
   const conArchivo = filas.length - faltan.length
   const bienNombrados = filas.filter((f) => f.estado === 'en la carpeta').length
@@ -152,7 +176,8 @@ export function cruzar(libros: Libro[], archivos: ArchivoLib[], conEje = true) {
     esta_y_el_excel_no_lo_marca: { cuantos: estaYNo.length, libros: corto(estaYNo.map(mini)) },
     duplicados: { cuantos: duplicados.length, libros: corto(duplicados.map((f) => ({ id: f.id, archivos: f.archivos.map((a) => a.nombre) }))) },
     nombres_a_corregir: { cuantos: corregir.length, libros: corto(corregir.map((f) => ({ id: f.id, tiene: f.archivos[0].nombre, deberia: nombreCorrecto(f, /\.([A-Za-z0-9]{2,5})$/.exec(f.archivos[0].nombre)?.[1]?.toLowerCase() ?? 'pdf') }))) },
-    en_subcarpetas: archivos.filter((a) => a.carpeta && idDeNombre(a.nombre)).length,
+    con_otro_titulo: { cuantos: otroTitulo.length, nota: 'bien nombrados, con un título distinto del Excel (suele ser la edición en su idioma original)', libros: corto(otroTitulo.map((f) => ({ id: f.id, titulo: f.titulo, archivo: f.archivos[0].nombre }))) },
+    en_subcarpetas: archivos.filter((a) => a.carpeta && idsDeNombre(a.nombre).length).length,
     archivos_sin_id: { cuantos: sinId.length, nombres: corto(sinId.map((a) => a.nombre)) },
     fuera_del_excel: { cuantos: fuera.length, ids: corto(fuera) },
     repetidos_en_el_excel: [...vistos].filter(([, n]) => n > 1).map(([id]) => id),
@@ -244,9 +269,15 @@ let red: typeof fetch = (...a) => fetch(...a)
 /** Para las pruebas: internet de mentira. */
 export function _probarRedLibroteca(f: typeof fetch) { red = f }
 const UA = { 'user-agent': 'Deprocast-Libroteca/1.0 (busca ediciones de dominio publico y acceso abierto)' }
-async function pedirJson(url: string): Promise<any> {
-  const r = await red(url, { headers: { ...UA, accept: 'application/json' }, signal: AbortSignal.timeout(30_000) })
-  if (!r.ok) throw new Error(`${new URL(url).host} respondió ${r.status}`)
+/** Un error de una fuente que puede andar más tarde (se cayó, tardó, pidió esperar): ese libro no se da por perdido. */
+class FuenteSinRespuesta extends Error {}
+async function pedirJson(url: string, plazo = 30_000): Promise<any> {
+  const host = new URL(url).host
+  let r: Response
+  try { r = await red(url, { headers: { ...UA, accept: 'application/json' }, signal: AbortSignal.timeout(plazo) }) } catch { throw new FuenteSinRespuesta(`${host} no respondió a tiempo`) }
+  if (r.status === 429 || r.status >= 500) throw new FuenteSinRespuesta(`${host} respondió ${r.status}${r.status === 429 ? ' (demasiados pedidos)' : ''}`)
+  // 403: esa casa no acepta consultas automáticas. Se respeta (no se disfraza el pedido) y se sigue con las demás.
+  if (!r.ok) throw new Error(`${host} respondió ${r.status}`)
   return r.json()
 }
 
@@ -255,7 +286,7 @@ type Busqueda = { cand: Candidato[]; otros: string[] }
 
 async function gutenberg(l: Libro): Promise<Busqueda> {
   const out: Busqueda = { cand: [], otros: [] }
-  const j = await pedirJson(`https://gutendex.com/books/?search=${encodeURIComponent(`${plano(principal(l.titulo))} ${apellido(l.autor)}`.trim())}`)
+  const j = await pedirJson(`https://gutendex.com/books/?search=${encodeURIComponent(`${plano(principal(l.titulo))} ${apellido(l.autor)}`.trim())}`, 60_000)
   for (const b of j.results ?? []) {
     if (b.copyright !== false) continue
     if (!coincide(l, String(b.title ?? ''), (b.authors ?? []).map((a: { name: string }) => a.name).join('; '))) continue
@@ -282,26 +313,31 @@ async function oapen(l: Libro): Promise<Busqueda> {
   return out
 }
 
+// Internet Archive tiene de todo y la licencia o el año los carga quien sube: en la prueba con su Libroteca real
+// (15/12/2026) aparecieron una traducción de 2001 marcada «dominio público», un libro de 2008 con una licencia abierta
+// puesta por un tercero y un Mumford de 1934 fechado 1923. Por eso: nada de licencias declaradas, solo obras anteriores
+// a 1930 en ediciones anteriores a 1930 (y nunca anteriores a la obra), y fuera las colecciones que sube cualquiera o
+// con fechas mal cargadas.
+const COLECCIONES_NO = /inlibrary|printdisabled|lendinglibrary|opensource|community|folkscanomy|digitallibraryindia|dlarc|booksbylanguage|ia_book|unsorted/i
 async function internetArchive(l: Libro): Promise<Busqueda> {
   const out: Busqueda = { cand: [], otros: [] }
+  const obra = anioDeObra(l.anio)
+  if (obra != null && obra >= 1930) return out
   const ap = apellido(l.autor)
   const q = `title:(${palabras(principal(l.titulo)).join(' ')}) AND mediatype:texts${ap ? ` AND creator:(${ap})` : ''}`
-  const j = await pedirJson(`https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&fl[]=date&fl[]=licenseurl&fl[]=collection&rows=8&output=json`)
+  const j = await pedirJson(`https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&fl[]=date&fl[]=collection&rows=8&output=json`)
   for (const d of j.response?.docs ?? []) {
     const colecciones = ([] as string[]).concat(d.collection ?? [])
-    // Los de préstamo (lending, printdisabled) no son libres aunque estén escaneados.
-    if (colecciones.some((c) => /inlibrary|printdisabled|lendinglibrary/i.test(c))) continue
-    const anio = Number(String(d.year ?? d.date ?? '').slice(0, 4)) || 0
-    const lic = String(d.licenseurl ?? '')
-    const legitima = /creativecommons\.org|publicdomain/i.test(lic) ? `licencia abierta (${lic})` : anio && anio < 1930 ? `edición de ${anio}: dominio público` : null
-    if (!legitima) continue
+    if (colecciones.some((c) => COLECCIONES_NO.test(c))) continue
+    const anio = anioDeObra(String(d.year ?? d.date ?? ''))
+    if (!anio || anio >= 1930 || (obra != null && anio < obra - 1)) continue
     if (!coincide(l, String(d.title ?? ''), ([] as string[]).concat(d.creator ?? []).join('; '))) continue
     const m = await pedirJson(`https://archive.org/metadata/${encodeURIComponent(d.identifier)}`)
     if (String(m.metadata?.['access-restricted-item'] ?? '') === 'true') continue
     const pdfs = (m.files ?? []).filter((f: { name: string }) => /\.pdf$/i.test(f.name))
     const f = pdfs.find((x: { format?: string }) => x.format === 'Text PDF') ?? pdfs[0]
     if (!f) continue
-    out.cand.push({ fuente: 'Internet Archive', titulo: d.title, url: `https://archive.org/download/${encodeURIComponent(d.identifier)}/${String(f.name).split('/').map(encodeURIComponent).join('/')}`, licencia: legitima, ficha: `https://archive.org/details/${d.identifier}` })
+    out.cand.push({ fuente: 'Internet Archive', titulo: d.title, url: `https://archive.org/download/${encodeURIComponent(d.identifier)}/${String(f.name).split('/').map(encodeURIComponent).join('/')}`, licencia: `edición de ${anio}: dominio público`, ficha: `https://archive.org/details/${d.identifier}` })
   }
   return out
 }
@@ -382,7 +418,7 @@ export async function verificarPdf(bin: Buffer, l: { titulo: string; autor: stri
 function asegurarIntentos(db: Db) {
   db.exec(`CREATE TABLE IF NOT EXISTS libroteca_intentos (libro TEXT PRIMARY KEY, titulo TEXT, estado TEXT NOT NULL, fuente TEXT, link TEXT, motivo TEXT, en INTEGER NOT NULL)`)
 }
-function anotar(db: Db, l: Libro, estado: 'subido' | 'no subido' | 'encontrado', x: { fuente?: string | null; link?: string | null; motivo?: string | null }, ahora: number) {
+function anotar(db: Db, l: Libro, estado: 'subido' | 'no subido' | 'encontrado' | 'pendiente', x: { fuente?: string | null; link?: string | null; motivo?: string | null }, ahora: number) {
   db.prepare('INSERT OR REPLACE INTO libroteca_intentos (libro, titulo, estado, fuente, link, motivo, en) VALUES (?, ?, ?, ?, ?, ?, ?)').run(l.id, l.titulo, estado, x.fuente ?? null, x.link ?? null, x.motivo ?? null, ahora)
 }
 
@@ -394,8 +430,9 @@ export async function conseguirLibro(db: Db, l: Libro, carpeta: string, o: { sub
   const cand: Candidato[] = []
   const otros: string[] = []
   const motivos: string[] = []
+  let sinRespuesta = false
   for (const buscar of FUENTES) {
-    try { const r = await buscar(l); cand.push(...r.cand); otros.push(...r.otros) } catch (e) { motivos.push(e instanceof Error ? e.message : String(e)) }
+    try { const r = await buscar(l); cand.push(...r.cand); otros.push(...r.otros) } catch (e) { if (e instanceof FuenteSinRespuesta) sinRespuesta = true; motivos.push(e instanceof Error ? e.message : String(e)) }
     if (cand.length >= 3) break
   }
   for (const c of cand.slice(0, 4)) {
@@ -414,8 +451,11 @@ export async function conseguirLibro(db: Db, l: Libro, carpeta: string, o: { sub
       motivos.push(`${c.fuente}: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
-  const motivo = cand.length ? `ninguna edición pasó la verificación (${motivos.join(' · ')})` : `no hay edición legítima en PDF en Project Gutenberg, OAPEN, Internet Archive (abierta o anterior a 1930) ni Google Books (dominio público)${motivos.length ? ` · ${motivos.join(' · ')}` : ''}`
-  anotar(db, l, 'no subido', { motivo }, ahora)
+  const obra = anioDeObra(l.anio)
+  const motivo = cand.length ? `ninguna edición pasó la verificación (${motivos.join(' · ')})`
+    : `no hay edición legítima en PDF en Project Gutenberg, OAPEN, Internet Archive (obras anteriores a 1930) ni Google Books (dominio público)${obra != null && obra >= 1930 ? ` · es de ${obra}: con derechos vigentes, solo se consigue si la editorial lo publicó en acceso abierto` : ''}${motivos.length ? ` · ${motivos.join(' · ')}` : ''}`
+  // Si alguna fuente no respondió, no se da por perdido: la próxima tanda lo vuelve a buscar.
+  anotar(db, l, sinRespuesta && !cand.length ? 'pendiente' : 'no subido', { motivo }, ahora)
   return { id: l.id, titulo: l.titulo, subido: false, motivo, ...(otros.length ? { alternativas: otros.slice(0, 3) } : {}) }
 }
 
@@ -438,9 +478,11 @@ export async function conseguirLibros(db: Db, o: { planilla?: string | null; car
   const pedidos = (o.ids ?? []).map(idDeCelda).filter((x): x is string => !!x)
   const recientes = new Set((db.prepare(`SELECT libro FROM libroteca_intentos WHERE estado IN ('no subido', 'subido') AND en > ?`).all(ahora - DIAS_SIN_REPETIR * 86_400_000) as { libro: string }[]).map((r) => r.libro))
   const enCarpeta = new Set(cruce.filas.filter((f) => f.estado !== 'falta').map((f) => f.id))
+  // Primero lo que nunca se buscó; lo pendiente (una fuente no respondió), del intento más viejo al más nuevo.
+  const ultimo = new Map((db.prepare('SELECT libro, en FROM libroteca_intentos').all() as { libro: string; en: number }[]).map((r) => [r.libro, r.en]))
   const candidatos = pedidos.length
     ? cruce.filas.filter((f) => pedidos.includes(f.id))
-    : cruce.filas.filter((f) => f.estado === 'falta' && (o.reintentar || !recientes.has(f.id)))
+    : cruce.filas.filter((f) => f.estado === 'falta' && (o.reintentar || !recientes.has(f.id))).sort((a, b) => (ultimo.get(a.id) ?? 0) - (ultimo.get(b.id) ?? 0))
   const lote = Math.max(1, Math.min(20, Number(o.lote) || 5))
   const tanda: Resultado[] = []
   let corte: string | null = null

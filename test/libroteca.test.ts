@@ -5,7 +5,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { abrir, fijarAjuste } from '../src/db.ts'
 import { _probarGoogle, DRIVE_COMPLETO, driveCompleto, estadoGoogle, permisosQueFaltan, urlDeConexion, volverDeGoogle, YOUTUBE } from '../src/google/oauth.ts'
-import { _probarRedLibroteca, conseguirLibros, cruzar, cruzarLibroteca, librosDeFilas, verificarPdf } from '../src/libroteca.ts'
+import { _probarRedLibroteca, anioDeObra, coincide, conseguirLibros, cruzar, cruzarLibroteca, librosDeFilas, nombreCorrecto, verificarPdf } from '../src/libroteca.ts'
 
 const json = (x: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json', ...headers } })
 
@@ -59,7 +59,48 @@ describe('Libroteca: el Excel contra la carpeta (Fragua #435)', () => {
     const { libros } = librosDeFilas(FILAS)
     const c = cruzar(libros, [{ id: 'g', nombre: 'L2-arte guerra.pdf', link: null, carpeta: '' }])
     assert.equal(c.nombres_a_corregir.cuantos, 1)
-    assert.equal(c.nombres_a_corregir.libros[0].deberia, 'L002 - El arte de la guerra.pdf')
+    assert.equal(c.nombres_a_corregir.libros[0].deberia, 'L002 - El-arte-de-la-guerra.pdf')
+  })
+})
+
+describe('Libroteca: con los nombres de su carpeta real (Fragua #435)', () => {
+  const libros = librosDeFilas([
+    ['ID', 'Título', 'Autor', 'Año', 'Status', 'Archivo', 'Link Drive'],
+    ['L003', 'Sefer Yetzira (El Libro de la Creación)', 'atribuido', '', 'subido', '', ''],
+    ['L036', 'Trilogía rosacruz', 'Andreae', '1614', 'subido', '', ''],
+    ['L037', 'Shams al-Maʿārif', 'al-Buni', '1225', 'subido', '', ''],
+    ['L046', 'El Antiguo Régimen y la Revolución', 'Tocqueville', '1856', 'subido', '', ''],
+    ['L312', 'Biblia Reina-Valera', '', '1909', 'subido', '', ''],
+    ['L346', 'Apocalipsis', '', '1909', 'subido', '', ''],
+  ]).libros
+  const c = cruzar(libros, [
+    'L003 - Sefer-Yetzira-El-Libro-de-la-Creacion.pdf', 'L036 - Rosicrucian Trilogy Parte 1-2 Fama y Confessio-DE.pdf', 'L036 - Rosicrucian Trilogy Parte 3 Chemical Wedding.pdf',
+    'L037 - Shams-al-Maarif.pdf', 'L046 - L-ancien-regime-et-la-revolution-FR.epub', 'L312-L346 - Apocalipsis-Reina-Valera-1909.pdf',
+  ].map((nombre, i) => ({ id: `f${i}`, nombre, link: null, carpeta: '' })))
+  it('guiones en vez de espacios, sin tildes, partes de un libro y un archivo que cubre dos IDs: todo en la carpeta', () => {
+    assert.equal(c.faltan, 0)
+    assert.equal(c.duplicados.cuantos, 0)
+    assert.equal(c.nombres_a_corregir.cuantos, 0)
+    assert.equal(c.excel_dice_subido_y_no_esta.cuantos, 0)
+  })
+  it('la edición en su idioma original no es un error: se avisa aparte', () => {
+    assert.deepEqual(c.con_otro_titulo.libros.map((l) => l.id), ['L036', 'L046', 'L312'])
+  })
+  it('lo que sube Deprocast se nombra como lo suyo', () => {
+    assert.equal(nombreCorrecto({ id: 'L002', titulo: 'Los 72 Nombres de Dios: Tecnología del Alma' }), 'L002 - Los-72-Nombres-de-Dios-Tecnologia-del-Alma.pdf')
+    assert.equal(nombreCorrecto({ id: 'L037', titulo: 'Shams al-Maʿārif' }), 'L037 - Shams-al-Maarif.pdf')
+  })
+})
+
+describe('Libroteca: que sea ESE libro y legítimo (lo que enseñó la prueba con su Libroteca real)', () => {
+  it('un título de una palabra pide el autor entero: «Genesis» de Michel Serres no es el de Marcel de Serres', () => {
+    assert.equal(coincide({ titulo: 'Genesis', autor: 'Michel Serres' }, 'Genesis', 'Serres, Marcel de'), false)
+    assert.equal(coincide({ titulo: 'Genesis', autor: 'Michel Serres' }, 'Genesis', 'Serres, Michel'), true)
+  })
+  it('el año de la obra sale de lo que escribió en la planilla', () => {
+    assert.equal(anioDeObra('1980 (ed. ing. 1985)'), 1980)
+    assert.equal(anioDeObra('1927–29'), 1927)
+    assert.equal(anioDeObra(''), null)
   })
 })
 
@@ -178,7 +219,7 @@ describe('Libroteca: conseguir lo que falta, solo de fuentes legítimas (Fragua 
     assert.equal(porId.L002.subido, true)
     assert.equal(porId.L002.link, 'https://drive/nuevo-1')
     assert.equal(subidas.length, 1)
-    assert.equal(subidas[0].meta.name, 'L002 - El arte de la guerra.pdf')
+    assert.equal(subidas[0].meta.name, 'L002 - El-arte-de-la-guerra.pdf')
     assert.deepEqual(subidas[0].meta.parents, [CARPETA])
     assert.equal(porId.L003.subido, false)
     assert.match(porId.L003.motivo!, /no hay edición legítima/)
