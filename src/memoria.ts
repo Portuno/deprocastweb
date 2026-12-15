@@ -112,6 +112,42 @@ export function corregir(db: Db, id: number, cambios: { texto?: string; tipo?: s
   return leerRecuerdo(db, Number(nuevo.lastInsertRowid))!
 }
 
+const NIEGA = /(^| )(no|nunca|ni|tampoco|sin)( |$)/
+
+/**
+ * Lo que él corrigió deja de decirse (Fragua #430): una corrección suma un recuerdo, pero el recuerdo que decía lo
+ * contrario seguía vigente y llegaba al modelo junto con ella, así que lo volvía a afirmar. «errado» es lo que se había
+ * dicho mal, en afirmativo («Es account manager técnico»): se retiran (quedan como corregidos, no se borran) los
+ * vigentes que dicen eso, salvo los que lo niegan («No tiene pasaporte español» es la versión buena). Hasta 5.
+ */
+export function retirarLoCorregido(db: Db, errado: string, o: { reemplaza?: number | null; max?: number } = {}): Recuerdo[] {
+  const n = normal(errado).replace(NIEGA, ' ').trim()
+  const clave = palabras(n)
+  if (clave.size < 2 && n.length < 12) return []
+  const vigentes = db.prepare(`SELECT * FROM memoria WHERE estado = 'vigente' AND tipo != 'correccion' ORDER BY id DESC`).all().map(deFila) as Recuerdo[]
+  const out: Recuerdo[] = []
+  for (const r of vigentes) {
+    if (r.id === o.reemplaza) continue
+    const rn = normal(r.texto)
+    if (NIEGA.test(rn) && !NIEGA.test(normal(errado))) continue
+    const rp = palabras(rn)
+    const comun = [...clave].filter((w) => rp.has(w)).length
+    if (!((n.length >= 12 && rn.includes(n)) || (clave.size >= 2 && comun / clave.size >= 0.75))) continue
+    db.prepare(`UPDATE memoria SET estado = 'corregida' WHERE id = ?`).run(r.id)
+    if (DE_LA_MAQUINA.has(r.creadaPor)) anotar(db, 'recuerdo', r.id, 'rechazada')
+    out.push(r)
+    if (out.length >= (o.max ?? 5)) break
+  }
+  return out
+}
+
+/** Los campos de su perfil que dicen lo errado (esos los escribió él: se le avisa, no se tocan solos). */
+export function erradoEnPerfil(perfil: Record<string, string | undefined>, errado: string): string[] {
+  const clave = palabras(normal(errado).replace(NIEGA, ' '))
+  if (clave.size < 2) return []
+  return Object.entries(perfil).filter(([, v]) => { if (!v) return false; const p = palabras(v); return [...clave].filter((w) => p.has(w)).length / clave.size >= 0.75 }).map(([k]) => k)
+}
+
 export function archivar(db: Db, id: number) {
   const r = leerRecuerdo(db, id)
   if (r && r.estado === 'vigente' && DE_LA_MAQUINA.has(r.creadaPor)) anotar(db, 'recuerdo', id, 'rechazada')

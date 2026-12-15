@@ -919,7 +919,9 @@ ${vozPara('ceremonia')}` : ''}`, hs, previos, clase: 'mastropiero', agenteId: o.
     try { db.prepare(`UPDATE mensajes SET via = 'voz' WHERE conversacion_id = ? AND rol = 'asistente' AND id > (SELECT MAX(id) FROM mensajes WHERE conversacion_id = ? AND rol = 'operador')`).run(cid, cid) } catch { /* es solo una marca */ }
   }
   // Lo que vale recordar de lo que dijo (solo con Mastropiero; nunca de lo que dicen otros). No frena la respuesta.
-  const guardados = c.con === MASTROPIERO && o.via !== 'encargo' ? await escriba(db, comoTexto(texto), cid).catch(() => null) : null
+  // Un audio reenviado es de otra persona (Fragua #431): de eso no se aprende nada sobre él.
+  const ajeno = typeof texto === 'string' && texto.startsWith('(Audio reenviado ')
+  const guardados = c.con === MASTROPIERO && o.via !== 'encargo' && !ajeno ? await escriba(db, comoTexto(texto), cid).catch(() => null) : null
   // Si dijo que anotó o arregló algo y en el turno no se guardó nada, se avisa en la charla (no queda la mentira suelta).
   if (c.con === MASTROPIERO && c.modo !== 'diario' && final && afirmaAccion(final)) {
     const escribio = corregido.length > 0 || usadas.some((n) => HERRAMIENTAS.find((h) => h.nombre === n)?.familia !== 'lectura') || (Array.isArray(guardados) && guardados.length > 0)

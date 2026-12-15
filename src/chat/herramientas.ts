@@ -23,8 +23,8 @@ import { procesarAnotaciones } from '../anotaciones.ts'
 import { crearAprendizaje, listarAprendizajes, prepararRepaso, recursosDe, registrarPractica } from '../aprender.ts'
 import { CATEGORIAS, listarMovimientos, registrarMovimiento, resumenMes, resumenPorProyecto, ritmoMeta } from '../finanzas.ts'
 import { CLASES_PERSONA, desvincularDeProyecto, ESTADOS_PERSONA, grafoPersonas, guardarRelacion, leerPersona, nuevaPersona, personas, proyectoDePersona, VINCULOS, vincularAProyecto } from '../personas.ts'
-import { guardarYo } from '../yo.ts'
-import { archivar, corregir, HORIZONTES, memoriaVigente, recordar, TIPOS_MEMORIA } from '../memoria.ts'
+import { guardarYo, leerPerfil } from '../yo.ts'
+import { archivar, corregir, erradoEnPerfil, HORIZONTES, memoriaVigente, recordar, retirarLoCorregido, TIPOS_MEMORIA } from '../memoria.ts'
 import { leerJornada, progreso } from '../jornada.ts'
 import {
   actualizarMision, anotarSideQuest, arrancarRun, bandaPedida, asignarMision, avanceDe, cerrarRun, conAvance, crearMision, descartarRun, enCurso, fijarPrincipal,
@@ -1837,9 +1837,18 @@ ${a.detalle ?? ''}`)
     resumen: (a) => `recordó: ${recorte(a.texto, 60)}`,
   },
   {
-    nombre: 'corregir_memoria', familia: 'accion', descripcion: 'Corrige un recuerdo cuando el operador te corrige. La versión vieja queda como corregida.',
-    parametros: S({ id: int('id del recuerdo'), texto: str('El texto corregido'), tipo: str('Tipo', { enum: [...TIPOS_MEMORIA] }), horizonte: str('Horizonte', { enum: [...HORIZONTES] }) }, ['id']),
-    ejecutar: (a, { db }) => corregir(db, a.id, { texto: a.texto, tipo: a.tipo, horizonte: a.horizonte }, 'mastropiero'),
+    nombre: 'corregir_memoria', familia: 'accion',
+    descripcion: 'Cuando el operador te corrige un dato suyo («no soy X», «eso no pasó», «actualizá tu memoria»). Con id: corrige ese recuerdo (el viejo queda como corregido). Sin id: pasá «texto» (lo correcto, en tercera persona) y «errado» (lo que se había dicho mal, en positivo: «Es account manager técnico»): queda como corrección, que manda sobre todo lo demás, y se retiran los recuerdos que decían lo errado. Una llamada por dato. Si te dice que lo errado está también en su perfil, proponele cambiarlo con editar_yo.',
+    parametros: S({ id: int('id del recuerdo, si lo sabés'), texto: str('El texto corregido'), errado: str('Sin id: lo que se había dicho mal, en positivo'), tipo: str('Tipo', { enum: [...TIPOS_MEMORIA] }), horizonte: str('Horizonte', { enum: [...HORIZONTES] }) }),
+    ejecutar: (a, { db }) => {
+      if (a.id) return corregir(db, a.id, { texto: a.texto, tipo: a.tipo, horizonte: a.horizonte }, 'mastropiero')
+      // Fragua #430: sin id, la corrección queda arriba de todo y lo que decía lo contrario deja de llegarte.
+      if (!a.texto?.trim()) throw new Error('Falta «texto»: lo correcto.')
+      const r = recordar(db, { texto: a.texto, tipo: 'correccion', creadaPor: 'operador', revisada: true })
+      const retirados = a.errado?.trim() ? retirarLoCorregido(db, a.errado, { reemplaza: r.id }) : []
+      const perfil = a.errado?.trim() ? erradoEnPerfil(leerPerfil(db), a.errado) : []
+      return { correccion: r.id, texto: r.texto, retirados: retirados.map((x) => ({ id: x.id, texto: x.texto })), ...(perfil.length ? { tambien_en_su_perfil: perfil } : {}) }
+    },
     resumen: (a) => `corrigió un recuerdo${a.texto ? `: ${recorte(a.texto, 50)}` : ''}`,
   },
   {

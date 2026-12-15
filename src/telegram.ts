@@ -582,6 +582,45 @@ export function guardarNotaDeVoz(db: Db, texto: string, segundos: number | null,
   return { pieza, repetida: null }
 }
 
+/**
+ * ¿Lo reenvió de otro chat? (Fragua #431) Un audio reenviado es de otra persona: no se toma como su voz. Telegram dice de
+ * quién (si la cuenta no lo oculta); WhatsApp solo que es reenviado.
+ */
+export function reenvioDe(msg: any): { reenviado: boolean; nombre: string | null } {
+  const o = msg?.forward_origin
+  if (o) {
+    const u = o.sender_user ?? null
+    const nombre = u ? [u.first_name, u.last_name].filter(Boolean).join(' ') : o.sender_user_name ?? o.sender_chat?.title ?? o.chat?.title ?? null
+    return { reenviado: true, nombre: nombre?.trim() || null }
+  }
+  if (msg?.forward_from || msg?.forward_sender_name || msg?.forward_date || msg?.forward_from_chat) {
+    const u = msg.forward_from
+    const nombre = u ? [u.first_name, u.last_name].filter(Boolean).join(' ') : msg.forward_sender_name ?? msg.forward_from_chat?.title ?? null
+    return { reenviado: true, nombre: nombre?.trim() || null }
+  }
+  return { reenviado: false, nombre: null }
+}
+
+/**
+ * Un audio de otra persona (reenviado): queda en el corpus como material de un tercero (nivel «Fuente primaria», no
+ * «Mía»), con quién habla si se sabe, y el escriba de memoria no aprende de él (Fragua #431).
+ */
+export async function guardarAudioAjeno(db: Db, texto: string, o: { segundos: number | null; id: string | null; nombre: string | null }): Promise<{ pieza: number | null; repetida: { id: number; fecha: string | null } | null; hablante: string | null; personaId: number | null }> {
+  asegurarFuente(db, { id: 'voz-reenviada', nombre: 'Audios reenviados', nivel: 'primaria', descripcion: 'Audios de otras personas que te reenviaron o reenviaste: no son tu voz.' })
+  const P = await import('./personajes.ts')
+  const personaId = o.nombre ? P.personaPorNombre(db, o.nombre, { sinJugador: true }) : null
+  const hablante = personaId ? (db.prepare('SELECT nombre FROM entidades WHERE id = ?').get(personaId) as { nombre: string } | undefined)?.nombre ?? o.nombre : o.nombre
+  const huella = crypto.createHash('sha1').update(textoDeVozNormal(texto)).digest('hex')
+  const ya = db.prepare(`SELECT id, fecha FROM corpus WHERE fuente = 'voz-reenviada' AND json_extract(meta, '$.huella') = ?`).get(huella) as { id: number; fecha: string | null } | undefined
+  if (ya) return { pieza: null, repetida: ya, hablante, personaId }
+  const pieza = insertar(db, {
+    fuente: 'voz-reenviada', nivel: 'primaria', estado: 'disponible', fecha: fechaLocal(), contenido: texto, etiquetas: ['audio', 'reenviado'],
+    titulo: `Audio de ${hablante ?? 'otra persona'} · ${fechaLocal()} · ${texto.replace(/\s+/g, ' ').slice(0, 50)}`,
+    origenId: o.id ? `telegram-voz:${o.id}` : null, datos: { segundos: o.segundos }, meta: { huella, hablante: hablante ?? null, persona_id: personaId, reenviado: true },
+  })
+  return { pieza, repetida: null, hablante, personaId }
+}
+
 /** ¿Es una herramienta que cambia algo (no solo lee)? */
 let familias: Map<string, string> | null = null
 export const esAccion = (nombre: string | null | undefined) => {
@@ -1137,6 +1176,17 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
     void import('./google/drive.ts').then((d) => d.alDrive(db, { datos, nombre: nombreAudio, tipo: 'audio', origen: nombreCanal(), descripcion: t })).catch(() => {})
     if (!t.trim()) { A.marcar(db, ent.id, 'fallo', { error: 'no se entendió nada' }); return decir('No entendí el audio.') }
     A.marcar(db, ent.id, 'transcripto', { error: null })
+    // Reenviado de otro chat: es la voz de otra persona (Fragua #431). No va como nota suya, ni a Sueños, ni a sus registros.
+    const reenvio = reenvioDe(msg)
+    if (reenvio.reenviado) {
+      const a = await guardarAudioAjeno(db, t, { segundos: voz.duration ?? null, id: voz.file_unique_id ?? voz.file_id, nombre: reenvio.nombre })
+      const guardado = a.pieza ?? a.repetida?.id ?? null
+      if (guardado) A.marcar(db, ent.id, 'transcripto', { piezaId: guardado })
+      const quien = a.hablante ? `de ${a.hablante}${a.personaId ? '' : ' (no la tengo en tus personas)'}` : 'de otra persona (no sé de quién: WhatsApp no lo dice)'
+      const ordenes = A.tomarOrdenes(db, ent.id)
+      const esperando = ordenes.length ? ` Mientras este audio llegaba te pidió: ${ordenes.map((x, i) => `${i + 1}) ${x}`).join(' ')} — hacelo ahora.` : ''
+      return conversar(db, `(Audio reenviado ${quien}: NO es su voz ni lo dijo él; no le atribuyas nada de esto ni lo anotes como suyo.${guardado ? ` Quedó en su corpus como audio de un tercero [#${guardado}].` : ''} Si no sabés de quién es y importa, preguntale.${esperando}) Lo que dice el audio: ${t}`, { porVoz: true })
+    }
     // Un audio que cuenta un sueño («soñé que…») va a Sueños, no a la charla.
     if (PARECE_SUENO.test(t)) return guardarSuenoTelegram(db, { texto: t })
     // Una nota larga es material (una caminata pensando en voz alta): queda como pieza suya, además de lo que se haga con ella.
