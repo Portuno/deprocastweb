@@ -13,10 +13,16 @@ test('rutas: todo lo que la pantalla pide a /api existe en el servidor', () => {
   const crudas = [...srv.matchAll(/url\.pathname === '(\/api\/[^']+)'/g)].map((m) => m[1])
   const crudasRe = [...srv.matchAll(/\/\^\\\/api\\\/[^ ]*?\$\/\.exec\(url\.pathname\)/g)].map((m) => new Function(`return ${m[0].replace('.exec(url.pathname)', '')}`)() as RegExp)
   const faltan: string[] = []
-  for (const f of fs.readdirSync('web/js')) {
-    const js = fs.readFileSync(path.join('web/js', f), 'utf8')
+  // Toda la carpeta web: la pantalla y los edificios con página propia (Fragua #428: la Academia, en web/academia/).
+  const archivos: string[] = []
+  const recorrer = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) recorrer(p); else if (p.endsWith('.js')) archivos.push(p) } }
+  recorrer('web')
+  assert.ok(archivos.some((a) => /academia[\\/]puente\.js$/.test(a)), 'mira también el puente de la Academia')
+  for (const f of archivos) {
+    const js = fs.readFileSync(f, 'utf8')
     for (const m of js.matchAll(/(?:\bapi\(|fetch\(|\.href = )\s*([`'])(\/[^`'\n]*?)\1/g)) {
       const crudo = m[2].split('?')[0]
+      if (m[0].includes('.href') && !crudo.startsWith('/api')) continue // ir a una página (la portada), no un pedido
       if (/\$\{[^}]*$/.test(crudo)) continue // plantilla anidada: no se puede leer sin ejecutarla
       // Un ${…} puede ser un número, una clave («reporte_semanal») o una acción fija («aceptar», «sellar»):
       // alcanza con que alguna forma tenga ruta.

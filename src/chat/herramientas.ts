@@ -42,7 +42,7 @@ import { buscarWeb, hayBuscadorWeb, leerPagina } from '../web.ts'
 import { listarSesiones, momentos as momentosDirecto, sesionActiva } from '../directo.ts'
 import { bandeja, pedidosDeGrupo, resolverLote } from '../sombra.ts'
 import { arrancarBloque, terminarBloque } from '../bloques.ts'
-import { agregarItem, editarItem, entidadPorNombre, escribirHistoria, inventarioDe, inventarioDerivado, leerHistoria, personaje, personaPorNombre, resolverPersonaje, TIPOS_INVENTARIO } from '../personajes.ts'
+import { agregarItem, editarItem, entidadPorNombre, escribirHistoria, inventarioDe, inventarioDerivado, leerHistoria, esElJugador, personaje, personaPorNombre, personasCercanas, resolverPersonaje, TIPOS_INVENTARIO } from '../personajes.ts'
 import { asientos, especializacion } from '../auditor.ts'
 import { enEspera, leerTarea, pausarIngesta, publicar, reanudarIngesta, tareas } from '../bus.ts'
 import { asegurarFuente, buscar, corregirPieza, esNivel, fuentes, leerPieza, listarPiezas, NIVELES, retirarPieza, type Nivel, type Pieza } from '../corpus.ts'
@@ -203,6 +203,20 @@ export async function lineamientos(seccion?: string) {
 
 /** El tema o nombre de lo que se crea, venga con el nombre de parámetro que venga (el modelo no siempre usa el documentado). */
 const temaDe = (a: Record<string, any>): string => String(a.tema ?? a.nombre ?? a.titulo ?? a.dominio ?? a.que ?? a.aprender ?? a.tema_a_aprender ?? '').trim()
+
+/**
+ * Cuando ver_persona o editar_persona no dan con una sola persona (Fragua #429): las más parecidas para que él elija, o
+ * el aviso de que es él (su perfil va por editar_yo). Sin clave «error»: no es una falla del sistema.
+ */
+function noEncuentroPersona(db: Db, nombre: string, para: 'ver' | 'editar') {
+  if (esElJugador(db, nombre)) return { encontrada: false, es_el_jugador: true, aviso: `«${nombre}» es él: su perfil se ve en lo que sabés de él y se cambia con editar_yo, no con ${para}_persona.` }
+  const cercanas = personasCercanas(db, nombre, { sinJugador: true })
+  return {
+    encontrada: false, ...(para === 'editar' ? { cambiado: false } : {}),
+    aviso: cercanas.length ? `No hay una sola «${nombre}». Puede ser: ${cercanas.map((c) => `${c.nombre} (${c.id})`).join(', ')}. Repetí con el id.` : `No está «${nombre}» entre sus personas. Si es nueva, nueva_persona.`,
+    cercanas,
+  }
+}
 
 export const HERRAMIENTAS: Herramienta[] = [
   // Lectura
@@ -1920,7 +1934,8 @@ ${a.detalle ?? ''}`)
     }, ['persona']),
     ejecutar: (a, { db }) => {
       const id = /^\d+$/.test(String(a.persona)) ? Number(a.persona) : personaPorNombre(db, String(a.persona), { sinJugador: true })
-      if (!id) throw new Error(`No encuentro a «${a.persona}» entre las personas (si es nueva, nueva_persona)`)
+      // Fragua #429: sin una sola, no es un error: se dice quién podría ser (o que es él) y no se toca nada.
+      if (!id) return noEncuentroPersona(db, String(a.persona), 'editar')
       guardarRelacion(db, id, { vinculo: a.vinculo, nivel: a.nivel, importancia: a.importancia, clase: a.clase, estado: a.estado, cadaDias: a.cada_dias, proxima: a.proxima, notas: a.notas, contacto: a.contacto || undefined })
       // Fragua #332: un proyecto que no se encuentra no tira abajo lo demás (la relación ya se guardó); se avisa y sigue.
       const avisos: string[] = []
@@ -1950,7 +1965,7 @@ ${a.detalle ?? ''}`)
     ejecutar: (a, { db }) => {
       const id = /^\d+$/.test(String(a.persona)) ? Number(a.persona) : personaPorNombre(db, String(a.persona), { sinJugador: true })
       const p = id ? leerPersona(db, id) : null
-      return p ? { ...p, con: coocurrencias(db, p.id, 8).map((e) => ({ nombre: e.nombre, tipo: e.tipo, compartidas: e.compartidas })) } : { error: `No encuentro a «${a.persona}»` }
+      return p ? { ...p, con: coocurrencias(db, p.id, 8).map((e) => ({ nombre: e.nombre, tipo: e.tipo, compartidas: e.compartidas })) } : noEncuentroPersona(db, String(a.persona), 'ver')
     },
   },
   {

@@ -2992,7 +2992,8 @@ const servidor = http.createServer(async (req, res) => {
       }
       const r = rutas.find(([m, re]) => m === req.method && re.test(url.pathname))
       if (!r) {
-        registrarError(db, 'ruta', `${req.method} ${url.pathname.replace(/\/\d+(?=\/|$)/g, '/:id')}: Ruta desconocida`)
+        // Con la versión que contestó (Fragua #428): si la pantalla pide una ruta que existe, es que respondió otra versión.
+        registrarError(db, 'ruta', `${req.method} ${url.pathname.replace(/\/\d+(?=\/|$)/g, '/:id')}: Ruta desconocida (versión ${(process.env.MASTRO_COMMIT ?? 'local').slice(0, 7)})`)
         return void res.writeHead(404).end(JSON.stringify({ error: 'Ruta desconocida' }))
       }
       if (req.method === 'POST') cortas.clear() // lo que él cambia se ve en el acto

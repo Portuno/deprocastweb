@@ -111,16 +111,75 @@ export function entidadPorNombre(db: Db, nombre: string): number | null {
  * Una persona por cómo la nombra él («Ana» → «Ana María López»): primero exacto; si no, la única persona
  * cuyo nombre o alias empieza así. Si hay más de una candidata, no adivina.
  */
+/** Las palabras de un nombre, sin tildes, mayúsculas ni signos («María-José Pérez» → maria, jose, perez). */
+const tokens = (s: string) => norm(s).replace(/[^a-z0-9ñ]+/g, ' ').trim().split(' ').filter(Boolean)
+/** Distancia de edición, cortada en 2 (alcanza para «Marco»/«Marcos» o una letra cambiada). */
+function cerca(a: string, b: string): boolean {
+  if (a === b) return true
+  if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 4) return false
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  const [x, y] = [a.slice(i + 1), b.slice(i + 1)]
+  return x === y || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i)
+}
+type Candidata = { id: number; nombre: string; nombres: string[][] }
+function personas(db: Db, sinJugador: boolean): Candidata[] {
+  const yo = sinJugador ? entidadDelJugador(db) : null
+  return (db.prepare(`SELECT id, nombre, alias FROM entidades WHERE tipo = 'persona'`).all() as { id: number; nombre: string; alias: string | null }[])
+    .filter((p) => p.id !== yo)
+    .map((p) => ({ id: p.id, nombre: p.nombre, nombres: [p.nombre, ...json<string[]>(p.alias, [])].map(tokens).filter((t) => t.length) }))
+}
+/**
+ * Qué tan parecido es lo que se buscó a un nombre (0 = nada): 4 igual; 3 uno contiene al otro entero («Sonia Marcos»
+ * en «Sonia Marcos Pérez», o «Lautaro Joaquín Sarni» con «Lautaro Sarni»); 2 todas las palabras de uno están en el
+ * otro con alguna letra de diferencia; 1 empieza igual (el primer nombre) o comparte palabras.
+ */
+function parecido(q: string[], n: string[]): number {
+  if (q.join(' ') === n.join(' ')) return 4
+  const en = (a: string[], b: string[]) => a.every((w) => b.includes(w))
+  if (en(q, n) || (n.length >= 2 && en(n, q))) return 3
+  const enCasi = (a: string[], b: string[]) => a.every((w) => b.some((v) => cerca(w, v)))
+  if (enCasi(q, n) || (n.length >= 2 && enCasi(n, q))) return 2
+  if (n[0]?.startsWith(q[0] ?? '\0') || q.some((w) => w.length >= 4 && n.includes(w))) return 1
+  return 0
+}
+
+/**
+ * Una persona por su nombre o un alias, tolerando tildes, mayúsculas, el orden, un segundo nombre de más o de menos y
+ * una letra cambiada (Fragua #429). Solo devuelve una si no hay duda: la mejor coincidencia y sin otra igual de buena.
+ */
 export function personaPorNombre(db: Db, nombre: string, o: { sinJugador?: boolean } = {}): number | null {
   const yo = o.sinJugador ? entidadDelJugador(db) : null
   const exacta = entidadPorNombre(db, nombre)
-  if (exacta && exacta !== yo) return exacta
-  const n = norm(nombre)
-  if (n.length < 3) return null
-  const personas = (db.prepare(`SELECT id, nombre, alias FROM entidades WHERE tipo = 'persona'`).all() as { id: number; nombre: string; alias: string | null }[]).filter((p) => p.id !== yo)
-  const empieza = (x: string) => norm(x) === n || norm(x).startsWith(`${n} `) || norm(x).split(' ')[0].startsWith(n)
-  const cands = personas.filter((p) => empieza(p.nombre) || json<string[]>(p.alias, []).some(empieza))
-  return cands.length === 1 ? cands[0].id : null
+  if (exacta && exacta !== yo && (db.prepare('SELECT tipo FROM entidades WHERE id = ?').get(exacta) as { tipo: string } | undefined)?.tipo === 'persona') return exacta
+  const q = tokens(nombre)
+  if (!q.length || q.join('').length < 3) return null
+  const puntos = personas(db, !!o.sinJugador).map((p) => ({ p, n: Math.max(...p.nombres.map((x) => parecido(q, x))) })).filter((x) => x.n >= 1)
+  const mejor = Math.max(0, ...puntos.map((x) => x.n))
+  const top = puntos.filter((x) => x.n === mejor)
+  // Por el primer nombre solo («Sonia») vale si hay una sola; lo demás, si es la única con ese parecido.
+  return top.length === 1 && (mejor >= 2 || q.length === 1) ? top[0].p.id : exacta && exacta !== yo ? exacta : null
+}
+
+/** Las personas que más se parecen a lo que se buscó (para que él elija cuando no hay una sola). */
+export function personasCercanas(db: Db, nombre: string, o: { sinJugador?: boolean; max?: number } = {}): { id: number; nombre: string }[] {
+  const q = tokens(nombre)
+  if (!q.length) return []
+  return personas(db, !!o.sinJugador)
+    .map((p) => ({ p, n: Math.max(...p.nombres.map((x) => parecido(q, x))) }))
+    .filter((x) => x.n >= 1)
+    .sort((a, b) => b.n - a.n || a.p.nombre.localeCompare(b.p.nombre))
+    .slice(0, o.max ?? 5)
+    .map((x) => ({ id: x.p.id, nombre: x.p.nombre }))
+}
+
+/** Si lo que se buscó es él mismo (el jugador): su nombre o un alias, con la misma tolerancia. */
+export function esElJugador(db: Db, nombre: string): boolean {
+  const yo = entidadDelJugador(db)
+  if (!yo) return false
+  const e = db.prepare('SELECT nombre, alias FROM entidades WHERE id = ?').get(yo) as { nombre: string; alias: string | null } | undefined
+  const q = tokens(nombre)
+  return !!e && q.length > 0 && [e.nombre, ...json<string[]>(e.alias, [])].map(tokens).some((n) => parecido(q, n) >= 2)
 }
 
 // ─── historia ───────────────────────────────────────────────────────────

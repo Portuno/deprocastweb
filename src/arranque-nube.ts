@@ -88,9 +88,13 @@ async function buscar(malas: Set<string>): Promise<string | null> {
 
 async function principal() {
   const malas = new Set<string>()
+  // Si la versión nueva se cae al arrancar, se vuelve a la última que corrió (la que quedó bajada en disco), no a la de
+  // la imagen: esa es de cuando se armó la app y le faltan rutas que la pantalla nueva ya pide (Fragua #428: la
+  // Academia y el Gasto contestaban «Ruta desconocida»).
+  const previa = REPO ? ultimaBajada() : null
   let codigo = PROPIO
-  let anterior = PROPIO
-  if (REPO) codigo = (await buscar(malas)) ?? ultimaBajada() ?? PROPIO
+  if (REPO) codigo = (await buscar(malas)) ?? previa ?? PROPIO
+  let anterior = previa && previa !== codigo ? previa : PROPIO
   let hijo: ChildProcess | null = null
   let saliendo = false
   let arranco = 0
