@@ -151,9 +151,40 @@ export function crearMision(db: Db, m: NuevaMision, o: { por?: string; ahora?: n
 export type FiltroMisiones = {
   personaje?: string; nivel?: NivelMision; estados?: EstadoMision[]; semana?: string; runId?: number; asignadaPor?: string
   abiertas?: boolean; padreId?: number; entidadId?: number; excluirPersonaje?: string; limite?: number
+  /** Fragua #432: por tandas, las de id mayor a este (y en orden de id). */
+  desdeId?: number
+  /** Fragua #432: creadas en ese rango (YYYY-MM-DD, inclusive). */
+  creadasDesde?: string; creadasHasta?: string
+  /** Con semana: las que no llevan semana (secundarias, terciarias) entran por la semana en que se crearon. */
+  semanaPorCreacion?: boolean
 }
 
+/** El lunes (00:00 local) de una semana ISO «2026-W41», o null si no tiene esa forma. */
+export function lunesDeSemana(semana: string): Date | null {
+  const m = /^(\d{4})-W(\d{1,2})$/.exec(semana.trim())
+  if (!m) return null
+  const ene4 = new Date(Number(m[1]), 0, 4)
+  const lunes1 = new Date(ene4.getFullYear(), 0, 4 - ((ene4.getDay() + 6) % 7))
+  return new Date(lunes1.getFullYear(), lunes1.getMonth(), lunes1.getDate() + (Number(m[2]) - 1) * 7)
+}
+const inicioDia = (f: string) => { const [a, m, d] = f.split('-').map(Number); return new Date(a, m - 1, d).getTime() }
+
+
 export function listarMisiones(db: Db, f: FiltroMisiones = {}): Mision[] {
+  const { where, args } = dondeMisiones(f)
+  const orden = f.desdeId != null ? 'id' : "COALESCE(inicio, ''), orden, id"
+  return db.prepare(`SELECT * FROM misiones ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${orden} LIMIT ?`)
+    .all(...args, f.limite ?? 300).map(deFila)
+}
+
+/** Cuántas misiones cumplen el filtro, sin el límite (con desdeId: las que quedan después de esa). */
+export function contarMisiones(db: Db, f: FiltroMisiones = {}): number {
+  const { where, args } = dondeMisiones(f)
+  return (db.prepare(`SELECT COUNT(*) AS n FROM misiones ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`).get(...args) as { n: number }).n
+}
+
+/** El WHERE de un filtro de misiones. */
+function dondeMisiones(f: FiltroMisiones): { where: string[]; args: (string | number)[] } {
   const where: string[] = []
   const args: (string | number)[] = []
   if (f.personaje) where.push('personaje = ?'), args.push(f.personaje)
@@ -161,13 +192,20 @@ export function listarMisiones(db: Db, f: FiltroMisiones = {}): Mision[] {
   if (f.nivel) where.push('nivel = ?'), args.push(f.nivel)
   if (f.estados?.length) where.push(`estado IN (${f.estados.map(() => '?').join(',')})`), args.push(...f.estados)
   if (f.abiertas) where.push(`estado IN ('sugerida', 'activa')`)
-  if (f.semana) where.push('semana = ?'), args.push(f.semana)
+  if (f.semana) {
+    // Las secundarias y terciarias no llevan semana: entran por la semana en que se crearon (Fragua #432).
+    const lunes = f.semanaPorCreacion ? lunesDeSemana(f.semana) : null
+    if (lunes) where.push('(semana = ? OR (semana IS NULL AND creada_en >= ? AND creada_en < ?))'), args.push(f.semana, lunes.getTime(), lunes.getTime() + 7 * 86_400_000)
+    else where.push('semana = ?'), args.push(f.semana)
+  }
+  if (f.desdeId != null) where.push('id > ?'), args.push(f.desdeId)
+  if (f.creadasDesde) where.push('creada_en >= ?'), args.push(inicioDia(f.creadasDesde))
+  if (f.creadasHasta) where.push('creada_en < ?'), args.push(inicioDia(f.creadasHasta) + 86_400_000)
   if (f.runId != null) where.push('run_id = ?'), args.push(f.runId)
   if (f.asignadaPor) where.push('asignada_por = ?'), args.push(f.asignadaPor)
   if (f.padreId != null) where.push('padre_id = ?'), args.push(f.padreId)
   if (f.entidadId != null) where.push('entidad_id = ?'), args.push(f.entidadId)
-  return db.prepare(`SELECT * FROM misiones ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY COALESCE(inicio, ''), orden, id LIMIT ?`)
-    .all(...args, f.limite ?? 300).map(deFila)
+  return { where, args }
 }
 
 /** Para la paleta (Ctrl+K): las misiones suyas que dicen eso (todas las palabras, sin importar tildes), las abiertas primero. */

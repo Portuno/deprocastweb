@@ -28,7 +28,7 @@ import { archivar, corregir, HORIZONTES, memoriaVigente, recordar, TIPOS_MEMORIA
 import { leerJornada, progreso } from '../jornada.ts'
 import {
   actualizarMision, anotarSideQuest, arrancarRun, bandaPedida, asignarMision, avanceDe, cerrarRun, conAvance, crearMision, descartarRun, enCurso, fijarPrincipal,
-  leerRun, listarMisiones, listarPlantillas, listarReportes, listarRuns, marcarSecundaria, misionesDeRun, NIVELES_MISION, pasoDeRun, prepararRun, principalDe,
+  contarMisiones, type FiltroMisiones, leerRun, listarMisiones, listarPlantillas, listarReportes, listarRuns, marcarSecundaria, misionesDeRun, NIVELES_MISION, pasoDeRun, prepararRun, principalDe,
   procesarJugador, proponerPrimarias, rehacerRun, reporteSemana, runActual, semanaDe, type Mision,
 } from '../misiones.ts'
 import { aportes, ayudantesDe, CLASES_AYUDANTE, pedirAportes, quitarAyudante, sumarAyudante } from '../ayudantes.ts'
@@ -1501,15 +1501,39 @@ export const HERRAMIENTAS: Herramienta[] = [
   },
   {
     nombre: 'ver_misiones', familia: 'lectura',
-    descripcion: 'Misiones con filtros. Sin filtros: las del jugador abiertas. Niveles: principal, primaria (las de la semana), secundaria (bandas de runs), terciaria (side quests). «asignadas_por_mi» trae lo que el jugador les encargó a otros.',
-    parametros: S({ personaje: str('Por defecto el jugador'), nivel: str('Nivel', { enum: [...NIVELES_MISION] }), semana: str('2026-W41; «actual» para esta semana'), abiertas: bool('Solo sugeridas y activas'), asignadas_por_mi: bool('Lo que el jugador asignó a otros') }),
+    descripcion: 'Misiones con filtros. Sin filtros: las del jugador abiertas. Niveles: principal, primaria (las de la semana), secundaria (bandas de runs), terciaria (side quests). «asignadas_por_mi» trae lo que el jugador les encargó a otros. Si son muchas vienen por tandas: la respuesta dice cuántas hay y desde_id para pedir las que siguen. Para volcarlas TODAS a una planilla, exportar_misiones (no esto + escribir_hoja).',
+    parametros: S({
+      personaje: str('Por defecto el jugador'), nivel: str('Nivel', { enum: [...NIVELES_MISION] }),
+      semana: str('2026-W41; «actual» para esta semana. Las secundarias y terciarias (sin semana) entran por la semana en que se crearon'),
+      abiertas: bool('Solo sugeridas y activas'), asignadas_por_mi: bool('Lo que el jugador asignó a otros'),
+      desde_id: int('Las de id mayor a este (para la tanda siguiente)'), limite: int('Cuántas por tanda (por defecto 80, hasta 300)'),
+      desde: str('Creadas desde (YYYY-MM-DD)'), hasta: str('Creadas hasta (YYYY-MM-DD)'), sin_detalle: bool('Sin el detalle: entran más por tanda'),
+    }),
     ejecutar: (a, { db }) => {
       const semana = a.semana === 'actual' ? semanaDe() : a.semana
-      const ms = a.asignadas_por_mi
-        ? listarMisiones(db, { asignadaPor: 'jugador', excluirPersonaje: 'jugador', abiertas: a.abiertas ?? true })
-        : listarMisiones(db, { personaje: resolverPersonaje(db, a.personaje), nivel: a.nivel, semana, abiertas: a.abiertas ?? !semana, limite: 80 })
-      return conAvance(db, ms).map((m) => ({ ...misionCorta(m), progreso: m.avance.progreso, bandas_hechas: m.avance.bandas.hechas || undefined }))
+      const limite = Math.max(1, Math.min(300, Number(a.limite) || 80))
+      const fecha = (x: unknown) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined)
+      const filtro: FiltroMisiones = a.asignadas_por_mi
+        ? { asignadaPor: 'jugador', excluirPersonaje: 'jugador', abiertas: a.abiertas ?? true }
+        : { personaje: resolverPersonaje(db, a.personaje), nivel: a.nivel, semana, semanaPorCreacion: true, abiertas: a.abiertas ?? !semana }
+      Object.assign(filtro, { creadasDesde: fecha(a.desde), creadasHasta: fecha(a.hasta) })
+      // Fragua #432: si no entran todas, van en orden de id y con el cursor para pedir la tanda que sigue.
+      const total = contarMisiones(db, filtro)
+      const porTandas = a.desde_id != null || total > limite
+      const ms = listarMisiones(db, { ...filtro, desdeId: porTandas ? Number(a.desde_id) || 0 : undefined, limite })
+      const filas = conAvance(db, ms).map((m) => ({ ...misionCorta(m), detalle: a.sin_detalle ? undefined : misionCorta(m).detalle, progreso: m.avance.progreso, bandas_hechas: m.avance.bandas.hechas || undefined }))
+      if (!porTandas) return filas
+      const ultima = ms.at(-1)?.id
+      const quedan = ultima != null ? contarMisiones(db, { ...filtro, desdeId: ultima }) : 0
+      return { total, en_esta_tanda: filas.length, quedan, ...(quedan > 0 ? { siguiente: { desde_id: ultima } } : {}), misiones: filas }
     },
+  },
+  {
+    nombre: 'exportar_misiones', familia: 'accion',
+    descripcion: 'Vuelca TODAS las misiones (principal, primarias, secundarias, terciarias y las de sus ayudantes) a una planilla nueva de Google Sheets, armada en el servidor: id, personaje, nivel, título, estado, vencimiento, categoría, semana, motivo de poda, padre, run, fechas y detalle. Devuelve solo el link y cuántas fueron: no hace falta listarlas antes ni escribir fila por fila.',
+    parametros: S({ titulo: str('El nombre de la planilla (por defecto «Misiones · fecha»)'), solo_abiertas: bool('Solo sugeridas y activas'), personaje: str('Solo las de ese personaje (vacío: todas)') }),
+    ejecutar: async (a, { db }) => (await import('../misiones-exportar.ts')).exportarMisiones(db, { titulo: a.titulo, abiertas: a.solo_abiertas || undefined, personaje: a.personaje ? resolverPersonaje(db, a.personaje) : undefined }),
+    resumen: (_, r) => `volcó ${r?.misiones ?? 0} misiones a una planilla`,
   },
   {
     nombre: 'ver_run', familia: 'lectura',
@@ -3555,7 +3579,7 @@ export const NUCLEO = [
 export const GRUPOS: Record<string, string[]> = {
   liga: ['ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],
   corpus: ['ver_compuerta', 'decidir_compuerta', 'fijar_fuente_compuerta', 'ver_suenos_noche', 'anotar_de_nota', 'al_diario', 'ver_diario', 'crear_dominio', 'retirar_pieza', 'corregir_pieza', 'procesar_anotaciones', 'no_son_lo_mismo', 'listar_fuentes', 'listar_quantomos', 'listar_cargas', 'ver_duplicados', 'ingerir', 'crear_fuente', 'crear_quantomo', 'sellar_quantomo', 'pedir_mejora_quantomo', 'resolver_propuesta_quantomo', 'editar_entidad', 'fusionar_entidades', 'deshacer_carga', 'olvidar'],
-  misiones: ['ver_criterios', 'fijar_criterio', 'ver_reportes', 'ver_informe', 'sugerir_misiones', 'proponer_primarias', 'asignar_mision', 'rehacer_run', 'arrancar_run', 'cerrar_run', 'reporte_semanal', 'procesar_jugador', 'fijar_principal', 'sumar_ayudante', 'quitar_ayudante', 'pedir_aportes', 'ver_aportes', 'ver_personaje', 'escribir_historia', 'inventario_agregar', 'inventario_editar'],
+  misiones: ['exportar_misiones', 'ver_criterios', 'fijar_criterio', 'ver_reportes', 'ver_informe', 'sugerir_misiones', 'proponer_primarias', 'asignar_mision', 'rehacer_run', 'arrancar_run', 'cerrar_run', 'reporte_semanal', 'procesar_jugador', 'fijar_principal', 'sumar_ayudante', 'quitar_ayudante', 'pedir_aportes', 'ver_aportes', 'ver_personaje', 'escribir_historia', 'inventario_agregar', 'inventario_editar'],
   // Lo que era «vida» (93 herramientas, unos 15.500 tokens), en grupos chicos: cada mensaje trae solo lo suyo.
   salud: ['crear_meditacion', 'ver_meditacion', 'ver_salud', 'corregir_registro_salud', 'borrar_registro_salud', 'fijar_metas_salud', 'ver_actividad', 'ver_uso_telefono', 'estimar_sueno', 'marcar_distracciones'],
   plata: ['anular_movimiento', 'corregir_movimiento', 'ver_finanzas', 'fijar_meta_mes', 'ver_compras', 'marcar_compras', 'ver_monedero', 'asentar_en_monedero', 'atribuir_ingreso', 'ajustar_monedero', 'ver_mercados', 'anotar_cuotas', 'anotar_encuestas'],
@@ -3566,7 +3590,7 @@ export const GRUPOS: Record<string, string[]> = {
   clientes: ['ver_encargos', 'crear_encargo', 'puntuar_area', 'guia_de_entrevista', 'armar_asis', 'armar_tobe', 'hoja_de_valor', 'extraccion_cliente', 'plan_extraccion', 'correo_extraccion', 'hoja_citable', 'ver_ficha', 'investigar_ficha', 'preguntar_a_logos', 'ver_posicion_ias', 'pregunta_posicion_ias', 'medir_posicion_ias'],
   programados: ['programar_encargo', 'ver_programados', 'cambiar_programado', 'borrar_programado'],
   correo: ['ver_mails', 'buscar_mails', 'leer_mail', 'borrador_mail', 'marcar_correo_atendido', 'buscar_contacto', 'ordenar_mails', 'regla_de_correo', 'aplicar_reglas_correo'],
-  drive: ['listar_carpeta_drive', 'crear_carpetas_drive', 'copiar_en_drive', 'mover_en_drive', 'exportar_a_notebooklm', 'vincular_notebooklm', 'buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'crear_pestana'],
+  drive: ['listar_carpeta_drive', 'crear_carpetas_drive', 'copiar_en_drive', 'mover_en_drive', 'exportar_a_notebooklm', 'vincular_notebooklm', 'buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'exportar_misiones', 'crear_pestana'],
   web: ['ver_ranking_feed', 'ver_censo_canal', 'aprobar_censo_canal', 'seguir_en_feed', 'ver_feed', 'buscar_web', 'buscar_en', 'explorar', 'usar_alexandria', 'leer_pagina', 'guardar_link', 'importar_youtube', 'ver_youtube', 'buscar_oportunidades', 'ver_oportunidades', 'triar_oportunidades', 'redactar_oportunidad'],
   grafo: ['ver_grafo', 'conectar_conceptos', 'preguntar_al_corpus', 'ver_suenos_noche'],
   mapamundi: ['ver_mapamundi', 'disputar'],
