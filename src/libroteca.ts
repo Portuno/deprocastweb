@@ -6,10 +6,13 @@
  * Excel no lo marca, duplicados, nombres a corregir, archivos sin ID y cuántos faltan por eje.
  *
  * conseguirLibros: para los que faltan, busca una edición LEGÍTIMA (Project Gutenberg; OAPEN, la biblioteca de libros
- * en acceso abierto; Internet Archive solo con licencia abierta o edición anterior a 1930; Google Books de dominio
- * público), baja el PDF, verifica que abre y que es ese libro (no un resumen, una muestra ni otro parecido) y lo sube
+ * en acceso abierto; Internet Archive solo ediciones anteriores a 1930; Wikisource; OpenAlex y DOAB con licencia
+ * abierta; Google Books de dominio público), baja el PDF, verifica que abre y que es ese libro (no un resumen, una muestra ni otro parecido) y lo sube
  * suelto a la carpeta como «L### - Título.pdf». Lo que no se consigue así queda «no subido» con el motivo, y se sigue.
  * No busca en sitios de descargas ni sube nada que no sea el libro.
+ *
+ * ingerirLibroteca: lo que ya está en la carpeta entra al corpus como investigación (ficha y texto en tramos, sin la
+ * pipeline del modelo) y se relaciona con sus proyectos.
  *
  * La planilla y la carpeta son suyas: se pasan la primera vez y quedan recordadas (ajustes libroteca_planilla y
  * libroteca_carpeta). En el código no hay ningún id.
@@ -625,4 +628,193 @@ export async function conseguirLibros(db: Db, o: { planilla?: string | null; car
 export function intentosLibroteca(db: Db, limite = 50) {
   asegurarIntentos(db)
   return db.prepare('SELECT libro AS id, titulo, estado, fuente, link, motivo, en FROM libroteca_intentos ORDER BY en DESC LIMIT ?').all(limite)
+}
+
+// ─── la Libroteca al corpus (Fragua #434) ───────────────────────────────
+//
+// Lo que está en la carpeta entra al corpus como INVESTIGACIÓN (lo escribió otro: no es su voz ni le enseña a
+// Mastropiero a hablar como él). Cada libro entra con una ficha (título, autor, año, eje, link) y su texto en tramos,
+// sin pasar por la pipeline del modelo: se busca por palabras y por significado (los vectores se calculan solos) y no
+// genera quántomos a su nombre. Después, una sola pregunta al modelo por tanda relaciona cada libro con sus proyectos
+// (las entidades de tipo proyecto): el libro aparece en el espacio de ese proyecto.
+
+const FUENTE_LIBROTECA = 'libroteca'
+const TRAMO = 12_000
+const MAX_TRAMOS = 40
+const MAX_BAJAR = 80 * 1024 * 1024
+const MIN_TEXTO = 2_000
+
+function asegurarIngesta(db: Db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS libroteca_ingesta (archivo TEXT PRIMARY KEY, libro TEXT NOT NULL, titulo TEXT, tramos INTEGER NOT NULL, proyectos TEXT, por_que TEXT, nota TEXT, en INTEGER NOT NULL)`)
+}
+
+/** El texto en tramos de ~12.000 caracteres, cortados en un párrafo (o una oración) y no en mitad de una palabra. */
+export function partirEnTramos(texto: string, largo = TRAMO, max = MAX_TRAMOS): string[] {
+  const out: string[] = []
+  let i = 0
+  while (i < texto.length && out.length < max) {
+    let fin = Math.min(texto.length, i + largo)
+    if (fin < texto.length) {
+      const ventana = texto.slice(i + Math.floor(largo * 0.6), fin)
+      const corte = [ventana.lastIndexOf('\n\n'), ventana.lastIndexOf('. '), ventana.lastIndexOf(' ')].find((x) => x > 0)
+      if (corte != null) fin = i + Math.floor(largo * 0.6) + corte + 1
+    }
+    const t = texto.slice(i, fin).trim()
+    if (t) out.push(t)
+    i = fin
+  }
+  return out
+}
+
+type Bajado = { bin: Buffer | null; tam: number; mime: string; motivo?: string }
+let bajarArchivo = async (db: Db, id: string): Promise<Bajado> => {
+  const { llamarGoogle, llamarGoogleCrudo } = await import('./google/oauth.ts')
+  const api = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}`
+  const meta = await llamarGoogle<{ size?: string; mimeType?: string }>(db, `${api}?fields=size,mimeType`)
+  const tam = Number(meta.size) || 0
+  if (tam > MAX_BAJAR) return { bin: null, tam, mime: meta.mimeType ?? '', motivo: `pesa ${Math.round(tam / 1048576)} MB: entró solo la ficha` }
+  return { bin: await llamarGoogleCrudo(db, `${api}?alt=media`), tam, mime: meta.mimeType ?? '' }
+}
+/** Para las pruebas: un Drive de mentira. */
+export function _probarDriveLibroteca(f: typeof bajarArchivo) { bajarArchivo = f }
+
+let preguntarModelo = async (db: Db, sistema: string, usuario: string): Promise<any> =>
+  (await (await import('./modelo.ts')).pedirJson({ db, clase: 'mastropiero', agenteId: 'libroteca' }, sistema, usuario, { temperatura: 0.2, maxTokens: 3000 })).datos
+/** Para las pruebas: un modelo de mentira. */
+export function _probarModeloLibroteca(f: typeof preguntarModelo) { preguntarModelo = f }
+
+async function textoDelArchivo(a: ArchivoLib, b: Bajado): Promise<string> {
+  if (!b.bin) return ''
+  const { textoDePdfCediendo } = await import('./cargas/pdf.ts')
+  if (b.mime === 'application/pdf' || /\.pdf$/i.test(a.nombre) || b.bin.subarray(0, 5).toString('latin1') === '%PDF-') return textoDePdfCediendo(b.bin, TRAMO * MAX_TRAMOS)
+  if (/^text\//.test(b.mime) || /\.(txt|md)$/i.test(a.nombre)) return b.bin.toString('utf8')
+  return ''
+}
+
+type Ingerido = { id: string; titulo: string; archivo: string; tramos: number; nota: string; proyectos?: string[]; error?: string }
+
+/** Un archivo de la carpeta, al corpus: la ficha y, si trae texto, el texto en tramos. */
+async function ingerirArchivo(db: Db, l: Libro, a: ArchivoLib, ahora: number): Promise<Ingerido> {
+  const { asegurarFuente, insertar } = await import('./corpus.ts')
+  asegurarFuente(db, { id: FUENTE_LIBROTECA, nombre: 'Libroteca', nivel: 'investigacion', descripcion: 'Los libros de su Libroteca: fuente de investigación, no su voz.' })
+  const b = await bajarArchivo(db, a.id)
+  const texto = (await textoDelArchivo(a, b)).replace(/\u0000/g, '').trim()
+  const tramos = texto.length >= MIN_TEXTO ? partirEnTramos(texto) : []
+  const ids = idsDeNombre(a.nombre)
+  const meta = { libro: l.id, ids, drive: a.id, anio: l.anio || null, eje: l.eje || null, archivo: a.nombre }
+  const etiquetas = ['libroteca', ...(l.eje ? [plano(l.eje)] : [])]
+  const nota = b.motivo ?? (tramos.length ? `${tramos.length} tramos${texto.length >= TRAMO * MAX_TRAMOS ? ' (el texto se cortó en los primeros 480.000 caracteres)' : ''}` : 'sin texto legible (escaneo o formato sin texto): entró solo la ficha')
+  const parte = /\b(parte|part|vol(umen|ume)?|tomo|libro)\s*\d+/i.exec(tituloDeNombre(a.nombre))?.[0]
+  insertar(db, {
+    fuente: FUENTE_LIBROTECA, tipo: 'referencia', estado: 'disponible',
+    titulo: `${l.id} · ${l.titulo}${parte ? ` (${parte})` : ''}`,
+    contenido: [`${l.titulo}${l.autor ? ` — ${l.autor}` : ''}${l.anio ? ` (${l.anio})` : ''}`, l.eje ? `Eje: ${l.eje}` : '', `Libroteca ${ids.join(', ')} · ${a.nombre}`, a.link ? `Archivo: ${a.link}` : '', nota, tramos[0] ? `\n${tramos[0].slice(0, 1500)}` : ''].filter(Boolean).join('\n'),
+    autor: l.autor || null, url: a.link, etiquetas, meta: { ...meta, ficha: true }, origenId: `libroteca:${a.id}`,
+  }, ahora)
+  tramos.forEach((t, i) => insertar(db, {
+    fuente: FUENTE_LIBROTECA, tipo: 'materia', estado: 'disponible',
+    titulo: `${l.id} · ${l.titulo}${parte ? ` (${parte})` : ''} · ${i + 1}/${tramos.length}`,
+    contenido: t, autor: l.autor || null, url: a.link, etiquetas, meta: { ...meta, tramo: i + 1, de: tramos.length }, origenId: `libroteca:${a.id}:${i + 1}`,
+  }, ahora))
+  asegurarIngesta(db)
+  db.prepare('INSERT OR REPLACE INTO libroteca_ingesta (archivo, libro, titulo, tramos, proyectos, por_que, nota, en) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)').run(a.id, l.id, l.titulo, tramos.length, nota, ahora)
+  return { id: l.id, titulo: l.titulo, archivo: a.nombre, tramos: tramos.length, nota }
+}
+
+const SISTEMA_RELACION = `Relacionás libros de la biblioteca de investigación del operador con SUS proyectos. Recibís sus proyectos (id, nombre y de qué tratan) y una lista de libros (ID, título, autor, eje y el comienzo del texto).
+Para cada libro, los proyectos a los que le sirve de verdad como material de investigación (0 a 3): solo si hay una relación concreta que puedas decir en una frase (el tema, el método, la época, el oficio). Si no sirve a ninguno, va vacío: no fuerces.
+Forma: {"relaciones": [{"libro": "L###", "proyectos": [id, ...], "por_que": "una frase"}]}`
+
+/** Relaciona esos libros (ya en el corpus) con sus proyectos: una pregunta al modelo por tanda. */
+async function relacionarConProyectos(db: Db, libros: { archivo: string; libro: string; titulo: string; autor: string; eje: string; inicio: string }[], ahora: number): Promise<{ hechos: number; nota?: string }> {
+  if (!libros.length) return { hechos: 0 }
+  const { listarEntidades } = await import('./entidades.ts')
+  const proyectos = listarEntidades(db, { tipo: 'proyecto', limite: 300 })
+  if (!proyectos.length) return { hechos: 0, nota: 'todavía no hay proyectos cargados para relacionar' }
+  const usuario = `PROYECTOS:\n${proyectos.map((p) => `${p.id} · ${p.nombre}${p.alias.length ? ` (${p.alias.join(', ')})` : ''}${p.notas ? ` — ${p.notas.replace(/\s+/g, ' ').slice(0, 220)}` : ''}`).join('\n')}\n\nLIBROS:\n${libros.map((l) => `${l.libro} · ${l.titulo}${l.autor ? ` — ${l.autor}` : ''}${l.eje ? ` · eje ${l.eje}` : ''}${l.inicio ? `\n   ${l.inicio.replace(/\s+/g, ' ').slice(0, 300)}` : ''}`).join('\n')}`
+  let datos: any
+  try { datos = await preguntarModelo(db, SISTEMA_RELACION, usuario) } catch (e) { return { hechos: 0, nota: `la relación con los proyectos quedó para la próxima tanda (${e instanceof Error ? e.message : String(e)})` } }
+  const validos = new Map(proyectos.map((p) => [p.id, p.nombre]))
+  asegurarIngesta(db)
+  let hechos = 0
+  for (const r of Array.isArray(datos?.relaciones) ? datos.relaciones : []) {
+    const ids = [...new Set((Array.isArray(r?.proyectos) ? r.proyectos : []).map(Number).filter((x: number) => validos.has(x)))].slice(0, 3) as number[]
+    for (const l of libros.filter((x) => x.libro === idDeCelda(r?.libro))) {
+      db.prepare('UPDATE libroteca_ingesta SET proyectos = ?, por_que = ?, en = ? WHERE archivo = ?').run(JSON.stringify(ids), String(r?.por_que ?? '').slice(0, 400) || null, ahora, l.archivo)
+      if (!ids.length) continue
+      const piezas = db.prepare(`SELECT id, entidades FROM corpus WHERE fuente = ? AND json_extract(meta, '$.drive') = ?`).all(FUENTE_LIBROTECA, l.archivo) as { id: number; entidades: string | null }[]
+      for (const p of piezas) {
+        const ya: number[] = (() => { try { return JSON.parse(p.entidades ?? '[]') } catch { return [] } })()
+        db.prepare('UPDATE corpus SET entidades = ? WHERE id = ?').run(JSON.stringify([...new Set([...ya, ...ids])]), p.id)
+      }
+      hechos++
+    }
+  }
+  return { hechos }
+}
+
+const nombresDe = (db: Db, ids: string | null) => {
+  try {
+    const xs: number[] = JSON.parse(ids ?? '[]')
+    return xs.map((id) => (db.prepare('SELECT nombre FROM entidades WHERE id = ?').get(id) as { nombre: string } | undefined)?.nombre).filter((x): x is string => !!x)
+  } catch { return [] }
+}
+
+/**
+ * La Libroteca al corpus, por tandas (5 archivos por defecto, hasta 20): lo que está en la carpeta y todavía no entró.
+ * Al final de cada tanda, la relación con sus proyectos (y la de los que quedaron sin relacionar).
+ */
+export async function ingerirLibroteca(db: Db, o: { planilla?: string | null; carpeta?: string | null; ids?: string[] | null; lote?: number | null; relacionar?: boolean } = {}, ahora = Date.now()) {
+  const { cruce } = await cruceCompleto(db, o)
+  asegurarIngesta(db)
+  const hechos = new Set((db.prepare('SELECT archivo FROM libroteca_ingesta').all() as { archivo: string }[]).map((r) => r.archivo))
+  const pedidos = new Set((o.ids ?? []).map(idDeCelda).filter((x): x is string => !!x))
+  const vistos = new Set<string>()
+  const porHacer: { l: Libro; a: ArchivoLib }[] = []
+  let enCarpeta = 0
+  for (const f of cruce.filas) {
+    if (pedidos.size && !pedidos.has(f.id)) continue
+    for (const a of f.archivos) {
+      if (vistos.has(a.id)) continue // un archivo con dos IDs («L312-L346 - …») entra una vez
+      vistos.add(a.id)
+      enCarpeta++
+      if (!hechos.has(a.id)) porHacer.push({ l: f, a })
+    }
+  }
+  const lote = Math.max(1, Math.min(20, Number(o.lote) || 5))
+  const tanda: Ingerido[] = []
+  for (const { l, a } of porHacer.slice(0, lote)) {
+    try { tanda.push(await ingerirArchivo(db, l, a, ahora)) } catch (e) { tanda.push({ id: l.id, titulo: l.titulo, archivo: a.nombre, tramos: 0, nota: '', error: e instanceof Error ? e.message : String(e) }) }
+  }
+  let relacion: { hechos: number; nota?: string } = { hechos: 0 }
+  if (o.relacionar !== false) {
+    const sinRelacion = db.prepare('SELECT archivo, libro, titulo FROM libroteca_ingesta WHERE proyectos IS NULL ORDER BY en DESC LIMIT 40').all() as { archivo: string; libro: string; titulo: string }[]
+    const libros = sinRelacion.map((r) => {
+      const l = cruce.filas.find((f) => f.id === r.libro)
+      const inicio = (db.prepare(`SELECT contenido FROM corpus WHERE origen_id = ?`).get(`libroteca:${r.archivo}:1`) as { contenido: string } | undefined)?.contenido ?? ''
+      return { archivo: r.archivo, libro: r.libro, titulo: r.titulo, autor: l?.autor ?? '', eje: l?.eje ?? '', inicio }
+    })
+    relacion = await relacionarConProyectos(db, libros, ahora)
+  }
+  const fila = (archivo: string) => db.prepare('SELECT proyectos FROM libroteca_ingesta WHERE archivo = ?').get(archivo) as { proyectos: string | null } | undefined
+  const salida = tanda.map((t) => {
+    const a = porHacer.find((x) => x.a.nombre === t.archivo)?.a
+    return { ...t, ...(a && !t.error ? { proyectos: nombresDe(db, fila(a.id)?.proyectos ?? null) } : {}) }
+  })
+  return {
+    tanda: salida,
+    ingeridos: tanda.filter((t) => !t.error).length,
+    quedan: Math.max(0, porHacer.length - tanda.length),
+    en_carpeta: enCarpeta,
+    ya_estaban: enCarpeta - porHacer.length,
+    relacionados: relacion.hechos,
+    ...(relacion.nota ? { nota: relacion.nota } : {}),
+  }
+}
+
+/** Lo que entró de la Libroteca y con qué proyectos quedó relacionado. */
+export function ingestaLibroteca(db: Db, limite = 60) {
+  asegurarIngesta(db)
+  return (db.prepare('SELECT libro, titulo, tramos, proyectos, por_que, nota, en FROM libroteca_ingesta ORDER BY en DESC LIMIT ?').all(limite) as { libro: string; titulo: string; tramos: number; proyectos: string | null; por_que: string | null; nota: string | null; en: number }[])
+    .map((r) => ({ id: r.libro, titulo: r.titulo, tramos: r.tramos, proyectos: r.proyectos == null ? null : nombresDe(db, r.proyectos), por_que: r.por_que, nota: r.nota }))
 }

@@ -28,6 +28,22 @@ function operadores(s: string): string {
   return out.join('')
 }
 
+/** El texto de un stream del PDF (inflado si viene comprimido), o null si no se puede leer. */
+function textoDeStream(latin: string, m: RegExpExecArray): string | null {
+  const antes = latin.slice(Math.max(0, m.index - 300), m.index)
+  let datos = Buffer.from(m[1], 'latin1')
+  if (/FlateDecode/.test(antes)) {
+    const inflar = (b: Buffer) => {
+      try { return zlib.inflateSync(b) } catch { return zlib.inflateRawSync(b) }
+    }
+    try { datos = inflar(datos) } catch {
+      try { datos = inflar(datos.subarray(0, Math.max(0, datos.length - 1))) } catch { return null }
+    }
+  }
+  return operadores(datos.toString('latin1'))
+}
+const limpiar = (partes: string[]) => partes.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+
 /** El texto que el PDF trae escrito. Vacío si es un escaneo o un formato que no sabemos leer. */
 export function textoDePdf(bin: Buffer): string {
   const latin = bin.toString('latin1')
@@ -35,19 +51,32 @@ export function textoDePdf(bin: Buffer): string {
   const re = /stream\r?\n([\s\S]*?)endstream/g
   let m: RegExpExecArray | null
   while ((m = re.exec(latin))) {
-    const antes = latin.slice(Math.max(0, m.index - 300), m.index)
-    let datos = Buffer.from(m[1], 'latin1')
-    if (/FlateDecode/.test(antes)) {
-      const inflar = (b: Buffer) => {
-        try { return zlib.inflateSync(b) } catch { return zlib.inflateRawSync(b) }
-      }
-      try { datos = inflar(datos) } catch {
-        try { datos = inflar(datos.subarray(0, Math.max(0, datos.length - 1))) } catch { continue }
-      }
-    }
-    partes.push(operadores(datos.toString('latin1')))
+    const t = textoDeStream(latin, m)
+    if (t != null) partes.push(t)
   }
-  return partes.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  return limpiar(partes)
+}
+
+/**
+ * Lo mismo para un libro entero (Fragua #434): cede el event loop cada ~40 ms, así un PDF de 80 MB no traba el
+ * servidor, y corta al juntar «max» caracteres.
+ */
+export async function textoDePdfCediendo(bin: Buffer, max = Number.POSITIVE_INFINITY): Promise<string> {
+  const latin = bin.toString('latin1')
+  const partes: string[] = []
+  const re = /stream\r?\n([\s\S]*?)endstream/g
+  let m: RegExpExecArray | null
+  let largo = 0
+  let desde = Date.now()
+  while ((m = re.exec(latin))) {
+    if (Date.now() - desde > 40) { await new Promise((ok) => setImmediate(ok)); desde = Date.now() }
+    const t = textoDeStream(latin, m)
+    if (t == null) continue
+    partes.push(t)
+    largo += t.length
+    if (largo > max) break
+  }
+  return limpiar(partes)
 }
 
 const titulo = (nombre: string) => nombre.replace(/\.pdf$/i, '')

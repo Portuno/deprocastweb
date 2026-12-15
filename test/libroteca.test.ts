@@ -4,8 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { abrir, fijarAjuste } from '../src/db.ts'
+import { asegurarPorNombre } from '../src/entidades.ts'
+import { buscar } from '../src/corpus.ts'
 import { _probarGoogle, DRIVE_COMPLETO, driveCompleto, estadoGoogle, permisosQueFaltan, urlDeConexion, volverDeGoogle, YOUTUBE } from '../src/google/oauth.ts'
-import { _probarEsperaLibroteca, _probarRedLibroteca, anioDeObra, conseguirLibro, coincide, conseguirLibros, cruzar, cruzarLibroteca, librosDeFilas, nombreCorrecto, verificarPdf } from '../src/libroteca.ts'
+import { _probarDriveLibroteca, _probarEsperaLibroteca, _probarModeloLibroteca, _probarRedLibroteca, anioDeObra, ingerirLibroteca, ingestaLibroteca, partirEnTramos, conseguirLibro, coincide, conseguirLibros, cruzar, cruzarLibroteca, librosDeFilas, nombreCorrecto, verificarPdf } from '../src/libroteca.ts'
 
 const json = (x: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json', ...headers } })
 
@@ -238,6 +240,56 @@ describe('Libroteca: conseguir lo que falta, solo de fuentes legítimas (Fragua 
     assert.ok(!otra.tanda.some((t) => t.id === 'L002' || t.id === 'L003'))
     assert.equal(otra.sin_repetir, 3) // L002 subido, L003 y L004 sin edición legítima
     assert.equal(subidas.length, 1, 'lo recién subido no se sube dos veces')
+  })
+
+  it('lo que está en la carpeta entra al corpus como investigación, en tramos, sin repetir, y se relaciona con sus proyectos (Fragua #434)', async () => {
+    const calma = asegurarPorNombre(db, 'Tratado de la calma', 'proyecto')
+    asegurarPorNombre(db, 'Otra cosa', 'proyecto')
+    const bajados: string[] = []
+    _probarDriveLibroteca(async (_db, id) => {
+      bajados.push(id)
+      if (id === 'f1') return { bin: pdf(Array(15).fill('Las Meditaciones de Marco Aurelio sobre la calma y el deber.').join(' ')), tam: 60_000, mime: 'application/pdf' }
+      if (id === 'f5') return { bin: null, tam: 90 * 1048576, mime: 'application/pdf', motivo: 'pesa 90 MB: entró solo la ficha' }
+      return { bin: pdf('x'), tam: 60_000, mime: 'application/pdf' } // un escaneo: casi sin texto
+    })
+    const preguntas: string[] = []
+    _probarModeloLibroteca(async (_db, _s, usuario) => {
+      preguntas.push(usuario)
+      return { relaciones: [{ libro: 'L001', proyectos: [calma, 99999], por_que: 'la calma como práctica' }, { libro: 'L006', proyectos: [] }] }
+    })
+    const r = await ingerirLibroteca(db, { lote: 3 })
+    assert.equal(r.ingeridos, 3)
+    assert.equal(r.quedan, 1)
+    assert.equal(r.en_carpeta, 4, 'L001, L005 y las dos de L006; lo sin ID o fuera de la lista no')
+    const l001 = r.tanda.find((t) => t.id === 'L001')!
+    assert.ok(l001.tramos >= 2, `el texto en tramos (${l001.tramos})`)
+    assert.deepEqual(l001.proyectos, ['Tratado de la calma'], 'un id que no es proyecto no se usa')
+    assert.match(r.tanda.find((t) => t.id === 'L005')!.nota, /solo la ficha/)
+    const piezas = db.prepare(`SELECT nivel, estado, tipo, json_extract(meta, '$.drive') AS drive FROM corpus WHERE fuente = 'libroteca'`).all() as { nivel: string; estado: string; tipo: string; drive: string }[]
+    assert.ok(piezas.every((p) => p.nivel === 'investigacion' && p.estado === 'disponible'), 'investigación, no su voz, y sin la pipeline del modelo')
+    assert.equal(piezas.filter((p) => p.drive === 'f1').length, l001.tramos + 1, 'la ficha y sus tramos')
+    const enProyecto = db.prepare(`SELECT COUNT(*) AS n FROM corpus_entidades ce JOIN corpus c ON c.id = ce.pieza_id WHERE ce.entidad_id = ? AND c.fuente = 'libroteca'`).get(calma) as { n: number }
+    assert.equal(enProyecto.n, l001.tramos + 1, 'el libro aparece en el espacio del proyecto')
+    assert.ok(buscar(db, 'deber calma Marco Aurelio', 5).some((p) => p.fuente === 'libroteca'))
+    assert.match(preguntas[0], /PROYECTOS:[\s\S]*Tratado de la calma[\s\S]*LIBROS:[\s\S]*L001/)
+
+    const otra = await ingerirLibroteca(db, { lote: 5 })
+    assert.equal(otra.ingeridos, 1)
+    assert.equal(otra.quedan, 0)
+    assert.equal(otra.ya_estaban, 3)
+    const tercera = await ingerirLibroteca(db, { lote: 5 })
+    assert.equal(tercera.tanda.length, 0, 'lo que ya entró no entra dos veces')
+    assert.equal(new Set(bajados).size, bajados.length, 'cada archivo se baja una sola vez')
+    assert.deepEqual(ingestaLibroteca(db).find((x) => x.id === 'L001')?.proyectos, ['Tratado de la calma'])
+  })
+
+  it('los tramos cortan en un párrafo o una oración, no en mitad de una palabra', () => {
+    const texto = Array(100).fill('Una oración con varias palabras para cortar bien.').join(' ')
+    const ts = partirEnTramos(texto, 1000, 50)
+    assert.ok(ts.length >= 4)
+    assert.ok(ts.every((t) => t.endsWith('.')), 'cada tramo termina en una oración')
+    assert.equal(ts.join(' ').replace(/\s+/g, ' '), texto)
+    assert.equal(partirEnTramos(texto, 1000, 2).length, 2, 'con un tope')
   })
 })
 

@@ -725,6 +725,21 @@ export const HERRAMIENTAS: Herramienta[] = [
     resumen: (_, r: any) => (r?.armando ? 'buscando libros para la Libroteca (sigue de fondo)' : `Libroteca: ${r?.subidos ?? 0} subidos de ${r?.tanda?.length ?? 0}${r?.quedan ? `, quedan ${r.quedan}` : ''}`),
   },
   {
+    // Fragua #434: lo que está en la carpeta, al corpus como investigación y relacionado con sus proyectos.
+    nombre: 'ingerir_libroteca', familia: 'accion',
+    descripcion: 'La Libroteca al corpus: los libros que ya están en la carpeta entran como fuente de INVESTIGACIÓN (lo escribió otro, no es su voz), con su ficha y el texto en tramos que después encontrás con buscar_corpus; un escaneo sin texto entra solo con la ficha. No gasta la pipeline del modelo. Al final de cada tanda los relaciona con sus proyectos (0 a 3 por libro, solo si hay una relación concreta) y aparecen en el espacio de cada proyecto. Va por tandas (5 por defecto, hasta 20); «quedan» dice cuántos archivos faltan entrar. No repite lo que ya entró.',
+    parametros: S({
+      planilla: str('Link o id de la planilla de estado (vacío: la de la última vez)'), carpeta: str('Link o id de la carpeta Libroteca (vacío: la de la última vez)'),
+      ids: { type: 'array', items: { type: 'string' }, description: 'Solo estos IDs (L###); vacío: todo lo de la carpeta' }, lote: int('Cuántos archivos en esta tanda (5 por defecto, máx. 20)'),
+      relacionar: bool('false: entrar sin relacionar con los proyectos'),
+    }),
+    ejecutar: async (a, { db, conversacionId }) => {
+      const tanda = (await import('../libroteca.ts')).ingerirLibroteca(db, { planilla: a.planilla, carpeta: a.carpeta, ids: Array.isArray(a.ids) ? a.ids : null, lote: a.lote, relacionar: a.relacionar !== false })
+      return sinTrabarElChat(db, conversacionId, tanda, 'ingesta de la Libroteca', (r) => `Libroteca al corpus: ${r.ingeridos} de ${r.tanda.length}${r.quedan ? ` · quedan ${r.quedan}` : ''}\n${r.tanda.map((t) => `${t.error ? '✕' : '✓'} ${t.id} · ${t.titulo} — ${t.error ?? t.nota}${t.proyectos?.length ? ` → ${t.proyectos.join(', ')}` : ''}`).join('\n')}${r.nota ? `\n${r.nota}` : ''}`)
+    },
+    resumen: (_, r: any) => (r?.armando ? 'ingiriendo la Libroteca (sigue de fondo)' : `Libroteca al corpus: ${r?.ingeridos ?? 0} de ${r?.tanda?.length ?? 0}${r?.quedan ? `, quedan ${r.quedan}` : ''}`),
+  },
+  {
     // Fragua #403: una planilla que ya existe, con una pestaña más (escribir_hoja y agregar_filas también la crean si falta).
     nombre: 'crear_pestana', familia: 'accion',
     descripcion: 'Agrega una pestaña a una planilla de Google Sheets que ya existe (si ya estaba, no pasa nada). Después escribís en ella con escribir_hoja («\'Nombre\'!A1»); escribir o agregar filas en una pestaña que no existe también la crea.',
@@ -3622,7 +3637,7 @@ export const GRUPOS: Record<string, string[]> = {
   clientes: ['ver_encargos', 'crear_encargo', 'puntuar_area', 'guia_de_entrevista', 'armar_asis', 'armar_tobe', 'hoja_de_valor', 'extraccion_cliente', 'plan_extraccion', 'correo_extraccion', 'hoja_citable', 'ver_ficha', 'investigar_ficha', 'preguntar_a_logos', 'ver_posicion_ias', 'pregunta_posicion_ias', 'medir_posicion_ias'],
   programados: ['programar_encargo', 'ver_programados', 'cambiar_programado', 'borrar_programado'],
   correo: ['ver_mails', 'buscar_mails', 'leer_mail', 'borrador_mail', 'marcar_correo_atendido', 'buscar_contacto', 'ordenar_mails', 'regla_de_correo', 'aplicar_reglas_correo'],
-  drive: ['listar_carpeta_drive', 'crear_carpetas_drive', 'copiar_en_drive', 'mover_en_drive', 'exportar_a_notebooklm', 'vincular_notebooklm', 'buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'exportar_misiones', 'crear_pestana', 'cruzar_libroteca', 'conseguir_libros'],
+  drive: ['listar_carpeta_drive', 'crear_carpetas_drive', 'copiar_en_drive', 'mover_en_drive', 'exportar_a_notebooklm', 'vincular_notebooklm', 'buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'exportar_misiones', 'crear_pestana', 'cruzar_libroteca', 'conseguir_libros', 'ingerir_libroteca'],
   web: ['ver_ranking_feed', 'ver_censo_canal', 'aprobar_censo_canal', 'seguir_en_feed', 'ver_feed', 'buscar_web', 'buscar_en', 'explorar', 'usar_alexandria', 'leer_pagina', 'guardar_link', 'importar_youtube', 'ver_youtube', 'buscar_oportunidades', 'ver_oportunidades', 'triar_oportunidades', 'redactar_oportunidad'],
   grafo: ['ver_grafo', 'conectar_conceptos', 'preguntar_al_corpus', 'ver_suenos_noche'],
   mapamundi: ['ver_mapamundi', 'disputar'],
