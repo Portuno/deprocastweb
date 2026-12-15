@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { abrir, fijarAjuste } from '../src/db.ts'
-import { _probarGoogle, DRIVE_COMPLETO, permisosQueFaltan, urlDeConexion } from '../src/google/oauth.ts'
+import { _probarGoogle, DRIVE_COMPLETO, driveCompleto, estadoGoogle, permisosQueFaltan, urlDeConexion, volverDeGoogle, YOUTUBE } from '../src/google/oauth.ts'
 import { _probarRedLibroteca, conseguirLibros, cruzar, cruzarLibroteca, librosDeFilas, verificarPdf } from '../src/libroteca.ts'
 
 const json = (x: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json', ...headers } })
@@ -97,7 +97,7 @@ describe('Libroteca: conseguir lo que falta, solo de fuentes legítimas (Fragua 
     _probarGoogle((async (u: string, init: RequestInit = {}) => {
       const url = String(u)
       const metodo = init.method ?? 'GET'
-      if (url.includes('oauth2.googleapis.com/token')) return json({ access_token: 'a', expires_in: 3600 })
+      if (url.includes('oauth2.googleapis.com/token')) return json({ access_token: 'a', expires_in: 3600, ...(String(init.body).includes('authorization_code') ? { scope: `openid ${DRIVE_COMPLETO}` } : {}) })
       if (url.startsWith(`https://sheets.googleapis.com/v4/spreadsheets/${PLANILLA}?`)) return json({ properties: { title: 'Libroteca' }, sheets: [{ properties: { title: 'Estado', gridProperties: { rowCount: 600, columnCount: 8 } } }] })
       if (url.startsWith(`https://sheets.googleapis.com/v4/spreadsheets/${PLANILLA}/values/`)) return json({ range: 'Estado!A1:H8', values: FILAS })
       if (url.startsWith('https://www.googleapis.com/drive/v3/files?') && decodeURIComponent(url.replace(/\+/g, ' ')).includes(`'${CARPETA}' in parents`)) {
@@ -137,16 +137,21 @@ describe('Libroteca: conseguir lo que falta, solo de fuentes legítimas (Fragua 
     if (env.secreto === undefined) delete process.env.GOOGLE_OAUTH_SECRETO
   })
 
-  it('«Drive completo» se pide solo si él lo eligió, y una vez dado no falta (drive.file no lo cuenta)', () => {
+  it('YouTube y «Drive completo» se piden aparte, solos, y se suman a lo que ya dio (Google no deja pedir YouTube con drive.file)', async () => {
     fijarAjuste(db, 'google_alcances', 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file')
-    assert.ok(!permisosQueFaltan(db).includes(DRIVE_COMPLETO))
-    assert.ok(!new URL(urlDeConexion(db, 'https://x')).searchParams.get('scope')!.split(' ').includes(DRIVE_COMPLETO))
-    fijarAjuste(db, 'google_drive_completo', '1')
-    assert.ok(permisosQueFaltan(db).includes(DRIVE_COMPLETO))
-    assert.ok(new URL(urlDeConexion(db, 'https://x')).searchParams.get('scope')!.split(' ').includes(DRIVE_COMPLETO))
-    fijarAjuste(db, 'google_alcances', `https://www.googleapis.com/auth/drive.file ${DRIVE_COMPLETO}`)
-    assert.ok(!permisosQueFaltan(db).includes(DRIVE_COMPLETO))
-    fijarAjuste(db, 'google_drive_completo', '')
+    const pide = (aparte?: 'drive' | 'youtube') => new URL(urlDeConexion(db, 'https://x', Date.now(), aparte)).searchParams
+    const base = pide().get('scope')!.split(' ')
+    assert.ok(base.includes('https://www.googleapis.com/auth/drive.file'))
+    assert.ok(!base.includes(YOUTUBE) && !base.includes(DRIVE_COMPLETO))
+    assert.ok(!permisosQueFaltan(db).includes(DRIVE_COMPLETO), 'Drive completo es opcional: nunca falta')
+    assert.ok(permisosQueFaltan(db).includes(YOUTUBE))
+    assert.ok(!estadoGoogle(db).faltan.includes('youtube.readonly'), 'YouTube no pide volver a conectar todo: tiene su botón')
+    const q = pide('drive')
+    assert.deepEqual(q.get('scope')!.split(' '), ['openid', 'email', DRIVE_COMPLETO])
+    assert.equal(q.get('include_granted_scopes'), 'true')
+    await volverDeGoogle(db, { code: 'c', state: q.get('state') })
+    assert.ok(driveCompleto(db))
+    assert.match(String(estadoGoogle(db).alcances.join(' ')), /drive\.file/, 'lo que ya tenía queda')
   })
 
   it('el cruce lee la planilla y la carpeta de Drive y las recuerda', async () => {

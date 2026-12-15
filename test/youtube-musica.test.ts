@@ -80,11 +80,11 @@ test('Fragua #336: traer_musica_youtube trae listas y «me gusta» de la cuenta;
   const traer = HERRAMIENTAS.find((h) => h.nombre === 'traer_musica_youtube')!
   const sin = await traer.ejecutar({}, { db } as any) as any
   assert.equal(sin.sin_permiso, true)
-  assert.match(sin.aviso, /volver a conectar Google/)
+  assert.match(sin.aviso, /botón «YouTube»/)
 
   fijarAjuste(db, 'google_refresh', 'x')
-  const { ALCANCES } = await import('../src/google/oauth.ts')
-  fijarAjuste(db, 'google_alcances', ALCANCES.map((a) => a.replace('https://www.googleapis.com/auth/', '')).join(' '))
+  const { ALCANCES, YOUTUBE } = await import('../src/google/oauth.ts')
+  fijarAjuste(db, 'google_alcances', [...ALCANCES, YOUTUBE].map((a) => a.replace('https://www.googleapis.com/auth/', '')).join(' '))
   _probarYoutubeMusica(async (_db, url) => {
     if (url.includes('/playlists?')) return { items: [{ id: 'PL1', snippet: { title: 'Para entrenar' } }] } as any
     if (url.includes('/playlistItems?')) return url.includes('pageToken') ? { items: [{ snippet: { title: 'Deleted video' } }] } as any : { items: [{ snippet: { title: 'Nocturno', videoOwnerChannelTitle: 'Trío Tres - Topic' } }], nextPageToken: 'p2' } as any

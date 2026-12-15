@@ -110,7 +110,7 @@ function pintarGooglePerfil(g) {
     cuerpo = `<p class="chico">Conectado como <b>${esc(g.email || 'tu cuenta')}</b>${g.desde ? ` desde el ${new Date(g.desde).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })}` : ''}.</p>
       ${g.faltan?.length ? `<p class="aviso chico">Deprocast necesita permisos nuevos (${g.faltan.map(esc).join(', ')}): tocá «Volver a conectar» y aceptá todo.</p>` : ''}
       <p class="tenue chico">Correo: ${m.correos.toLocaleString('es-AR')} guardados · ${m.noLeidos} sin leer · ${m.suyos} tuyos en el corpus · última pasada ${m.sincronizado ? new Date(m.sincronizado).toTimeString().slice(0, 5) : 'todavía no'}.</p>
-      <div class="fila"><button class="btn btn-chico" id="g-sinc">Traer lo nuevo</button>${g.faltan?.length ? '<a class="btn btn-chico btn-primario" href="/google/conectar">Volver a conectar</a>' : ''}<button class="btn btn-chico btn-peligro" id="g-desc">Desconectar</button></div>
+      <div class="fila"><button class="btn btn-chico" id="g-sinc">Traer lo nuevo</button>${g.faltan?.length ? '<a class="btn btn-chico btn-primario" href="/google/conectar">Volver a conectar</a>' : ''}${g.youtube ? '' : '<a class="btn btn-chico" href="/google/conectar?youtube=1" title="Tus listas y «me gusta» de YouTube Music, solo lectura">YouTube</a>'}<button class="btn btn-chico btn-peligro" id="g-desc">Desconectar</button></div>
       <div id="perfil-google-mas"></div>
       <div id="perfil-drive"></div>`
   }
@@ -213,7 +213,7 @@ async function pintarDrivePerfil() {
     ${d.corpus.length ? `<div class="perfil-carpetas">${d.corpus.map((c) => `<span class="chip">${esc(c.nombre)} <button class="btn-x" data-drv-sacar="${esc(c.id)}" title="Sacar del corpus (lo que ya entró queda)">✕</button></span>`).join('')}</div>` : ''}
     <form id="drv-buscar" class="fila"><input name="q" placeholder="Buscar una carpeta de tu Drive…" autocomplete="off"><button class="btn btn-chico">Buscar</button></form>
     <div id="drv-resultados" class="perfil-carpetas"></div>
-    <div class="fila"><button class="btn btn-chico" id="drv-sinc">Sincronizar ahora</button>${d.completo ? '<span class="chip" title="Puede mover lo tuyo y subir a tus carpetas">Drive completo</span>' : '<a class="btn btn-chico" href="/google/conectar?drive=completo" title="Para mover lo tuyo y subir a tus carpetas (la Libroteca). Pide volver a conectar Google.">Drive completo</a>'}</div>
+    <div class="fila"><button class="btn btn-chico" id="drv-sinc">Sincronizar ahora</button>${d.completo ? '<span class="chip" title="Puede mover lo tuyo y subir a tus carpetas">Drive completo</span>' : '<a class="btn btn-chico" href="/google/conectar?drive=completo" title="Para mover lo tuyo y subir a tus carpetas (la Libroteca)">Drive completo</a>'}</div>
   </div>`
   const ajustar = async (cambio) => { try { await api('/drive/ajustes', cambio); toast('Guardado', 'suave') } catch (e) { error(e) } }
   $('#drv-medios').onchange = (e) => ajustar({ medios: e.target.checked })

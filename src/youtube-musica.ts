@@ -81,7 +81,7 @@ export function asegurarFuenteYoutubeMusica(db: Db) {
  */
 export async function traerDeLaCuenta(db: Db, ahora = Date.now()): Promise<{ listas: number; temas: number; meGusta: number; nuevas: number; cambiadas: number } | { sin_permiso: true; aviso: string }> {
   const { permisosQueFaltan, googleConectado } = await import('./google/oauth.ts')
-  const sinPermiso = { sin_permiso: true as const, aviso: 'Para leer tu YouTube hace falta volver a conectar Google (en Ajustes → Google) y aceptar el permiso de solo lectura de YouTube. El historial completo no sale por ahí: pedilo en Google Takeout («YouTube y YouTube Music») y subí el .zip en Cargas.' }
+  const sinPermiso = { sin_permiso: true as const, aviso: 'Para leer tu YouTube hace falta darle el permiso de solo lectura: Perfil → Google → botón «YouTube». El historial completo no sale por ahí: pedilo en Google Takeout («YouTube y YouTube Music») y subí el .zip en Cargas.' }
   if (!googleConectado(db) || permisosQueFaltan(db).includes(ALCANCE_YOUTUBE)) return sinPermiso
   asegurarFuenteYoutubeMusica(db)
   let listas: any[]

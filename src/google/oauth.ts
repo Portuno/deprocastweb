@@ -23,20 +23,25 @@ export const ALCANCES = [
   'https://www.googleapis.com/auth/calendar',
   'https://www.googleapis.com/auth/contacts.readonly',
   'https://www.googleapis.com/auth/tasks',
-  // Sus listas y sus «me gusta» de YouTube Music, solo lectura (Fragua #336).
-  'https://www.googleapis.com/auth/youtube.readonly',
 ]
+// Sus listas y sus «me gusta» de YouTube Music, solo lectura (Fragua #336). Va APARTE: Google no deja pedirlo junto con
+// drive.file («This request contains scopes that cannot be requested together», 15/12/2026), así que se pide solo, con
+// su botón, y se suma a lo que ya dio.
+export const YOUTUBE = 'https://www.googleapis.com/auth/youtube.readonly'
 /**
  * El permiso completo de Drive (Fragua #417 y #434): solo si él lo pide (Perfil → Google → «Drive completo»). Con
  * drive.file Deprocast escribe nada más en lo que creó; con este puede mover lo suyo y subir a carpetas que creó él (la
- * Libroteca). Se pide al volver a conectar, nunca solo.
+ * Libroteca). También va aparte: se pide solo y se suma a lo que ya dio.
  */
 export const DRIVE_COMPLETO = 'https://www.googleapis.com/auth/drive'
+/** Lo que se pide de a uno (con su botón), sumado a lo que ya dio (include_granted_scopes). */
+export const APARTE = { youtube: YOUTUBE, drive: DRIVE_COMPLETO } as const
+export type Aparte = keyof typeof APARTE
 const tokensDe = (db: Db) => new Set((ajuste(db, 'google_alcances') ?? '').split(/\s+/).filter(Boolean))
+/** ¿Dio ese permiso? Por el token entero («drive» a secas está adentro de «drive.file»), con o sin el prefijo. */
+const tiene = (db: Db, a: string) => { const t = tokensDe(db); return t.has(a) || t.has(a.replace('https://www.googleapis.com/auth/', '')) }
 /** ¿Tiene esta conexión el permiso completo de Drive? */
-export const driveCompleto = (db: Db) => tokensDe(db).has(DRIVE_COMPLETO)
-/** Lo que se pide al conectar: lo de siempre y, si él lo eligió, Drive completo. */
-export const alcancesPedidos = (db: Db) => (ajuste(db, 'google_drive_completo') === '1' ? [...ALCANCES, DRIVE_COMPLETO] : ALCANCES)
+export const driveCompleto = (db: Db) => tiene(db, DRIVE_COMPLETO)
 const AUTORIZAR = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN = 'https://oauth2.googleapis.com/token'
 const REVOCAR = 'https://oauth2.googleapis.com/revoke'
@@ -84,7 +89,9 @@ export function estadoGoogle(db: Db) {
   return {
     configurado: googleConfigurado(db),
     clientePropio: !!ajuste(db, 'google_cliente_id'),
-    faltan: googleConectado(db) ? permisosQueFaltan(db).map((a) => a.replace('https://www.googleapis.com/auth/', '')) : [],
+    // Lo que hace volver a conectar: solo lo de la conexión principal (YouTube y Drive completo tienen su botón).
+    faltan: googleConectado(db) ? permisosQueFaltan(db).filter((a) => a !== YOUTUBE).map((a) => a.replace('https://www.googleapis.com/auth/', '')) : [],
+    youtube: tiene(db, YOUTUBE),
     conectado: googleConectado(db),
     email: ajuste(db, 'google_email'),
     desde: Number(ajuste(db, 'google_desde')) || null,
@@ -105,14 +112,17 @@ export function redireccion(db: Db, origen: string): string {
 }
 
 /** El link para conectar: a Google, que vuelve a <origen>/google/volver con un código de un solo uso. */
-export function urlDeConexion(db: Db, origen: string, ahora = Date.now()): string {
+export function urlDeConexion(db: Db, origen: string, ahora = Date.now(), aparte?: Aparte | null): string {
   const c = cliente(db)
   if (!c) throw new Error('Falta configurar Google: pegá el JSON del cliente en tu perfil.')
   const estado = crypto.randomBytes(24).toString('base64url')
   const redirect = redireccion(db, origen)
-  fijarAjuste(db, 'google_estado', JSON.stringify({ estado, vence: ahora + 10 * 60_000, redirect }))
+  const suma = !!aparte && googleConectado(db)
+  fijarAjuste(db, 'google_estado', JSON.stringify({ estado, vence: ahora + 10 * 60_000, redirect, suma }))
+  // Un permiso aparte, solo (y lo ya dado se conserva); sin conexión todavía, primero la principal.
+  const alcances = suma ? ['openid', 'email', APARTE[aparte!]] : ALCANCES
   const q = new URLSearchParams({
-    client_id: c.id, redirect_uri: redirect, response_type: 'code', scope: alcancesPedidos(db).join(' '),
+    client_id: c.id, redirect_uri: redirect, response_type: 'code', scope: alcances.join(' '),
     access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state: estado,
   })
   return `${AUTORIZAR}?${q}`
@@ -131,20 +141,24 @@ async function pedirToken(campos: Record<string, string>): Promise<any> {
 
 /** La vuelta de Google: valida el estado (un solo uso, 10 min), cambia el código por los tokens y los guarda. */
 export async function volverDeGoogle(db: Db, p: { code?: string | null; state?: string | null; error?: string | null }, ahora = Date.now()) {
-  const guardado = (() => { try { return JSON.parse(ajuste(db, 'google_estado') ?? 'null') } catch { return null } })() as { estado: string; vence: number; redirect: string } | null
+  const guardado = (() => { try { return JSON.parse(ajuste(db, 'google_estado') ?? 'null') } catch { return null } })() as { estado: string; vence: number; redirect: string; suma?: boolean } | null
   fijarAjuste(db, 'google_estado', '')
   if (p.error) throw new Error(p.error === 'access_denied' ? 'No diste el permiso en Google.' : `Google dijo: ${p.error}`)
   if (!guardado || !p.state || p.state !== guardado.estado || guardado.vence < ahora) throw new Error('El pedido de conexión venció o no es este. Probá conectar de nuevo.')
   const c = cliente(db)
   if (!c || !p.code) throw new Error('Falta el código de Google.')
   const t = await pedirToken({ code: p.code, client_id: c.id, client_secret: c.secreto, redirect_uri: guardado.redirect, grant_type: 'authorization_code' })
+  // Al sumar un permiso, si Google no manda otro permiso duradero vale el que ya estaba (cubre lo sumado).
+  if (!t.refresh_token && guardado.suma && ajuste(db, 'google_refresh')) t.refresh_token = ajuste(db, 'google_refresh')
   if (!t.refresh_token) throw new Error('Google no dio un permiso duradero. Sacale el acceso a Deprocast en tu cuenta de Google y volvé a conectar.')
   let email: string | null = null
   try { email = JSON.parse(Buffer.from(String(t.id_token).split('.')[1], 'base64url').toString('utf8')).email ?? null } catch { /* sin id_token */ }
   fijarAjuste(db, 'google_refresh', t.refresh_token)
   fijarAjuste(db, 'google_email', email ?? '')
-  fijarAjuste(db, 'google_alcances', String(t.scope ?? ''))
-  fijarAjuste(db, 'google_desde', String(ahora))
+  // Un permiso aparte se suma a los que ya tenía (Google los conserva; por las dudas, acá también).
+  const previos = guardado.suma ? [...tokensDe(db)] : []
+  fijarAjuste(db, 'google_alcances', [...new Set([...previos, ...String(t.scope ?? '').split(/\s+/).filter(Boolean)])].join(' '))
+  if (!guardado.suma || !ajuste(db, 'google_desde')) fijarAjuste(db, 'google_desde', String(ahora))
   fijarAjuste(db, 'google_error', '')
   accesos.set(db, { token: t.access_token, vence: ahora + (Number(t.expires_in) || 3600) * 1000 })
   return { email }
@@ -239,9 +253,9 @@ export async function llamarGoogleCrudo(db: Db, url: string): Promise<Buffer> {
 
 /** Los permisos que pide Deprocast y que esta conexión todavía no tiene (hay que volver a conectar). */
 export function permisosQueFaltan(db: Db): string[] {
-  const tiene = ajuste(db, 'google_alcances') ?? ''
-  // «drive» a secas está adentro de «drive.file»: ese se mira entero.
-  return alcancesPedidos(db).filter((a) => a === DRIVE_COMPLETO ? !tokensDe(db).has(a) : a.startsWith('https://') && !tiene.includes(a.replace('https://www.googleapis.com/auth/', '')))
+  const dados = ajuste(db, 'google_alcances') ?? ''
+  // Drive completo es opcional: nunca «falta». YouTube se mira entero (no por pedazos).
+  return [...ALCANCES, YOUTUBE].filter((a) => a === YOUTUBE ? !tiene(db, a) : a.startsWith('https://') && !dados.includes(a.replace('https://www.googleapis.com/auth/', '')))
 }
 
 export async function desconectarGoogle(db: Db) {
