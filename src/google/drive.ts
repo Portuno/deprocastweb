@@ -20,7 +20,7 @@ import { comoTexto } from '../chat/adjuntos.ts'
 import { asegurarFuente, piezaPorOrigen, retirarPieza } from '../corpus.ts'
 import { ajuste, fechaLocal, fijarAjuste, resolverRuta, type Db } from '../db.ts'
 import { ingerir } from '../mastropiero.ts'
-import { googleConectado, llamarGoogle, llamarGoogleCrudo } from './oauth.ts'
+import { driveCompleto, googleConectado, llamarGoogle, llamarGoogleCrudo, pedirGoogle } from './oauth.ts'
 import { textoDe as officeATexto, tipoOffice } from './office.ts'
 
 const API = 'https://www.googleapis.com/drive/v3/files'
@@ -29,7 +29,7 @@ const CARPETA = 'application/vnd.google-apps.folder'
 const DOC = 'application/vnd.google-apps.document'
 export const RAIZ = 'Mastropiero'
 
-const puedeEscribir = (db: Db) => (ajuste(db, 'google_alcances') ?? '').includes('drive.file')
+const puedeEscribir = (db: Db) => (ajuste(db, 'google_alcances') ?? '').includes('drive.file') || driveCompleto(db)
 const dirCola = () => path.join(path.dirname(resolverRuta()), 'drive-cola')
 const hora = (ms: number) => new Date(ms).toTimeString().slice(0, 5).replace(':', '.')
 
@@ -340,7 +340,7 @@ export async function moverArchivos(db: Db, archivos: string[], destino: string)
       hechos.push({ archivo: a, nombre, ok: true, link: r.webViewLink ?? null })
     } catch (e) {
       if (sinPermiso(e)) negados++
-      hechos.push({ archivo: a, nombre, ok: false, error: sinPermiso(e) ? 'Google no deja moverlo: no lo creó Deprocast y el permiso actual (drive.file) solo alcanza para lo suyo. Se puede copiar (el original queda), o darle a Deprocast el permiso completo de Drive.' : e instanceof Error ? e.message : String(e) })
+      hechos.push({ archivo: a, nombre, ok: false, error: sinPermiso(e) ? 'Google no deja moverlo: no lo creó Deprocast y el permiso actual (drive.file) solo alcanza para lo suyo. Se puede copiar (el original queda), o darle a Deprocast el permiso completo de Drive (Perfil → Google → «Drive completo»).' : e instanceof Error ? e.message : String(e) })
     }
   }
   return { carpeta: d.ruta ?? `https://drive.google.com/drive/folders/${d.id}`, hechos, sinPermiso: negados }
@@ -348,6 +348,34 @@ export async function moverArchivos(db: Db, archivos: string[], destino: string)
 
 /** El link de una carpeta de su Drive (la crea si falta). */
 export async function linkDeCarpeta(db: Db, ruta: string[]) { const id = await carpeta(db, ruta); return { id, link: `https://drive.google.com/drive/folders/${id}` } }
+
+/**
+ * Sube un archivo a cualquier carpeta por su id (no solo a las de Mastropiero), por partes: sirve para un PDF de cientos
+ * de megas (la subida en un solo pedido llega a 5 MB). En una carpeta que no creó Deprocast hace falta el permiso
+ * completo de Drive: sin él Google dice 403/404 y eso se devuelve claro (Fragua #434).
+ */
+export async function subirACarpeta(db: Db, d: { datos: Buffer; nombre: string; mime: string; carpeta: string; descripcion?: string | null }): Promise<{ id: string; link: string | null }> {
+  if (!puedeEscribir(db)) throw new Error('Para escribir en tu Drive hay que volver a conectar Google (Perfil → Apps conectadas).')
+  const padre = idDeArchivo(d.carpeta)
+  const meta = { name: d.nombre, parents: [padre], ...(d.descripcion ? { description: d.descripcion.slice(0, 20_000) } : {}) }
+  let donde: string | null
+  try {
+    const r = await pedirGoogle(db, `${SUBIR}?uploadType=resumable&fields=id,webViewLink&supportsAllDrives=true`, { method: 'POST', headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': d.mime, 'x-upload-content-length': String(d.datos.length) }, body: JSON.stringify(meta) })
+    donde = r.headers.get('location')
+  } catch (e) {
+    if (sinPermiso(e) && !driveCompleto(db)) {
+      const x = new Error('Google no deja escribir en esa carpeta: no la creó Deprocast. Hace falta el permiso completo de Drive (Perfil → Google → «Drive completo»).') as Error & { status?: number; sinPermiso?: boolean }
+      x.status = (e as { status?: number }).status; x.sinPermiso = true
+      throw x
+    }
+    throw e
+  }
+  if (!donde) throw new Error('Google no dio dónde subir el archivo.')
+  const r = await pedirGoogle(db, donde, { method: 'PUT', headers: { 'content-type': d.mime }, body: new Uint8Array(d.datos) }, 15 * 60_000)
+  const j = await r.json().catch(() => ({})) as { id?: string; webViewLink?: string }
+  if (!j.id) throw new Error('Google no confirmó la subida.')
+  return { id: j.id, link: j.webViewLink ?? null }
+}
 
 /** Un Google Doc en cualquier carpeta de «Mastropiero» (la ruta se crea si falta); si ya hay uno con ese nombre, se reescribe. */
 export async function guardarEnRuta(db: Db, ruta: string[], titulo: string, contenido: string) {
@@ -562,6 +590,7 @@ export function estadoDrive(db: Db) {
   const error = (db.prepare(`SELECT error FROM drive_cola WHERE hecho = 0 AND error IS NOT NULL ORDER BY id DESC LIMIT 1`).get() as { error: string } | undefined)?.error ?? null
   return {
     puedeEscribir: puedeEscribir(db),
+    completo: driveCompleto(db),
     carpeta: raiz ? `https://drive.google.com/drive/folders/${raiz}` : null,
     medios: ajuste(db, 'drive_medios') !== '0',
     conversaciones: ajuste(db, 'drive_conversaciones') !== '0',

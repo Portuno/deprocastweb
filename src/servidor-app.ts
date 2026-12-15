@@ -2620,6 +2620,8 @@ const servidor = http.createServer(async (req, res) => {
     const origen = `${detrasDeProxy() || !local ? 'https' : 'http'}://${host}`
     const pagina = (titulo: string, texto: string) => `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Google · Deprocast</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1012;color:#e6e6e8;font:16px system-ui,sans-serif;padding:24px;box-sizing:border-box}div{max-width:420px}a{color:#c4a062}p{color:#9a9ca4}</style></head><body><div><h1>${titulo}</h1><p>${texto.replace(/[<>&]/g, '')}</p><a href="/">Volver a Deprocast</a></div></body></html>`
     try {
+      // «Drive completo» (Fragua #417 y #434): lo elige él desde el perfil; queda pedido en las próximas conexiones.
+      if (url.pathname === '/google/conectar' && url.searchParams.get('drive') === 'completo') fijarAjuste(db, 'google_drive_completo', '1')
       if (url.pathname === '/google/conectar') return void res.writeHead(303, { location: g.urlDeConexion(db, origen), 'cache-control': 'no-store' }).end()
       await g.volverDeGoogle(db, { code: url.searchParams.get('code'), state: url.searchParams.get('state'), error: url.searchParams.get('error') })
       // La primera pasada por el correo, de fondo (la pantalla no espera).

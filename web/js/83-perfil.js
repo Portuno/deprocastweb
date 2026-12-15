@@ -213,7 +213,7 @@ async function pintarDrivePerfil() {
     ${d.corpus.length ? `<div class="perfil-carpetas">${d.corpus.map((c) => `<span class="chip">${esc(c.nombre)} <button class="btn-x" data-drv-sacar="${esc(c.id)}" title="Sacar del corpus (lo que ya entró queda)">✕</button></span>`).join('')}</div>` : ''}
     <form id="drv-buscar" class="fila"><input name="q" placeholder="Buscar una carpeta de tu Drive…" autocomplete="off"><button class="btn btn-chico">Buscar</button></form>
     <div id="drv-resultados" class="perfil-carpetas"></div>
-    <div class="fila"><button class="btn btn-chico" id="drv-sinc">Sincronizar ahora</button></div>
+    <div class="fila"><button class="btn btn-chico" id="drv-sinc">Sincronizar ahora</button>${d.completo ? '<span class="chip" title="Puede mover lo tuyo y subir a tus carpetas">Drive completo</span>' : '<a class="btn btn-chico" href="/google/conectar?drive=completo" title="Para mover lo tuyo y subir a tus carpetas (la Libroteca). Pide volver a conectar Google.">Drive completo</a>'}</div>
   </div>`
   const ajustar = async (cambio) => { try { await api('/drive/ajustes', cambio); toast('Guardado', 'suave') } catch (e) { error(e) } }
   $('#drv-medios').onchange = (e) => ajustar({ medios: e.target.checked })

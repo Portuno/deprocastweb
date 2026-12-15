@@ -702,6 +702,29 @@ export const HERRAMIENTAS: Herramienta[] = [
     resumen: (_, r) => `creó la planilla «${r?.titulo ?? ''}»${r?.pestanas?.length > 1 ? ` con ${r.pestanas.length} pestañas` : ''}`,
   },
   {
+    // Fragua #435: el Excel de estado de la Libroteca contra la carpeta de Drive.
+    nombre: 'cruzar_libroteca', familia: 'lectura',
+    descripcion: 'La Libroteca: cruza la planilla de estado (ID L###, título, autor, año, eje, status, archivo, link; Google Sheets o Excel) contra la carpeta de Drive de los libros («L### - Título.ext»): cuántos tienen archivo y bien nombrado, cuántos faltan y por eje, qué marca el Excel como subido y no está, qué está y el Excel no marca, duplicados, nombres a corregir y archivos sin ID. La planilla y la carpeta se pasan la primera vez (link o id) y quedan recordadas. Decíselo en un mensaje corto (el «resumen» y lo que no cierra); con exportar, además una planilla con el estado real de cada libro: solo si la pide.',
+    parametros: S({ planilla: str('Link o id de la planilla de estado (vacío: la de la última vez)'), carpeta: str('Link o id de la carpeta Libroteca (vacío: la de la última vez)'), exportar: bool('Además, una planilla con el estado real de cada libro') }),
+    ejecutar: async (a, { db }) => (await import('../libroteca.ts')).cruzarLibroteca(db, { planilla: a.planilla, carpeta: a.carpeta, exportar: !!a.exportar }),
+    resumen: (_, r: any) => `cruzó la Libroteca: ${r?.resumen ?? ''}`,
+  },
+  {
+    // Fragua #434 y #436: conseguir lo que falta, solo de ediciones legítimas.
+    nombre: 'conseguir_libros', familia: 'accion',
+    descripcion: 'La Libroteca: para los libros que faltan en la carpeta (o los IDs que él pida), busca una edición LEGÍTIMA en PDF (Project Gutenberg, OAPEN de acceso abierto, Internet Archive con licencia abierta o anterior a 1930, Google Books de dominio público), la baja, verifica que abre y que es ese libro (no resumen ni muestra) y la sube suelta a la carpeta como «L### - Título.pdf», sin duplicar. Va por tandas (5 por defecto, hasta 20): devuelve por libro ID, título, subido o no, link y el motivo; «quedan» dice cuántos faltan buscar. Lo que no se consigue legítimamente queda no subido y se sigue: NUNCA ofrezcas buscarlo en sitios de descargas ni inventes un link. Subir pide el permiso completo de Drive (Perfil → Google → «Drive completo»); sin él, con subir=false busca y verifica sin subir.',
+    parametros: S({
+      planilla: str('Link o id de la planilla de estado (vacío: la de la última vez)'), carpeta: str('Link o id de la carpeta Libroteca (vacío: la de la última vez)'),
+      ids: { type: 'array', items: { type: 'string' }, description: 'Solo estos IDs (L###); vacío: los que faltan' }, lote: int('Cuántos en esta tanda (5 por defecto, máx. 20)'),
+      reintentar: bool('Volver a buscar los que no se consiguieron en las últimas dos semanas'), subir: bool('false: solo buscar y verificar, sin subir'),
+    }),
+    ejecutar: async (a, { db, conversacionId }) => {
+      const tanda = (await import('../libroteca.ts')).conseguirLibros(db, { planilla: a.planilla, carpeta: a.carpeta, ids: Array.isArray(a.ids) ? a.ids : null, lote: a.lote, reintentar: !!a.reintentar, subir: a.subir !== false })
+      return sinTrabarElChat(db, conversacionId, tanda, 'tanda de la Libroteca', (r) => `Libroteca: ${r.subidos} subidos de ${r.tanda.length}${r.quedan ? ` · quedan ${r.quedan} por buscar` : ''}\n${r.tanda.map((t) => `${t.subido ? '✓' : '✕'} ${t.id} · ${t.titulo}${t.subido ? ` → ${t.link ?? ''}` : ` — ${t.motivo ?? ''}`}`).join('\n')}${r.cortado ? `\n${r.cortado}` : ''}`)
+    },
+    resumen: (_, r: any) => (r?.armando ? 'buscando libros para la Libroteca (sigue de fondo)' : `Libroteca: ${r?.subidos ?? 0} subidos de ${r?.tanda?.length ?? 0}${r?.quedan ? `, quedan ${r.quedan}` : ''}`),
+  },
+  {
     // Fragua #403: una planilla que ya existe, con una pestaña más (escribir_hoja y agregar_filas también la crean si falta).
     nombre: 'crear_pestana', familia: 'accion',
     descripcion: 'Agrega una pestaña a una planilla de Google Sheets que ya existe (si ya estaba, no pasa nada). Después escribís en ella con escribir_hoja («\'Nombre\'!A1»); escribir o agregar filas en una pestaña que no existe también la crea.',
@@ -3599,7 +3622,7 @@ export const GRUPOS: Record<string, string[]> = {
   clientes: ['ver_encargos', 'crear_encargo', 'puntuar_area', 'guia_de_entrevista', 'armar_asis', 'armar_tobe', 'hoja_de_valor', 'extraccion_cliente', 'plan_extraccion', 'correo_extraccion', 'hoja_citable', 'ver_ficha', 'investigar_ficha', 'preguntar_a_logos', 'ver_posicion_ias', 'pregunta_posicion_ias', 'medir_posicion_ias'],
   programados: ['programar_encargo', 'ver_programados', 'cambiar_programado', 'borrar_programado'],
   correo: ['ver_mails', 'buscar_mails', 'leer_mail', 'borrador_mail', 'marcar_correo_atendido', 'buscar_contacto', 'ordenar_mails', 'regla_de_correo', 'aplicar_reglas_correo'],
-  drive: ['listar_carpeta_drive', 'crear_carpetas_drive', 'copiar_en_drive', 'mover_en_drive', 'exportar_a_notebooklm', 'vincular_notebooklm', 'buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'exportar_misiones', 'crear_pestana'],
+  drive: ['listar_carpeta_drive', 'crear_carpetas_drive', 'copiar_en_drive', 'mover_en_drive', 'exportar_a_notebooklm', 'vincular_notebooklm', 'buscar_en_drive', 'leer_de_drive', 'guardar_en_drive', 'borrar_de_drive', 'barrer_documentos_drive', 'leer_hoja', 'escribir_hoja', 'agregar_filas', 'crear_hoja', 'exportar_misiones', 'crear_pestana', 'cruzar_libroteca', 'conseguir_libros'],
   web: ['ver_ranking_feed', 'ver_censo_canal', 'aprobar_censo_canal', 'seguir_en_feed', 'ver_feed', 'buscar_web', 'buscar_en', 'explorar', 'usar_alexandria', 'leer_pagina', 'guardar_link', 'importar_youtube', 'ver_youtube', 'buscar_oportunidades', 'ver_oportunidades', 'triar_oportunidades', 'redactar_oportunidad'],
   grafo: ['ver_grafo', 'conectar_conceptos', 'preguntar_al_corpus', 'ver_suenos_noche'],
   mapamundi: ['ver_mapamundi', 'disputar'],
@@ -3635,7 +3658,7 @@ export function gruposDelMensaje(mensaje: string): string[] {
   if (/cliente|encargo|discovery|as-is|to-be|kpi|transformaci|extracci|citable/.test(t)) g.push('clientes')
   if (/\bcada (lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|d[ií]a|ma[ñn]ana|noche|semana|mes|\d+ horas|hora)|todos los (d[ií]as|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados|domingos)|todas las (ma[ñn]anas|noches)|program[aá]|encargo programado|de lunes a viernes/.test(t)) g.push('programados')
   if (/\bmails?\b|correo|gmail|bandeja|inbox|borrador|me escribi[oó]|contest(ar|[aá]le) a|archiv[aá]|etiquet|le[ií]dos?\b|bolet[ií]n|newsletter|digest/.test(t)) g.push('correo')
-  if (/notebook ?lm|carpetas?|reorganiz|drive|planilla|sheets?\b|hoja de c[aá]lculo|spreadsheet|excel|docs\.google/.test(t)) g.push('drive')
+  if (/notebook ?lm|carpetas?|reorganiz|drive|planilla|sheets?\b|hoja de c[aá]lculo|spreadsheet|excel|docs\.google|libroteca|\blibros?\b.*(pdf|bajar|descarg|sub)/.test(t)) g.push('drive')
   if (/https?:\/\/|internet|busc[aá] en la web|oportunidad|radar|link|youtube|canal|reddit|subreddit|github|repo\b|twitter|tweet|tuit|linkedin|instagram|facebook/.test(t)) g.push('web')
   if (/cuaderno|librer|libro|taller|video|juego|publicaci|post|cuenta|directo|mis redes|difund|\bpdf\b|informe|documento/.test(t)) g.push('crear')
   if (/mapamundi|hex[aá]gono|disputa|grande de la historia|\bzama\b|sagunto/.test(t)) g.push('mapamundi')

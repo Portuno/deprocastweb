@@ -1,0 +1,469 @@
+/**
+ * La Libroteca (Fragua #434, #435 y #436): su lista de libros, una planilla de estado (ID «L###», título, autor, año,
+ * eje, status, archivo, link), contra la carpeta de Drive donde van los archivos, cada uno con nombre «L### - Título.ext».
+ *
+ * cruzarLibroteca: qué tiene archivo y con el nombre correcto, qué marca el Excel como subido y no está, qué está y el
+ * Excel no lo marca, duplicados, nombres a corregir, archivos sin ID y cuántos faltan por eje.
+ *
+ * conseguirLibros: para los que faltan, busca una edición LEGÍTIMA (Project Gutenberg; OAPEN, la biblioteca de libros
+ * en acceso abierto; Internet Archive solo con licencia abierta o edición anterior a 1930; Google Books de dominio
+ * público), baja el PDF, verifica que abre y que es ese libro (no un resumen, una muestra ni otro parecido) y lo sube
+ * suelto a la carpeta como «L### - Título.pdf». Lo que no se consigue así queda «no subido» con el motivo, y se sigue.
+ * No busca en sitios de descargas ni sube nada que no sea el libro.
+ *
+ * La planilla y la carpeta son suyas: se pasan la primera vez y quedan recordadas (ajustes libroteca_planilla y
+ * libroteca_carpeta). En el código no hay ningún id.
+ */
+import { ajuste, fechaLocal, fijarAjuste, type Db } from './db.ts'
+
+export type Libro = { id: string; titulo: string; autor: string; anio: string; eje: string; status: string; archivo: string; link: string; fila: number }
+export type ArchivoLib = { id: string; nombre: string; link: string | null; carpeta: string }
+
+// ─── texto ──────────────────────────────────────────────────────────────
+
+const plano = (s: unknown) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+const VACIAS = new Set(['the', 'and', 'los', 'las', 'del', 'una', 'uno', 'por', 'para', 'con', 'que', 'sus', 'its', 'for', 'with', 'from', 'des', 'les', 'der', 'die', 'das', 'und', 'von', 'della', 'dei'])
+const palabras = (s: unknown) => plano(s).split(' ').filter((w) => w.length >= 3 && !VACIAS.has(w))
+/** La parte de las palabras de «a» que aparecen en «b» (0 a 1). */
+export function cobertura(a: unknown, b: unknown): number {
+  const pa = palabras(a)
+  if (!pa.length) return 0
+  const pb = new Set(palabras(b))
+  return pa.filter((w) => pb.has(w)).length / pa.length
+}
+/** El título sin el subtítulo (lo que va antes de «:», «.» o «(»). */
+const principal = (t: string) => t.split(/\s*[:.(;]\s*/)[0] || t
+/** El apellido del primer autor («García Márquez, Gabriel», «Gabriel García Márquez», «A y B»), plano. */
+export function apellido(autor: string): string {
+  const primero = String(autor ?? '').split(/\s*(?:;|&|\/|\sy\s|\sand\s|\se\s)\s*/i)[0].trim()
+  if (!primero) return ''
+  const base = primero.includes(',') ? primero.split(',')[0] : primero.split(/\s+/).at(-1) ?? ''
+  const p = plano(base)
+  return p.length >= 3 ? p : ''
+}
+const RESUMEN = /\b(summary|summaries|resumen|sinopsis|study guide|sparknotes|cliffsnotes|sample|muestra|preview|extracto|excerpt|analysis of|analisis de|workbook|guia de lectura)\b/
+
+/** ¿Es ese libro? Título (sin subtítulo) casi entero y el apellido del autor, y que no sea un resumen ni una guía. */
+export function coincide(l: { titulo: string; autor: string }, titulo: string, autores: string): boolean {
+  if (RESUMEN.test(plano(titulo)) && !RESUMEN.test(plano(l.titulo))) return false
+  if (cobertura(principal(l.titulo), titulo) < 0.75) return false
+  const ap = apellido(l.autor)
+  return !ap || !plano(autores) || plano(autores).includes(ap)
+}
+
+// ─── la planilla ────────────────────────────────────────────────────────
+
+/** «L7», «L-007», «7» → «L007». */
+export function idDeCelda(x: unknown): string | null {
+  const m = /^\s*L?\s*[-_]?\s*(\d{1,5})\s*$/i.exec(String(x ?? ''))
+  return m ? `L${m[1].padStart(3, '0')}` : null
+}
+/** El ID al principio del nombre de un archivo («L007 - …», «L7_…»), o null. */
+export function idDeNombre(nombre: string): string | null {
+  const m = /^\s*L\s*[-_]?\s*(\d{1,5})(?!\d)/i.exec(nombre)
+  return m ? `L${m[1].padStart(3, '0')}` : null
+}
+const tituloDeNombre = (nombre: string) => nombre.replace(/^\s*L\s*[-_]?\s*\d{1,5}\s*[-–—_.:]*\s*/i, '').replace(/\.[A-Za-z0-9]{2,5}$/, '')
+const FORMA = /^L\d{3,5} - \S.*\.[A-Za-z0-9]{2,5}$/
+/** El nombre que tiene que tener: «L### - Título.ext» (sin los caracteres que Drive o Windows no quieren). */
+export const nombreCorrecto = (l: { id: string; titulo: string }, ext = 'pdf') => `${l.id} - ${l.titulo.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150)}.${ext}`
+const mismoTitulo = (enNombre: string, titulo: string) => {
+  const a = plano(enNombre), b = plano(titulo)
+  if (!a || !b) return false
+  return a === b || (a.length >= 8 && b.includes(a)) || (b.length >= 8 && a.includes(b)) || cobertura(principal(titulo), enNombre) >= 0.8
+}
+
+const COLUMNAS: [keyof Omit<Libro, 'fila'>, RegExp][] = [
+  ['id', /^(id|codigo|cod|n)$/], ['titulo', /^(titulo|title|libro|obra)/], ['autor', /^(autor|autora|autores|author)/],
+  ['anio', /^(ano|anio|year|fecha|edicion)\b/], ['eje', /^(eje|ejes|area|categoria|tema|bloque)/], ['status', /^(status|estado)/],
+  ['archivo', /^(archivo|file|nombre del archivo|pdf)$/], ['link', /(link|url|enlace|drive)/],
+]
+
+/** Los libros de las filas de la planilla: busca la fila de encabezados (ID y Título) en las primeras 15. */
+export function librosDeFilas(valores: unknown[][]): { libros: Libro[]; conEje: boolean } {
+  for (let h = 0; h < Math.min(15, valores.length); h++) {
+    const cab = (valores[h] ?? []).map(plano)
+    const col: Partial<Record<keyof Omit<Libro, 'fila'>, number>> = {}
+    cab.forEach((c, i) => { for (const [k, re] of COLUMNAS) if (col[k] === undefined && re.test(c)) { col[k] = i; break } })
+    if (col.id === undefined || col.titulo === undefined) continue
+    const celda = (f: unknown[], k: keyof typeof col) => (col[k] === undefined ? '' : String(f[col[k]!] ?? '').trim())
+    const libros: Libro[] = []
+    for (let i = h + 1; i < valores.length; i++) {
+      const f = valores[i] ?? []
+      const id = idDeCelda(celda(f, 'id'))
+      if (!id || !celda(f, 'titulo')) continue
+      libros.push({ id, titulo: celda(f, 'titulo'), autor: celda(f, 'autor'), anio: celda(f, 'anio'), eje: celda(f, 'eje'), status: celda(f, 'status'), archivo: celda(f, 'archivo'), link: celda(f, 'link'), fila: i + 1 })
+    }
+    return { libros, conEje: col.eje !== undefined }
+  }
+  throw new Error('No encontré la fila de encabezados (ID, Título…) en la planilla.')
+}
+
+/** ¿El Excel lo da por subido? Por el status («Subido», «OK», «✓», «En Drive») o porque tiene un link de Drive. */
+export function excelDiceSubido(l: Pick<Libro, 'status' | 'link'>): boolean {
+  const s = plano(l.status)
+  if (/\b(no|falta|faltan|pendiente|sin|buscar|por subir)\b/.test(s)) return false
+  return /(subid|en drive|^ok$|^si$|listo|cargad|complet|descargad|disponible)/.test(s) || /[✓✔✅]/.test(l.status) || /drive\.google\.com|docs\.google\.com/.test(l.link)
+}
+
+// ─── el cruce ───────────────────────────────────────────────────────────
+
+export type EstadoReal = 'en la carpeta' | 'nombre a corregir' | 'duplicado' | 'falta'
+export type Cruce = ReturnType<typeof cruzar>
+const MAX_LISTA = 40
+const corto = <T>(xs: T[]) => xs.slice(0, MAX_LISTA)
+
+/** El cruce, puro: cada libro con su estado real y las listas de lo que no cierra. */
+export function cruzar(libros: Libro[], archivos: ArchivoLib[], conEje = true) {
+  const porId = new Map<string, ArchivoLib[]>()
+  const sinId: ArchivoLib[] = []
+  for (const a of archivos) {
+    const id = idDeNombre(a.nombre)
+    if (!id) sinId.push(a)
+    else porId.set(id, [...(porId.get(id) ?? []), a])
+  }
+  const vistos = new Map<string, number>()
+  for (const l of libros) vistos.set(l.id, (vistos.get(l.id) ?? 0) + 1)
+  const filas = libros.map((l) => {
+    const fs = porId.get(l.id) ?? []
+    const bien = fs.filter((f) => FORMA.test(f.nombre) && mismoTitulo(tituloDeNombre(f.nombre), l.titulo))
+    const estado: EstadoReal = !fs.length ? 'falta' : fs.length > 1 ? 'duplicado' : bien.length ? 'en la carpeta' : 'nombre a corregir'
+    return { ...l, estado, excelDice: excelDiceSubido(l), archivos: fs }
+  })
+  const ids = new Set(libros.map((l) => l.id))
+  const faltan = filas.filter((f) => f.estado === 'falta')
+  const porEje: Record<string, number> = {}
+  if (conEje) for (const f of faltan) porEje[f.eje || '(sin eje)'] = (porEje[f.eje || '(sin eje)'] ?? 0) + 1
+  const mini = (f: (typeof filas)[number]) => ({ id: f.id, titulo: f.titulo })
+  const excelYNo = filas.filter((f) => f.excelDice && f.estado === 'falta')
+  const estaYNo = filas.filter((f) => !f.excelDice && f.estado !== 'falta')
+  const duplicados = filas.filter((f) => f.estado === 'duplicado')
+  const corregir = filas.filter((f) => f.estado === 'nombre a corregir')
+  const fuera = [...porId.keys()].filter((id) => !ids.has(id)).sort()
+  const conArchivo = filas.length - faltan.length
+  const bienNombrados = filas.filter((f) => f.estado === 'en la carpeta').length
+  return {
+    total: filas.length,
+    con_archivo: conArchivo,
+    bien_nombrados: bienNombrados,
+    faltan: faltan.length,
+    faltan_por_eje: conEje ? Object.fromEntries(Object.entries(porEje).sort((a, b) => b[1] - a[1])) : null,
+    excel_dice_subido_y_no_esta: { cuantos: excelYNo.length, libros: corto(excelYNo.map(mini)) },
+    esta_y_el_excel_no_lo_marca: { cuantos: estaYNo.length, libros: corto(estaYNo.map(mini)) },
+    duplicados: { cuantos: duplicados.length, libros: corto(duplicados.map((f) => ({ id: f.id, archivos: f.archivos.map((a) => a.nombre) }))) },
+    nombres_a_corregir: { cuantos: corregir.length, libros: corto(corregir.map((f) => ({ id: f.id, tiene: f.archivos[0].nombre, deberia: nombreCorrecto(f, /\.([A-Za-z0-9]{2,5})$/.exec(f.archivos[0].nombre)?.[1]?.toLowerCase() ?? 'pdf') }))) },
+    en_subcarpetas: archivos.filter((a) => a.carpeta && idDeNombre(a.nombre)).length,
+    archivos_sin_id: { cuantos: sinId.length, nombres: corto(sinId.map((a) => a.nombre)) },
+    fuera_del_excel: { cuantos: fuera.length, ids: corto(fuera) },
+    repetidos_en_el_excel: [...vistos].filter(([, n]) => n > 1).map(([id]) => id),
+    resumen: `${filas.length} libros en el Excel · ${conArchivo} con archivo (${bienNombrados} bien nombrados) · faltan ${faltan.length}`
+      + `${excelYNo.length ? ` · ${excelYNo.length} marcados como subidos que no están` : ''}${estaYNo.length ? ` · ${estaYNo.length} están y el Excel no los marca` : ''}`
+      + `${duplicados.length ? ` · ${duplicados.length} duplicados` : ''}${corregir.length ? ` · ${corregir.length} nombres a corregir` : ''}${sinId.length ? ` · ${sinId.length} archivos sin ID` : ''}`,
+    filas,
+  }
+}
+
+// ─── leer la planilla y la carpeta ──────────────────────────────────────
+
+/** La planilla entera (la pestaña que se llame estado/status/libroteca/lista, o la primera). */
+async function leerLista(db: Db, planilla: string) {
+  const { leerHoja } = await import('./google/sheets.ts')
+  const primera = await leerHoja(db, planilla)
+  const pest = primera.pestanas.find((p) => /estado|status|libroteca|lista|libros/.test(plano(p.nombre)))?.nombre ?? primera.pestanas[0]?.nombre ?? 'Hoja 1'
+  const todo = await leerHoja(db, planilla, `'${pest.replace(/'/g, "''")}'!A1:Z5000`)
+  return { titulo: primera.titulo, link: primera.link, pestana: pest, valores: todo.valores }
+}
+
+/** Lo que hay en la carpeta y en sus subcarpetas (dos niveles). */
+async function archivosDeCarpeta(db: Db, carpeta: string): Promise<{ id: string; link: string; archivos: ArchivoLib[] }> {
+  const { idDeArchivo, listarCarpeta } = await import('./google/drive.ts')
+  const id = idDeArchivo(carpeta) // un link o id: nunca una ruta (listarCarpeta crearía la carpeta en Mastropiero)
+  const out: ArchivoLib[] = []
+  const recorrer = async (cual: string, ruta: string, prof: number) => {
+    const r = await listarCarpeta(db, cual, 5000)
+    for (const f of r.archivos) {
+      if (f.tipo === 'carpeta') { if (prof < 2) await recorrer(f.id, ruta ? `${ruta}/${f.nombre}` : f.nombre, prof + 1) }
+      else out.push({ id: f.id, nombre: f.nombre, link: f.link, carpeta: ruta })
+    }
+  }
+  await recorrer(id, '', 0)
+  return { id, link: `https://drive.google.com/drive/folders/${id}`, archivos: out }
+}
+
+function cualPlanillaYCarpeta(db: Db, o: { planilla?: string | null; carpeta?: string | null }) {
+  const planilla = o.planilla?.trim() || ajuste(db, 'libroteca_planilla') || ''
+  const carpeta = o.carpeta?.trim() || ajuste(db, 'libroteca_carpeta') || ''
+  if (!planilla) throw new Error('Falta la planilla de estado de la Libroteca (link o id). Después queda recordada.')
+  if (!carpeta) throw new Error('Falta la carpeta de la Libroteca en Drive (link o id). Después queda recordada.')
+  return { planilla, carpeta }
+}
+function recordar(db: Db, planilla: string, carpeta: string) {
+  fijarAjuste(db, 'libroteca_planilla', planilla)
+  fijarAjuste(db, 'libroteca_carpeta', carpeta)
+}
+
+async function cruceCompleto(db: Db, o: { planilla?: string | null; carpeta?: string | null }) {
+  const { planilla, carpeta } = cualPlanillaYCarpeta(db, o)
+  const [lista, dir] = await Promise.all([leerLista(db, planilla), archivosDeCarpeta(db, carpeta)])
+  const { libros, conEje } = librosDeFilas(lista.valores)
+  recordar(db, planilla, carpeta)
+  return { lista, dir, cruce: cruzar(libros, dir.archivos, conEje), conEje }
+}
+
+/**
+ * El corte (Fragua #435): el Excel contra la carpeta. Con exportar, además una planilla nueva con el estado real de
+ * cada libro (y una pestaña con los archivos sin ID).
+ */
+export async function cruzarLibroteca(db: Db, o: { planilla?: string | null; carpeta?: string | null; exportar?: boolean } = {}) {
+  const { lista, dir, cruce, conEje } = await cruceCompleto(db, o)
+  const { filas, ...resto } = cruce
+  let planilla: { link: string; titulo: string } | null = null
+  if (o.exportar) {
+    const { crearHoja } = await import('./google/sheets.ts')
+    const cab = ['ID', 'Título', 'Autor', 'Año', 'Eje', 'Estado real', 'El Excel dice', 'Archivo en la carpeta', 'Link']
+    const estado = filas.map((f) => [f.id, f.titulo, f.autor, f.anio, f.eje, f.estado, f.status || (f.excelDice ? 'subido' : ''), f.archivos.map((a) => (a.carpeta ? `${a.carpeta}/` : '') + a.nombre).join(' | '), f.archivos[0]?.link ?? ''])
+    const sinId = dir.archivos.filter((a) => !idDeNombre(a.nombre)).map((a) => [a.nombre, a.carpeta, a.link ?? ''])
+    const h = await crearHoja(db, `Libroteca · estado real · ${fechaLocal()}`, [], [
+      { nombre: 'Estado real', filas: [cab, ...estado] },
+      ...(sinId.length ? [{ nombre: 'Archivos sin ID', filas: [['Archivo', 'Subcarpeta', 'Link'], ...sinId] }] : []),
+    ])
+    planilla = { link: h.link, titulo: h.titulo }
+  }
+  return {
+    planilla_de_estado: { titulo: lista.titulo, pestana: lista.pestana, link: lista.link },
+    carpeta: { link: dir.link, archivos: dir.archivos.length },
+    ...resto,
+    ...(conEje ? {} : { nota: 'La planilla no tiene columna de eje: no hay corte por eje.' }),
+    ...(planilla ? { exportado: planilla } : {}),
+  }
+}
+
+// ─── conseguir un libro ─────────────────────────────────────────────────
+
+let red: typeof fetch = (...a) => fetch(...a)
+/** Para las pruebas: internet de mentira. */
+export function _probarRedLibroteca(f: typeof fetch) { red = f }
+const UA = { 'user-agent': 'Deprocast-Libroteca/1.0 (busca ediciones de dominio publico y acceso abierto)' }
+async function pedirJson(url: string): Promise<any> {
+  const r = await red(url, { headers: { ...UA, accept: 'application/json' }, signal: AbortSignal.timeout(30_000) })
+  if (!r.ok) throw new Error(`${new URL(url).host} respondió ${r.status}`)
+  return r.json()
+}
+
+type Candidato = { fuente: string; titulo: string; url: string; licencia: string; ficha: string }
+type Busqueda = { cand: Candidato[]; otros: string[] }
+
+async function gutenberg(l: Libro): Promise<Busqueda> {
+  const out: Busqueda = { cand: [], otros: [] }
+  const j = await pedirJson(`https://gutendex.com/books/?search=${encodeURIComponent(`${plano(principal(l.titulo))} ${apellido(l.autor)}`.trim())}`)
+  for (const b of j.results ?? []) {
+    if (b.copyright !== false) continue
+    if (!coincide(l, String(b.title ?? ''), (b.authors ?? []).map((a: { name: string }) => a.name).join('; '))) continue
+    const ficha = `https://www.gutenberg.org/ebooks/${b.id}`
+    const pdf = Object.entries(b.formats ?? {}).find(([m]) => m.startsWith('application/pdf'))?.[1] as string | undefined
+    if (pdf) out.cand.push({ fuente: 'Project Gutenberg', titulo: b.title, url: pdf, licencia: 'dominio público (Project Gutenberg)', ficha })
+    else if (Object.keys(b.formats ?? {}).some((m) => m.startsWith('application/epub'))) out.otros.push(`EPUB en Project Gutenberg: ${ficha}`)
+  }
+  return out
+}
+
+async function oapen(l: Libro): Promise<Busqueda> {
+  const out: Busqueda = { cand: [], otros: [] }
+  const j = await pedirJson(`https://library.oapen.org/rest/search?query=${encodeURIComponent(plano(principal(l.titulo)))}&expand=metadata,bitstreams`)
+  for (const it of Array.isArray(j) ? j.slice(0, 10) : []) {
+    const meta = (k: RegExp) => (it.metadata ?? []).filter((m: { key: string }) => k.test(m.key)).map((m: { value: string }) => m.value)
+    const titulo = meta(/^dc\.title$/)[0] ?? it.name ?? ''
+    if (!coincide(l, titulo, meta(/^dc\.contributor\.(author|editor)$/).join('; '))) continue
+    const pdf = (it.bitstreams ?? []).find((b: { mimeType?: string; bundleName?: string }) => b.mimeType === 'application/pdf' && (b.bundleName ?? 'ORIGINAL') === 'ORIGINAL')
+    if (!pdf?.retrieveLink) continue
+    const lic = meta(/license|rights/i)[0]
+    out.cand.push({ fuente: 'OAPEN', titulo, url: `https://library.oapen.org${pdf.retrieveLink}`, licencia: `acceso abierto${lic ? ` (${lic})` : ''}`, ficha: it.handle ? `https://library.oapen.org/handle/${it.handle}` : 'https://library.oapen.org' })
+  }
+  return out
+}
+
+async function internetArchive(l: Libro): Promise<Busqueda> {
+  const out: Busqueda = { cand: [], otros: [] }
+  const ap = apellido(l.autor)
+  const q = `title:(${palabras(principal(l.titulo)).join(' ')}) AND mediatype:texts${ap ? ` AND creator:(${ap})` : ''}`
+  const j = await pedirJson(`https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=year&fl[]=date&fl[]=licenseurl&fl[]=collection&rows=8&output=json`)
+  for (const d of j.response?.docs ?? []) {
+    const colecciones = ([] as string[]).concat(d.collection ?? [])
+    // Los de préstamo (lending, printdisabled) no son libres aunque estén escaneados.
+    if (colecciones.some((c) => /inlibrary|printdisabled|lendinglibrary/i.test(c))) continue
+    const anio = Number(String(d.year ?? d.date ?? '').slice(0, 4)) || 0
+    const lic = String(d.licenseurl ?? '')
+    const legitima = /creativecommons\.org|publicdomain/i.test(lic) ? `licencia abierta (${lic})` : anio && anio < 1930 ? `edición de ${anio}: dominio público` : null
+    if (!legitima) continue
+    if (!coincide(l, String(d.title ?? ''), ([] as string[]).concat(d.creator ?? []).join('; '))) continue
+    const m = await pedirJson(`https://archive.org/metadata/${encodeURIComponent(d.identifier)}`)
+    if (String(m.metadata?.['access-restricted-item'] ?? '') === 'true') continue
+    const pdfs = (m.files ?? []).filter((f: { name: string }) => /\.pdf$/i.test(f.name))
+    const f = pdfs.find((x: { format?: string }) => x.format === 'Text PDF') ?? pdfs[0]
+    if (!f) continue
+    out.cand.push({ fuente: 'Internet Archive', titulo: d.title, url: `https://archive.org/download/${encodeURIComponent(d.identifier)}/${String(f.name).split('/').map(encodeURIComponent).join('/')}`, licencia: legitima, ficha: `https://archive.org/details/${d.identifier}` })
+  }
+  return out
+}
+
+async function googleBooks(l: Libro): Promise<Busqueda> {
+  const out: Busqueda = { cand: [], otros: [] }
+  const ap = apellido(l.autor)
+  const j = await pedirJson(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`intitle:${plano(principal(l.titulo))}${ap ? ` inauthor:${ap}` : ''}`)}&filter=free-ebooks&maxResults=8`)
+  for (const it of j.items ?? []) {
+    if (!it.accessInfo?.publicDomain) continue
+    const v = it.volumeInfo ?? {}
+    if (!coincide(l, String(v.title ?? ''), (v.authors ?? []).join('; '))) continue
+    const dl = it.accessInfo?.pdf?.downloadLink
+    if (dl) out.cand.push({ fuente: 'Google Books', titulo: v.title, url: dl, licencia: 'dominio público (Google Books)', ficha: v.infoLink ?? dl })
+  }
+  return out
+}
+
+const FUENTES = [gutenberg, oapen, internetArchive, googleBooks]
+// Solo se baja de estas casas (lo que devuelven sus buscadores), nunca de una dirección cualquiera.
+const HOSTS = /(^|\.)(gutenberg\.org|archive\.org|oapen\.org|books\.google\.com|googleusercontent\.com|googleapis\.com)$/i
+const MAX_PDF = 150 * 1024 * 1024
+
+async function bajarPdf(url: string): Promise<Buffer> {
+  const u = new URL(url)
+  if (!/^https?:$/.test(u.protocol) || !HOSTS.test(u.hostname)) throw new Error(`no bajo de ${u.hostname}`)
+  const r = await red(url, { headers: UA, redirect: 'follow', signal: AbortSignal.timeout(10 * 60_000) })
+  if (!r.ok) throw new Error(`la descarga dio ${r.status}`)
+  if (Number(r.headers.get('content-length')) > MAX_PDF) throw new Error('pesa más de 150 MB')
+  if (!r.body) return Buffer.from(await r.arrayBuffer())
+  const partes: Buffer[] = []
+  let n = 0
+  for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) {
+    n += c.length
+    if (n > MAX_PDF) throw new Error('pesa más de 150 MB')
+    partes.push(Buffer.from(c))
+  }
+  return Buffer.concat(partes)
+}
+
+/** Un string de PDF: literal o UTF-16 con marca (þÿ…). */
+function textoPdf(s: string): string {
+  if (!s.startsWith('\xfe\xff')) return s
+  const b = Buffer.from(s.slice(2), 'latin1')
+  return Buffer.from(b.subarray(0, b.length - (b.length % 2))).swap16().toString('utf16le')
+}
+
+/**
+ * ¿Abre y es ese libro? Que sea un PDF entero (empieza con %PDF y termina con %%EOF), que no sea una muestra (menos de
+ * 30 páginas) ni un resumen o guía, y que en su texto (o en su título interno) aparezcan el título o el autor. Un escaneo
+ * sin texto pasa con lo que dijo la ficha de la fuente (y se dice así). Mira solo el principio y el final del archivo:
+ * un PDF de 100 MB no traba el servidor.
+ */
+export async function verificarPdf(bin: Buffer, l: { titulo: string; autor: string }): Promise<{ ok: true; nota: string; paginas: number | null } | { ok: false; motivo: string }> {
+  const inicio = bin.subarray(0, 5).toString('latin1')
+  if (inicio !== '%PDF-') return { ok: false, motivo: /^\s*</.test(bin.subarray(0, 200).toString('latin1')) ? 'en vez del PDF vino una página web' : 'lo que bajó no es un PDF' }
+  if (bin.length < 40_000) return { ok: false, motivo: 'es demasiado chico para ser un libro' }
+  if (!bin.subarray(-4096).toString('latin1').includes('%%EOF')) return { ok: false, motivo: 'el PDF está cortado (no termina)' }
+  const cabeza = bin.subarray(0, 4_000_000).toString('latin1')
+  const cola = bin.length > 4_000_000 ? bin.subarray(-4_000_000).toString('latin1') : ''
+  const cuentas = [...`${cabeza}\n${cola}`.matchAll(/<<[^<>]*\/Type\s*\/Pages\b[^<>]*>>/g)].map((m) => Number(/\/Count\s+(\d+)/.exec(m[0])?.[1] ?? 0)).filter(Boolean)
+  const paginas = cuentas.length ? Math.max(...cuentas) : null
+  if (paginas != null && paginas < 30) return { ok: false, motivo: `tiene ${paginas} páginas: parece una muestra o un resumen` }
+  const tituloInterno = textoPdf(/\/Title\s*\(((?:\\.|[^\\)])*)\)/.exec(`${cabeza}\n${cola}`)?.[1] ?? '')
+  const { textoDePdf } = await import('./cargas/pdf.ts')
+  await new Promise((ok) => setImmediate(ok))
+  const texto = textoDePdf(bin.subarray(0, 1_500_000))
+  if (RESUMEN.test(plano(`${tituloInterno} ${texto.slice(0, 300)}`)) && !RESUMEN.test(plano(l.titulo))) return { ok: false, motivo: 'parece un resumen o una guía de estudio, no el libro' }
+  const ap = apellido(l.autor)
+  const bolsa = plano(`${tituloInterno} ${texto.slice(0, 200_000)}`)
+  if (texto.length < 500 && !tituloInterno) return { ok: true, nota: 'escaneo sin texto: verificado por la ficha de la fuente', paginas }
+  const porTitulo = cobertura(principal(l.titulo), bolsa) >= 0.6
+  const porAutor = !!ap && bolsa.includes(ap)
+  if (!porTitulo && !porAutor) return { ok: false, motivo: 'en el texto no aparecen ni el título ni el autor: no parece ese libro' }
+  return { ok: true, nota: porTitulo && porAutor ? 'título y autor en el texto' : porTitulo ? 'el título en el texto' : 'el autor en el texto', paginas }
+}
+
+function asegurarIntentos(db: Db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS libroteca_intentos (libro TEXT PRIMARY KEY, titulo TEXT, estado TEXT NOT NULL, fuente TEXT, link TEXT, motivo TEXT, en INTEGER NOT NULL)`)
+}
+function anotar(db: Db, l: Libro, estado: 'subido' | 'no subido' | 'encontrado', x: { fuente?: string | null; link?: string | null; motivo?: string | null }, ahora: number) {
+  db.prepare('INSERT OR REPLACE INTO libroteca_intentos (libro, titulo, estado, fuente, link, motivo, en) VALUES (?, ?, ?, ?, ?, ?, ?)').run(l.id, l.titulo, estado, x.fuente ?? null, x.link ?? null, x.motivo ?? null, ahora)
+}
+
+export type Resultado = { id: string; titulo: string; subido: boolean; link?: string | null; fuente?: string; licencia?: string; ficha?: string; nota?: string; motivo?: string; alternativas?: string[] }
+
+/** Un libro: busca en las fuentes legítimas, baja, verifica y (si subir) lo sube a la carpeta. */
+export async function conseguirLibro(db: Db, l: Libro, carpeta: string, o: { subir?: boolean; ahora?: number } = {}): Promise<Resultado> {
+  const ahora = o.ahora ?? Date.now()
+  const cand: Candidato[] = []
+  const otros: string[] = []
+  const motivos: string[] = []
+  for (const buscar of FUENTES) {
+    try { const r = await buscar(l); cand.push(...r.cand); otros.push(...r.otros) } catch (e) { motivos.push(e instanceof Error ? e.message : String(e)) }
+    if (cand.length >= 3) break
+  }
+  for (const c of cand.slice(0, 4)) {
+    try {
+      const bin = await bajarPdf(c.url)
+      const v = await verificarPdf(bin, l)
+      if (!v.ok) { motivos.push(`${c.fuente}: ${v.motivo}`); continue }
+      const base = { id: l.id, titulo: l.titulo, fuente: c.fuente, licencia: c.licencia, ficha: c.ficha, nota: `${v.nota}${v.paginas ? ` · ${v.paginas} páginas` : ''}` }
+      if (o.subir === false) { anotar(db, l, 'encontrado', { fuente: c.fuente, link: c.ficha }, ahora); return { ...base, subido: false, motivo: 'encontrado y verificado; no se subió (solo buscar)' } }
+      const { subirACarpeta } = await import('./google/drive.ts')
+      const r = await subirACarpeta(db, { datos: bin, nombre: nombreCorrecto(l), mime: 'application/pdf', carpeta, descripcion: `${l.titulo}${l.autor ? ` — ${l.autor}` : ''}${l.anio ? ` (${l.anio})` : ''}\nFuente: ${c.fuente} · ${c.licencia}\n${c.ficha}` })
+      anotar(db, l, 'subido', { fuente: c.fuente, link: r.link }, ahora)
+      return { ...base, subido: true, link: r.link }
+    } catch (e) {
+      if ((e as { sinPermiso?: boolean }).sinPermiso) throw e
+      motivos.push(`${c.fuente}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  const motivo = cand.length ? `ninguna edición pasó la verificación (${motivos.join(' · ')})` : `no hay edición legítima en PDF en Project Gutenberg, OAPEN, Internet Archive (abierta o anterior a 1930) ni Google Books (dominio público)${motivos.length ? ` · ${motivos.join(' · ')}` : ''}`
+  anotar(db, l, 'no subido', { motivo }, ahora)
+  return { id: l.id, titulo: l.titulo, subido: false, motivo, ...(otros.length ? { alternativas: otros.slice(0, 3) } : {}) }
+}
+
+const DIAS_SIN_REPETIR = 14
+
+/**
+ * Una tanda (Fragua #434 y #436): los que faltan según el cruce (o los IDs que pida), de a uno, hasta «lote». Lo que ya
+ * se buscó sin suerte (o se subió, por si Drive tarda en listarlo) en las últimas dos semanas no se vuelve a buscar salvo
+ * que lo pida (reintentar o por ID). Si
+ * Google no deja escribir en la carpeta, se corta ahí y se dice qué permiso falta.
+ */
+export async function conseguirLibros(db: Db, o: { planilla?: string | null; carpeta?: string | null; ids?: string[] | null; lote?: number | null; reintentar?: boolean; subir?: boolean } = {}, ahora = Date.now()) {
+  const subir = o.subir !== false
+  if (subir) {
+    const { driveCompleto } = await import('./google/oauth.ts')
+    if (!driveCompleto(db)) throw new Error('Para subir a la Libroteca hace falta el permiso completo de Drive: la carpeta la creaste vos y con el permiso actual Deprocast solo escribe en lo suyo. Perfil → Google → «Drive completo» (vuelve a conectar). Mientras tanto puedo buscar y verificar sin subir.')
+  }
+  const { cruce, dir } = await cruceCompleto(db, o)
+  asegurarIntentos(db)
+  const pedidos = (o.ids ?? []).map(idDeCelda).filter((x): x is string => !!x)
+  const recientes = new Set((db.prepare(`SELECT libro FROM libroteca_intentos WHERE estado IN ('no subido', 'subido') AND en > ?`).all(ahora - DIAS_SIN_REPETIR * 86_400_000) as { libro: string }[]).map((r) => r.libro))
+  const enCarpeta = new Set(cruce.filas.filter((f) => f.estado !== 'falta').map((f) => f.id))
+  const candidatos = pedidos.length
+    ? cruce.filas.filter((f) => pedidos.includes(f.id))
+    : cruce.filas.filter((f) => f.estado === 'falta' && (o.reintentar || !recientes.has(f.id)))
+  const lote = Math.max(1, Math.min(20, Number(o.lote) || 5))
+  const tanda: Resultado[] = []
+  let corte: string | null = null
+  for (const f of candidatos.slice(0, lote)) {
+    if (enCarpeta.has(f.id)) { tanda.push({ id: f.id, titulo: f.titulo, subido: false, motivo: 'ya estaba en la carpeta', link: f.archivos[0]?.link ?? null }); continue }
+    try { tanda.push(await conseguirLibro(db, f, dir.id, { subir, ahora })) } catch (e) { corte = e instanceof Error ? e.message : String(e); break }
+  }
+  const faltaban = cruce.filas.filter((f) => f.estado === 'falta').length
+  const subidos = tanda.filter((t) => t.subido).length
+  return {
+    tanda,
+    subidos,
+    no_subidos: tanda.filter((t) => !t.subido).length,
+    quedan: pedidos.length ? 0 : Math.max(0, candidatos.length - tanda.length),
+    faltaban,
+    sin_repetir: pedidos.length || o.reintentar ? 0 : cruce.filas.filter((f) => f.estado === 'falta' && recientes.has(f.id)).length,
+    carpeta: dir.link,
+    ...(corte ? { cortado: corte } : {}),
+  }
+}
+
+/** Lo que ya se intentó, para la pantalla o el chat: los subidos y los no subidos con su motivo. */
+export function intentosLibroteca(db: Db, limite = 50) {
+  asegurarIntentos(db)
+  return db.prepare('SELECT libro AS id, titulo, estado, fuente, link, motivo, en FROM libroteca_intentos ORDER BY en DESC LIMIT ?').all(limite)
+}

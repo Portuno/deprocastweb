@@ -26,6 +26,17 @@ export const ALCANCES = [
   // Sus listas y sus «me gusta» de YouTube Music, solo lectura (Fragua #336).
   'https://www.googleapis.com/auth/youtube.readonly',
 ]
+/**
+ * El permiso completo de Drive (Fragua #417 y #434): solo si él lo pide (Perfil → Google → «Drive completo»). Con
+ * drive.file Deprocast escribe nada más en lo que creó; con este puede mover lo suyo y subir a carpetas que creó él (la
+ * Libroteca). Se pide al volver a conectar, nunca solo.
+ */
+export const DRIVE_COMPLETO = 'https://www.googleapis.com/auth/drive'
+const tokensDe = (db: Db) => new Set((ajuste(db, 'google_alcances') ?? '').split(/\s+/).filter(Boolean))
+/** ¿Tiene esta conexión el permiso completo de Drive? */
+export const driveCompleto = (db: Db) => tokensDe(db).has(DRIVE_COMPLETO)
+/** Lo que se pide al conectar: lo de siempre y, si él lo eligió, Drive completo. */
+export const alcancesPedidos = (db: Db) => (ajuste(db, 'google_drive_completo') === '1' ? [...ALCANCES, DRIVE_COMPLETO] : ALCANCES)
 const AUTORIZAR = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN = 'https://oauth2.googleapis.com/token'
 const REVOCAR = 'https://oauth2.googleapis.com/revoke'
@@ -101,7 +112,7 @@ export function urlDeConexion(db: Db, origen: string, ahora = Date.now()): strin
   const redirect = redireccion(db, origen)
   fijarAjuste(db, 'google_estado', JSON.stringify({ estado, vence: ahora + 10 * 60_000, redirect }))
   const q = new URLSearchParams({
-    client_id: c.id, redirect_uri: redirect, response_type: 'code', scope: ALCANCES.join(' '),
+    client_id: c.id, redirect_uri: redirect, response_type: 'code', scope: alcancesPedidos(db).join(' '),
     access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state: estado,
   })
   return `${AUTORIZAR}?${q}`
@@ -195,6 +206,23 @@ export async function llamarGoogle<T = any>(db: Db, url: string, init: RequestIn
 }
 
 /** Lo mismo, pero el cuerpo crudo (un PDF, un audio, un archivo exportado). */
+/** El pedido tal cual (con sus encabezados): para la subida por partes de Drive, que da la dirección en Location. */
+export async function pedirGoogle(db: Db, url: string, init: RequestInit = {}, plazo = 60_000): Promise<Response> {
+  for (let intento = 0; ; intento++) {
+    const token = await accesoGoogle(db, intento > 0)
+    const r = await red(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(plazo) })
+    if (r.status === 401 && intento === 0) continue
+    if (!r.ok) {
+      const texto = await r.text().catch(() => '')
+      const j = (() => { try { return JSON.parse(texto) } catch { return null } })()
+      const e = new Error(`Google ${r.status}: ${j?.error?.message ?? texto.slice(0, 200)}`) as Error & { status?: number }
+      e.status = r.status
+      throw e
+    }
+    return r
+  }
+}
+
 export async function llamarGoogleCrudo(db: Db, url: string): Promise<Buffer> {
   for (let intento = 0; ; intento++) {
     const token = await accesoGoogle(db, intento > 0)
@@ -212,7 +240,8 @@ export async function llamarGoogleCrudo(db: Db, url: string): Promise<Buffer> {
 /** Los permisos que pide Deprocast y que esta conexión todavía no tiene (hay que volver a conectar). */
 export function permisosQueFaltan(db: Db): string[] {
   const tiene = ajuste(db, 'google_alcances') ?? ''
-  return ALCANCES.filter((a) => a.startsWith('https://') && !tiene.includes(a.replace('https://www.googleapis.com/auth/', '')))
+  // «drive» a secas está adentro de «drive.file»: ese se mira entero.
+  return alcancesPedidos(db).filter((a) => a === DRIVE_COMPLETO ? !tokensDe(db).has(a) : a.startsWith('https://') && !tiene.includes(a.replace('https://www.googleapis.com/auth/', '')))
 }
 
 export async function desconectarGoogle(db: Db) {
