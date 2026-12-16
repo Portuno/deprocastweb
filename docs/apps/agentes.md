@@ -4,6 +4,8 @@ Un agente de afuera (un bot, un asistente con herramientas) puede usar una cuent
 
 Lo más limpio es darle **su propia cuenta**: el dueño lo invita desde *Usuarios*, el agente (o quien lo configura) crea la cuenta, y adentro de esa cuenta se crea la app en *Apps conectadas* con los permisos que necesite. Así su base, su memoria y sus agentes quedan separados de los del dueño.
 
+Para los agentes del propio dueño (los personajes de Ludus) hay un atajo: **cuentas de Bot** con alta automática. Ver [Cuentas de Bot](#cuentas-de-bot).
+
 ## La base
 
 - **Cuenta del dueño:** `https://<servidor>`
@@ -19,8 +21,35 @@ Todo pedido lleva `Authorization: Bearer dpc_…`. El token se ve una sola vez a
 | `cargar` | `POST <base>/api/apps/cargar`: documentos y notas al corpus. |
 | `mensaje` | `POST <base>/api/apps/mensaje`: hablarle a Mastropiero. |
 | `memoria` | Por la puerta MCP (`POST <base>/mcp`): `leer_memoria` (hechos, metas, preferencias, sueños y visión del dueño de la cuenta, filtrables por tipo u horizonte) y `ver_personaje` (su ficha: historia, inventario y misiones; «jugador» por defecto). Solo lectura y sin gastar tokens. |
+| `cuentas` | Solo en la cuenta del dueño: `GET/POST <servidor>/api/apps/cuentas`, alta y topes de cuentas de Bot. Ver abajo. |
 
 `leer` y `memoria` abren la misma puerta MCP, cada uno con su lista: una app ve y llama solo las herramientas de sus permisos. Con los dos, ve las dos listas.
+
+## Cuentas de Bot
+
+Con una app **del dueño** que tenga el permiso `cuentas`, un programa (Ludus, por ejemplo) le da a cada agente su propia cuenta, sin invitación ni contraseña:
+
+```http
+POST https://<servidor>/api/apps/cuentas
+Authorization: Bearer dpc_…            (la app del dueño, con «cuentas»)
+{ "ref": "joaquin_galturn", "nombre": "Joaquín", "tope_dia": 200000, "permisos": ["leer", "cargar", "mensaje", "memoria"] }
+```
+
+Vuelve `{cuenta, base, token, permisos, creada}`:
+
+- `base` es `https://<servidor>/u/<id>` y `token` es un `dpc_…` de una app nueva **en la cuenta del Bot**. Con eso el Bot usa todo lo de arriba (`/mcp`, `cargar`, `mensaje`).
+- La `ref` es única: pedirla otra vez no duplica la cuenta, le actualiza el nombre (y el tope, si viene) y **rota el token**: el anterior deja de valer.
+- `permisos` es opcional (por defecto `leer`, `cargar`, `mensaje`, `memoria`; también puede ir `eventos`). Un Bot nunca recibe `cuentas`.
+- El tope es de tokens por día y cuenta todo lo que gasta en NaN (Mastropiero, sus agentes, sus rutinas). Por defecto 200.000. Al llegar, los pedidos al modelo de esa cuenta se cortan hasta el día siguiente.
+
+Además:
+
+- `GET /api/apps/cuentas`: las cuentas de Bot, con `estado`, `tope_dia`, `base`, `prendida` y `gasto: {tokens_hoy, creditos_hoy, creditos_mes}`.
+- `POST /api/apps/cuentas/<id>` con `{ "tope_dia": 90000 }` o `{ "estado": "suspendido" | "activo" }`. Solo cuentas de Bot.
+
+Desde la cuenta del Bot, `GET <base>/api/apps/yo` devuelve también `gasto: {tokens_hoy, tope_dia, restan, creditos_hoy, creditos_mes}`.
+
+Las cuentas de Bot aparecen en *Usuarios* marcadas como Bot: el dueño las suspende, les cambia el tope o las borra igual que a las demás. No entran por `/entrar`.
 
 ## Leer su memoria
 

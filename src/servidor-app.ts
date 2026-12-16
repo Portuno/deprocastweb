@@ -86,7 +86,8 @@ import { deshacerAcciones } from './chat/deshacer.ts'
 import { celda, DOMINIOS } from './geometria72.ts'
 import { crearProyecto, cronica, estadoLiga, ingerir, numeroDeTick, tickEnCurso, tickUnico } from './mastropiero.ts'
 import { motoresDisponibles } from './motores.ts'
-import { cadena, fijarTopeDuro, nanConfigurado, nanTranscribir, tokensHoy, topeAlcanzado, topeDiario, usoDelMes } from './nan.ts'
+import { cadena, fijarTopeDuro, gastoDeLaCuenta, nanConfigurado, nanTranscribir, tokensHoy, topeAlcanzado, topeDiario, usoDelMes } from './nan.ts'
+import { autenticarApp as autenticarAppSync } from './apps.ts'
 import {
   aceptarPropuesta, descartar as descartarQuantomo, descartarLote, gruposProto, leerQuantomo, linaje, listarQuantomos, pedirLote, pedirMejora, quantomosDePieza, resumenQuantomos, sellar, sellarLote,
 } from './quantomos.ts'
@@ -247,7 +248,11 @@ alGuardar(() => { try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)') } catch { /* 
 
 // Usuarios (plan v33, paso 5). En el proceso del dueño, la puerta: las sesiones de los usuarios van a su propio Deprocast.
 // En el Deprocast de un usuario: el tope duro de tokens por día (cuenta todo) y, si el hub se cae, se apaga con él.
-const puerta = enUsuario() || enVercel() ? null : crearPuerta({ datos: process.env.MASTRO_CUENTAS_DIR ?? path.dirname(resolverRuta()), activo: () => fondoActivo, entornoExtra: () => entornoGoogleParaUsuarios() })
+const puerta = enUsuario() || enVercel() ? null : crearPuerta({
+  datos: process.env.MASTRO_CUENTAS_DIR ?? path.dirname(resolverRuta()), activo: () => fondoActivo, entornoExtra: () => entornoGoogleParaUsuarios(),
+  // Las cuentas de Bot: con una app del dueño que tenga el permiso «cuentas».
+  autenticarCuentas: (autorizacion) => { const r = autenticarAppSync(db, autorizacion, 'cuentas'); return r.app ? null : r.motivo === 'sin_permiso' ? 403 : 401 },
+})
 // Recién activado en un relevo, los usuarios ya corren: se adoptan enseguida. En un arranque de cero, después de que el dueño contesta.
 /** El cliente de Google del dueño (el que pegó en su perfil) también les sirve a los usuarios para conectar el suyo. */
 function entornoGoogleParaUsuarios(): Record<string, string> {
@@ -2498,7 +2503,7 @@ async function atenderApp(req: http.IncomingMessage, res: http.ServerResponse, u
   const { app, motivo } = apps.autenticarApp(db, req.headers.authorization, permiso)
   if (!app) return responder(motivo === 'sin_permiso' ? 403 : 401, { error: motivo === 'sin_permiso' ? `Esta app no tiene permiso para ${permiso}` : 'Falta el token o no es válido (Authorization: Bearer dpc_…)' })
   try {
-    if (ruta === 'yo') return req.method === 'GET' ? responder(200, { app: app.nombre, permisos: app.permisos }) : responder(405, { error: 'Usá GET' })
+    if (ruta === 'yo') return req.method === 'GET' ? responder(200, { app: app.nombre, permisos: app.permisos, gasto: gastoDeLaCuenta(db) }) : responder(405, { error: 'Usá GET' })
     // Lo que contestó Mastropiero a un mensaje que quedó «pensando».
     if (ruta === 'mensaje' && req.method === 'GET') {
       // Solo con un «desde» que le dio este servidor a esta app (la última hora): no se lee la charla entera.

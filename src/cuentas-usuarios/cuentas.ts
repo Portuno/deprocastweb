@@ -5,6 +5,10 @@
  *
  * El alta es por invitación: el dueño genera un link de un solo uso y quien lo abre crea su cuenta. El dueño
  * (el primogénito) sigue entrando con su clave de siempre y no figura acá.
+ *
+ * Cuentas de Bot: un agente del dueño (un personaje de Ludus) tiene su propia cuenta, que se da de alta sola desde una
+ * app del dueño con el permiso «cuentas». No tiene email real ni contraseña que se pueda usar: no entra por /entrar,
+ * solo por su app (/u/<id>/… con su token). Se reconoce por su «ref», única.
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -15,10 +19,15 @@ import { DatabaseSync } from 'node:sqlite'
 const scrypt = promisify(crypto.scrypt) as (clave: string, sal: Buffer, largo: number) => Promise<Buffer>
 
 export type Cuentas = DatabaseSync
-export type Usuario = { id: number; email: string; nombre: string; estado: 'activo' | 'suspendido'; creado: number; ultimo: number | null; topeDia: number }
+export type Usuario = { id: number; email: string; nombre: string; estado: 'activo' | 'suspendido'; creado: number; ultimo: number | null; topeDia: number; tipo: 'persona' | 'bot'; ref: string | null }
 
 export const CLAVE_MIN = 10
 export const TOPE_DIA_DEFECTO = 300_000
+/** Un Bot arranca con menos: lo sube el dueño (o su app) si hace falta. */
+export const TOPE_BOT_DEFECTO = 200_000
+export const MAX_BOTS = 50
+export const REF_BOT = /^[a-z0-9][a-z0-9_-]{1,39}$/
+const DOMINIO_BOT = 'bots.deprocast.invalid'
 const DIA = 86_400_000
 const SESION_DIAS = 90
 
@@ -55,6 +64,11 @@ export function abrirCuentas(ruta: string): Cuentas {
       usuario_id INTEGER
     );
   `)
+  // Cuentas de Bot (después del alta por invitación): bases viejas sin las columnas las ganan acá.
+  const cols = (db.prepare(`PRAGMA table_info(usuarios)`).all() as { name: string }[]).map((c) => c.name)
+  if (!cols.includes('tipo')) db.exec(`ALTER TABLE usuarios ADD COLUMN tipo TEXT NOT NULL DEFAULT 'persona'`)
+  if (!cols.includes('ref')) db.exec(`ALTER TABLE usuarios ADD COLUMN ref TEXT`)
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS usuarios_ref ON usuarios(ref) WHERE ref IS NOT NULL`)
   return db
 }
 
@@ -62,8 +76,11 @@ const huella = (s: string) => crypto.createHash('sha256').update(`deprocast:${s}
 const azar = (n = 24) => crypto.randomBytes(n).toString('base64url')
 const EMAIL = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/
 
-type Fila = { id: number; email: string; nombre: string; clave: string; estado: string; tope_dia: number; creado: number; ultimo: number | null }
-const usuarioDe = (f: Fila): Usuario => ({ id: f.id, email: f.email, nombre: f.nombre, estado: f.estado === 'suspendido' ? 'suspendido' : 'activo', creado: f.creado, ultimo: f.ultimo, topeDia: f.tope_dia })
+type Fila = { id: number; email: string; nombre: string; clave: string; estado: string; tope_dia: number; creado: number; ultimo: number | null; tipo?: string; ref?: string | null }
+const usuarioDe = (f: Fila): Usuario => ({
+  id: f.id, email: f.email, nombre: f.nombre, estado: f.estado === 'suspendido' ? 'suspendido' : 'activo', creado: f.creado, ultimo: f.ultimo, topeDia: f.tope_dia,
+  tipo: f.tipo === 'bot' ? 'bot' : 'persona', ref: f.ref ?? null,
+})
 
 // ─── contraseñas ───────────────────────────────────────────────────────
 
@@ -147,7 +164,7 @@ export async function entrar(db: Cuentas, email: string, clave: string): Promise
     await claveCorrecta(clave, await hashDeMentira)
     return null
   }
-  if (!(await claveCorrecta(clave, f.clave)) || f.estado !== 'activo') return null
+  if (!(await claveCorrecta(clave, f.clave)) || f.estado !== 'activo' || f.tipo === 'bot') return null
   return usuarioDe(f)
 }
 
@@ -204,6 +221,36 @@ export async function cambiarClave(db: Cuentas, id: number, actual: string, nuev
   if (nueva.length < CLAVE_MIN) throw new Error(`La contraseña nueva tiene que tener ${CLAVE_MIN} caracteres o más.`)
   db.prepare(`UPDATE usuarios SET clave = ? WHERE id = ?`).run(await hashClave(nueva), id)
   cerrarSesiones(db, id)
+}
+
+// ─── cuentas de Bot ────────────────────────────────────────────────────
+
+/**
+ * La cuenta del Bot de esa ref: la crea si no existe; si existe, le actualiza el nombre y (si viene) el tope.
+ * Nunca toca una cuenta de persona. La contraseña es al azar y no se guarda en ningún lado: no entra por /entrar.
+ */
+export async function altaBot(db: Cuentas, d: { ref: string; nombre: string; topeDia?: number | null }, ahora = Date.now()): Promise<{ usuario: Usuario; creada: boolean }> {
+  const ref = String(d.ref ?? '').trim().toLowerCase()
+  if (!REF_BOT.test(ref)) throw new Error('La ref del Bot va en minúsculas, números, «-» o «_» (2 a 40).')
+  const nombre = String(d.nombre ?? '').trim().slice(0, 80)
+  if (!nombre) throw new Error('Falta el nombre del Bot.')
+  const tope = d.topeDia == null ? null : Math.max(0, Math.round(Number(d.topeDia)) || 0)
+  const ya = db.prepare(`SELECT * FROM usuarios WHERE ref = ?`).get(ref) as Fila | undefined
+  if (ya) {
+    if (ya.tipo !== 'bot') throw new Error('Esa ref no es de un Bot.')
+    db.prepare(`UPDATE usuarios SET nombre = ?, tope_dia = COALESCE(?, tope_dia) WHERE id = ?`).run(nombre, tope, ya.id)
+    return { usuario: usuario(db, ya.id)!, creada: false }
+  }
+  const n = (db.prepare(`SELECT COUNT(*) AS n FROM usuarios WHERE tipo = 'bot'`).get() as { n: number }).n
+  if (n >= MAX_BOTS) throw new Error(`Ya hay ${MAX_BOTS} cuentas de Bot: borrá alguna antes.`)
+  const clave = await hashClave(azar(32))
+  const r = db.prepare(`INSERT INTO usuarios (email, nombre, clave, tope_dia, creado, tipo, ref) VALUES (?, ?, ?, ?, ?, 'bot', ?)`)
+    .run(`${ref}@${DOMINIO_BOT}`, nombre, clave, tope ?? TOPE_BOT_DEFECTO, ahora, ref)
+  return { usuario: usuario(db, Number(r.lastInsertRowid))!, creada: true }
+}
+
+export function listarBots(db: Cuentas): Usuario[] {
+  return (db.prepare(`SELECT * FROM usuarios WHERE tipo = 'bot' ORDER BY id`).all() as Fila[]).map(usuarioDe)
 }
 
 /** Borra la cuenta (y sus sesiones). Su carpeta la borra quien llama, con el proceso ya parado. */

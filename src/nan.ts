@@ -622,6 +622,21 @@ export function topeDiario(db: Db): number {
   return Math.max(0, Number(v ?? 0) || 0)
 }
 
+/**
+ * Lo que gastó esta cuenta, para la app que la usa (GET /api/apps/yo): tokens de hoy contra su tope duro (el de una
+ * cuenta de usuario o de Bot; el dueño no tiene) y créditos de NaN de hoy y del mes.
+ */
+export function gastoDeLaCuenta(db: Db, ahora = Date.now()) {
+  const d = new Date(ahora)
+  const hoy = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const mes = new Date(d.getFullYear(), d.getMonth(), 1).getTime()
+  const c = db.prepare(`SELECT COALESCE(SUM(CASE WHEN en >= ? THEN creditos END), 0) AS hoy, COALESCE(SUM(creditos), 0) AS mes FROM llamadas WHERE motor = 'nan' AND en >= ?`).get(hoy, mes) as { hoy: number; mes: number }
+  const tokens = tokensHoy(db, ahora).total
+  const tope = Math.max(0, Number(process.env.MASTRO_TOPE_DIA) || 0)
+  const r2 = (n: number) => Math.round(Number(n) * 100) / 100
+  return { tokens_hoy: tokens, tope_dia: tope || null, restan: tope ? Math.max(0, tope - tokens) : null, creditos_hoy: r2(c.hoy), creditos_mes: r2(c.mes) }
+}
+
 /** Si lo que corre solo (liga + rutinas) ya gastó su tope de hoy, el motivo; si no, null. */
 export function topeAlcanzado(db: Db, ahora = Date.now()): string | null {
   const tope = topeDiario(db)

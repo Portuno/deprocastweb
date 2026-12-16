@@ -4,6 +4,8 @@
  * - `/u/<id>/…` es la entrada de sus apps, agentes (MCP) y teléfonos: con su token, sin sesión;
  * - `/entrar` (email y contraseña, o la clave del dueño), `/alta` (con invitación), `/salir` y `/cuenta`;
  * - `/usuarios`: el dueño invita, suspende, pone topes y borra.
+ * - `/api/apps/cuentas`: con el token de una app del dueño con el permiso «cuentas», da de alta y topea cuentas de Bot
+ *   (nunca toca las de personas). Cada alta devuelve un token de app nuevo de la cuenta del Bot.
  * Sin cookie de usuario y fuera de esas rutas no hace nada (no abre ni la base de cuentas): el dueño sigue igual.
  */
 import fs from 'node:fs'
@@ -12,8 +14,8 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { autorizado, cookieDeEntrada, detrasDeProxy, enUsuario, leerFormulario } from '../acceso.ts'
 import {
-  abrirCuentas, alta, anularInvitacion, borrarUsuario, cambiarClave, cambiarEstado, CLAVE_MIN, cerrarSesion, crearInvitacion, crearLimitador, crearSesion,
-  entrar, fijarTope, listarInvitaciones, listarUsuarios, sesionDe, usuario, verInvitacion, type Cuentas, type Usuario,
+  abrirCuentas, alta, altaBot, anularInvitacion, borrarUsuario, cambiarClave, cambiarEstado, CLAVE_MIN, cerrarSesion, crearInvitacion, crearLimitador, crearSesion,
+  entrar, fijarTope, listarBots, listarInvitaciones, listarUsuarios, sesionDe, usuario, verInvitacion, type Cuentas, type Usuario,
 } from './cuentas.ts'
 import { crearHub, dirDeUsuario, type Hub } from './procesos.ts'
 
@@ -88,7 +90,16 @@ ${o.error ? `<p class="error">${esc(o.error)}</p>` : ''}${o.ok ? `<p class="ok">
 
 // ─── la puerta ─────────────────────────────────────────────────────────
 
-export type OpcionesPuerta = { datos: string; hub?: Hub; activo?: () => boolean; entornoExtra?: () => Record<string, string> }
+/** Si la autorización es de una app del dueño con el permiso «cuentas»: null si sí; si no, 401 o 403. */
+export type AutenticarCuentas = (autorizacion: string | undefined) => null | 401 | 403
+
+export type OpcionesPuerta = { datos: string; hub?: Hub; activo?: () => boolean; entornoExtra?: () => Record<string, string>; autenticarCuentas?: AutenticarCuentas }
+
+/** Los permisos que puede llevar la app de un Bot (nunca «cuentas»: un Bot no da de alta a otros). */
+export const PERMISOS_BOT = ['leer', 'cargar', 'mensaje', 'memoria', 'eventos'] as const
+const PERMISOS_BOT_DEFECTO = ['leer', 'cargar', 'mensaje', 'memoria']
+/** El nombre de la app que se le crea al Bot: con cada alta se revoca la anterior de ese nombre (el token rota). */
+export const APP_BOT = 'Bot (alta automática)'
 
 export function crearPuerta(o: OpcionesPuerta) {
   let cuentas: Cuentas | null = null
@@ -121,6 +132,7 @@ export function crearPuerta(o: OpcionesPuerta) {
   async function atender(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
     if (enUsuario()) return false
     const p = url.pathname
+    if (p === '/api/apps/cuentas' || p.startsWith('/api/apps/cuentas/')) return await atenderCuentasBot(req, res, url), true
     const token = cookies(req)[COOKIE]
     const esPuerta = p === '/entrar' || p === '/salir' || p === '/alta' || p === '/cuenta' || p.startsWith('/cuenta/') || p === '/usuarios' || p.startsWith('/usuarios/') || p.startsWith('/u/')
     if (!token && !esPuerta) return false
@@ -220,6 +232,81 @@ export function crearPuerta(o: OpcionesPuerta) {
     return true
   }
 
+  /** Lo que gastó hoy (tokens) y los créditos de hoy y del mes, de su propia base, solo lectura. */
+  function gastoDe(id: number): { tokens_hoy: number; creditos_hoy: number; creditos_mes: number } | null {
+    const ruta = path.join(dirDeUsuario(o.datos, id), 'deprocast.db')
+    if (!fs.existsSync(ruta)) return null
+    try {
+      const d = new DatabaseSync(ruta, { readOnly: true })
+      try {
+        const hoy = new Date(); hoy.setHours(0, 0, 0, 0)
+        const mes = new Date(hoy.getFullYear(), hoy.getMonth(), 1).getTime()
+        const f = d.prepare(`SELECT COALESCE(SUM(CASE WHEN en >= ? THEN COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0) END), 0) AS t,
+          COALESCE(SUM(CASE WHEN en >= ? THEN creditos END), 0) AS ch, COALESCE(SUM(creditos), 0) AS cm FROM llamadas WHERE en >= ?`).get(hoy.getTime(), hoy.getTime(), mes) as { t: number; ch: number; cm: number }
+        return { tokens_hoy: Number(f.t), creditos_hoy: Math.round(Number(f.ch) * 100) / 100, creditos_mes: Math.round(Number(f.cm) * 100) / 100 }
+      } finally { d.close() }
+    } catch { return null }
+  }
+
+  /**
+   * Las cuentas de Bot, con el token de una app del dueño con el permiso «cuentas»:
+   * - GET  /api/apps/cuentas: las cuentas de Bot, con su estado, tope y gasto.
+   * - POST /api/apps/cuentas {ref, nombre, tope_dia?, permisos?}: la crea si no existe (o la actualiza), la prende y le
+   *   da un token de app nuevo (revoca el anterior de la alta automática). Devuelve {cuenta, base, token, creada}.
+   * - POST /api/apps/cuentas/<id> {tope_dia?, estado?: activo|suspendido}: topes y suspensión, solo de Bots.
+   */
+  async function atenderCuentasBot(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+    const responder = (codigo: number, cuerpo: unknown) => void res.writeHead(codigo, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify(cuerpo))
+    const no = o.autenticarCuentas ? o.autenticarCuentas(req.headers.authorization) : 401
+    if (no) return responder(no, { error: no === 403 ? 'Esta app no tiene el permiso «cuentas»' : 'Falta el token de una app tuya o no es válido (Authorization: Bearer dpc_…)' })
+    const base = (id: number) => `${origen(req)}/u/${id}`
+    const vista = (u: Usuario) => ({ id: u.id, ref: u.ref, nombre: u.nombre, estado: u.estado, tope_dia: u.topeDia, base: base(u.id), gasto: gastoDe(u.id), prendida: hub.vivos().some((v) => v.id === u.id && v.listo) })
+    let b: Record<string, unknown> = {}
+    if (req.method === 'POST') {
+      try { const c = await leerCuerpo(req); b = c.length ? JSON.parse(c.toString('utf8')) : {} } catch { return responder(400, { error: 'JSON inválido' }) }
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return responder(400, { error: 'Mandá un objeto JSON' })
+    }
+    try {
+      if (url.pathname === '/api/apps/cuentas') {
+        if (req.method === 'GET') return responder(200, { cuentas: listarBots(db()).map(vista) })
+        if (req.method !== 'POST') return responder(405, { error: 'Usá GET o POST' })
+        const pedidos = Array.isArray(b.permisos) ? b.permisos.map(String) : PERMISOS_BOT_DEFECTO
+        const malos = pedidos.filter((x) => !(PERMISOS_BOT as readonly string[]).includes(x))
+        if (malos.length) return responder(400, { error: `Un Bot puede tener: ${PERMISOS_BOT.join(', ')} (no ${malos.join(', ')})` })
+        const { usuario: u, creada } = await altaBot(db(), { ref: String(b.ref ?? ''), nombre: String(b.nombre ?? ''), topeDia: b.tope_dia == null ? null : Number(b.tope_dia) })
+        if (u.estado !== 'activo') return responder(409, { error: 'Esa cuenta de Bot está suspendida: reactivala antes', cuenta: vista(u) })
+        if (!creada && b.tope_dia != null) await hub.reiniciar(u.id) // arranca de nuevo con el tope nuevo
+        else await hub.asegurar(u.id)
+        const token = await tokenDeBot(u.id, pedidos)
+        return responder(creada ? 201 : 200, { cuenta: vista(usuario(db(), u.id)!), base: base(u.id), token, permisos: pedidos, creada })
+      }
+      const m = /^\/api\/apps\/cuentas\/(\d{1,9})$/.exec(url.pathname)
+      const u = m ? usuario(db(), Number(m[1])) : null
+      if (!u || u.tipo !== 'bot') return responder(404, { error: 'No hay una cuenta de Bot con ese id' })
+      if (req.method === 'GET') return responder(200, { cuenta: vista(u) })
+      if (req.method !== 'POST') return responder(405, { error: 'Usá GET o POST' })
+      if (b.estado != null && b.estado !== 'activo' && b.estado !== 'suspendido') return responder(400, { error: 'estado: activo o suspendido' })
+      if (b.tope_dia != null) fijarTope(db(), u.id, Number(b.tope_dia))
+      if (b.estado === 'suspendido' && u.estado === 'activo') { cambiarEstado(db(), u.id, 'suspendido'); await hub.parar(u.id) }
+      else if (b.estado === 'activo' && u.estado !== 'activo') { cambiarEstado(db(), u.id, 'activo'); void hub.asegurar(u.id).catch(() => {}) }
+      else if (b.tope_dia != null && u.estado === 'activo') void hub.reiniciar(u.id).catch(() => {})
+      return responder(200, { cuenta: vista(usuario(db(), u.id)!) })
+    } catch (e) {
+      return responder(400, { error: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
+  /** Un token de app nuevo en la base del Bot (su proceso ya está prendido y la creó), con esos permisos. */
+  async function tokenDeBot(id: number, permisos: string[]): Promise<string> {
+    const { crearApp, listarApps, revocarApp } = await import('../apps.ts')
+    const d = new DatabaseSync(path.join(dirDeUsuario(o.datos, id), 'deprocast.db'))
+    try {
+      d.exec('PRAGMA busy_timeout = 5000')
+      for (const a of listarApps(d)) if (a.nombre === APP_BOT && !a.revocadaEn) revocarApp(d, a.id)
+      return crearApp(d, APP_BOT, permisos).token
+    } finally { d.close() }
+  }
+
   async function borrarTodo(id: number) {
     await hub.parar(id)
     borrarUsuario(db(), id)
@@ -262,7 +349,7 @@ export function crearPuerta(o: OpcionesPuerta) {
         if (m[2] === 'tope') { fijarTope(db(), id, Number(f.tokens)); if (u.estado === 'activo') void hub.reiniciar(id).catch(() => {}) } // arranca de nuevo con el tope nuevo
         if (m[2] === 'reiniciar' && u.estado === 'activo') void hub.reiniciar(id).catch(() => {})
         if (m[2] === 'borrar') {
-          if ((f.confirmar ?? '').trim().toLowerCase() !== u.email.toLowerCase()) return html(res, 400, paginaBorrar(u, 'Escribí el email exacto para confirmar.'))
+          if ((f.confirmar ?? '').trim().toLowerCase() !== confirmacion(u).toLowerCase()) return html(res, 400, paginaBorrar(u, `Escribí ${u.tipo === 'bot' ? 'la ref' : 'el email'} exacto para confirmar.`))
           await borrarTodo(id)
         }
         return ir(res, '/usuarios')
@@ -274,20 +361,21 @@ export function crearPuerta(o: OpcionesPuerta) {
     const vivos = new Map(hub.vivos().map((v) => [v.id, v]))
     const filas = listarUsuarios(db()).map((u) => {
       const g = gastoHoy(u.id)
-      return `<tr><td><b>${esc(u.nombre)}</b><br><span class="tenue">${esc(u.email)}</span></td><td>${u.estado === 'activo' ? (vivos.get(u.id)?.listo ? '● prendido' : vivos.has(u.id) ? '◌ arrancando' : 'activo (apagado)') : 'suspendido'}<br><span class="tenue">entró ${fecha(u.ultimo)}</span></td><td>${g === null ? '—' : miles(g)} / ${u.topeDia ? miles(u.topeDia) : '∞'}</td>
+      return `<tr><td><b>${esc(u.nombre)}</b><br><span class="tenue">${u.tipo === 'bot' ? `Bot · ${esc(u.ref)} (alta automática, sin contraseña)` : esc(u.email)}</span></td><td>${u.estado === 'activo' ? (vivos.get(u.id)?.listo ? '● prendido' : vivos.has(u.id) ? '◌ arrancando' : 'activo (apagado)') : 'suspendido'}<br><span class="tenue">entró ${fecha(u.ultimo)}</span></td><td>${g === null ? '—' : miles(g)} / ${u.topeDia ? miles(u.topeDia) : '∞'}</td>
 <td><div class="fila"><form method="post" action="/usuarios/${u.id}/estado"><button class="sec">${u.estado === 'activo' ? 'Suspender' : 'Reactivar'}</button></form>
 <form method="post" action="/usuarios/${u.id}/tope"><input name="tokens" type="number" min="0" step="10000" value="${u.topeDia}" aria-label="Tope de tokens por día" style="width:120px"><button class="sec">Tope</button></form>
 ${u.estado === 'activo' ? `<form method="post" action="/usuarios/${u.id}/reiniciar"><button class="sec">Reiniciar</button></form>` : ''}<a href="/usuarios/${u.id}/borrar">Borrar…</a></div></td></tr>`
     }).join('')
     const invs = listarInvitaciones(db()).map((i) => `<tr><td>${esc(i.email ?? 'cualquier email')}${i.nota ? `<br><span class="tenue">${esc(i.nota)}</span>` : ''}</td><td>vence ${fecha(i.vence)}</td><td><form method="post" action="/usuarios/invitaciones/${i.id}/anular"><button class="sec">Anular</button></form></td></tr>`).join('')
-    return html(res, 200, pagina('Usuarios', `<h1>Usuarios</h1><p class="tenue">Cada usuario tiene su propio Deprocast (su base, su memoria, sus agentes) en un proceso aparte. Usan tu clave de NaN, con un tope de tokens por día cada uno. <a href="/">← Volver</a></p>${aviso}
+    return html(res, 200, pagina('Usuarios', `<h1>Usuarios</h1><p class="tenue">Cada usuario tiene su propio Deprocast (su base, su memoria, sus agentes) en un proceso aparte. Usan tu clave de NaN, con un tope de tokens por día cada uno. Las cuentas de Bot (tus agentes, como los personajes de Ludus) se dan de alta solas desde una app tuya con el permiso «cuentas». <a href="/">← Volver</a></p>${aviso}
 <h2>Invitar</h2><form method="post" action="/usuarios/invitar"><input type="email" name="email" placeholder="Email (opcional: si lo ponés, solo sirve para ese)"><input name="nota" placeholder="Nota para vos (opcional)"><select name="dias" aria-label="Vence en"><option value="1">Vence en 1 día</option><option value="7" selected>Vence en 7 días</option><option value="30">Vence en 30 días</option></select><button>Generar el link</button></form>
 ${invs ? `<h2>Invitaciones sin usar</h2><div class="tabla"><table>${invs}</table></div>` : ''}
 <h2>Cuentas</h2>${filas ? `<div class="tabla"><table><tr><th>Quién</th><th>Estado</th><th>Tokens hoy / tope</th><th></th></tr>${filas}</table></div>` : '<p class="tenue">Todavía nadie.</p>'}
 <p class="tenue">Prendidos ahora: ${vivos.size}. Cada cuenta activa queda prendida siempre (si se cae, vuelve sola); suspender la apaga y borrar la elimina.</p>`))
   }
 
-  const paginaBorrar = (u: Usuario, error = '') => pagina('Borrar', `<form method="post" action="/usuarios/${u.id}/borrar" class="angosto"><h1>¿Borrar a ${esc(u.nombre)}?</h1><p class="tenue">Se borra su cuenta y su Deprocast entero (base, archivos, agentes). No se puede deshacer.</p>${error ? `<p class="error">${esc(error)}</p>` : ''}<input name="confirmar" placeholder="Escribí ${esc(u.email)}" autocomplete="off" required><button class="mal">Borrar para siempre</button><a href="/usuarios">Cancelar</a></form>`)
+  const confirmacion = (u: Usuario) => (u.tipo === 'bot' ? u.ref ?? u.email : u.email)
+  const paginaBorrar = (u: Usuario, error = '') => pagina('Borrar', `<form method="post" action="/usuarios/${u.id}/borrar" class="angosto"><h1>¿Borrar a ${esc(u.nombre)}?</h1><p class="tenue">Se borra su cuenta y su Deprocast entero (base, archivos, agentes). No se puede deshacer.</p>${error ? `<p class="error">${esc(error)}</p>` : ''}<input name="confirmar" placeholder="Escribí ${esc(confirmacion(u))}" autocomplete="off" required><button class="mal">Borrar para siempre</button><a href="/usuarios">Cancelar</a></form>`)
 
   return { atender, hub, cuentas: db, prenderTodos }
 }

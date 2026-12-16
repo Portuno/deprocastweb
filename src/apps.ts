@@ -6,6 +6,8 @@
  *   Mastropiero sabe del dueño de la cuenta y su ficha: leer_memoria y ver_personaje). Con cargar, mensaje y memoria,
  *   un agente de afuera (un bot que usa su propia cuenta de Deprocast, como un personaje de Ludus) maneja su
  *   información adentro y lee su perfil sin gastar tokens.
+ * - cuentas: solo en el Deprocast del dueño. Da de alta y topea cuentas de Bot (/api/apps/cuentas, en la puerta de
+ *   usuarios): cada Bot del dueño tiene su propia cuenta, con su tope de tokens, y vuelve con un token suyo.
  * - Las rutas de apps (/api/apps/…) van con «Authorization: Bearer <token>», sin la cookie de la pantalla: nada más.
  */
 import crypto from 'node:crypto'
@@ -13,7 +15,7 @@ import { json, type Db } from './db.ts'
 import { asegurarFuente, corregirPieza, insertar, piezaPorOrigen, type Nivel } from './corpus.ts'
 import { buscadorCacheado } from './entidades.ts'
 
-export const PERMISOS = ['suenos', 'eventos', 'leer', 'cargar', 'mensaje', 'memoria'] as const
+export const PERMISOS = ['suenos', 'eventos', 'leer', 'cargar', 'mensaje', 'memoria', 'cuentas'] as const
 export type Permiso = (typeof PERMISOS)[number]
 export type App = { id: number; nombre: string; prefijo: string; permisos: Permiso[]; creadaEn: number; ultimaVez: number | null; usos: number; revocadaEn: number | null }
 
