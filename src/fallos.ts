@@ -67,6 +67,43 @@ export function clasificar(texto: string, estado?: number | null): { codigo: Cod
   return { codigo: 'desconocido', ajeno: false }
 }
 
+/**
+ * Fragua #440: un 403 (o 401) dice qué hacer según quién lo dio, no «revisar la clave» a secas. Se reconoce el
+ * proveedor por el origen, el dónde y el texto; cada uno trae su paso concreto. Un sitio ajeno que no deja leer no es
+ * una credencial nuestra: se dice que pruebe otra vía. Null si no se reconoce (queda la acción genérica).
+ */
+const PERMISOS: { proveedor: string; es: RegExp; accion: (t: string) => string }[] = [
+  {
+    proveedor: 'Google', es: /googleapis|google|drive|sheets|planilla|gmail|calendar|calendario|youtube|docs\.google/i,
+    accion: (t) => /scope|insufficient ?permission|alcance|drive completo|permiso completo de drive|creó deprocast|no la creó/i.test(t)
+      ? 'Falta un permiso de Google: Perfil → Google. YouTube y «Drive completo» tienen su botón (se suman a lo que ya diste); lo demás, «Volver a conectar».'
+      : /has not been used|is disabled|api.*(not enabled|deshabilitad)|accessnotconfigured/i.test(t)
+        ? 'La API de Google de eso está apagada en el proyecto del cliente OAuth: activarla en Google Cloud Console (APIs y servicios) y reintentar.'
+        : /does not have (sufficient )?permission|not shared|no est[aá] compartid|filenotfound|insufficientfilepermissions/i.test(t)
+          ? 'Ese archivo no está compartido con tu cuenta de Google o no lo creó Deprocast: compartilo con tu cuenta o dale «Drive completo» (Perfil → Google).'
+          : 'Google no dejó hacerlo con esta conexión: Perfil → Google → «Volver a conectar»; si es un archivo ajeno, que esté compartido con tu cuenta.',
+  },
+  { proveedor: 'GitHub', es: /github/i, accion: () => 'El token de GitHub (GITHUB_FRAGUA_TOKEN, en las variables del servicio) no alcanza o venció: un token fine-grained con Contents y Pull requests en «Read and write» sobre el repo.' },
+  { proveedor: 'NaN', es: /nan\.builders|\bnan\b/i, accion: () => 'La clave de NaN (NAN_API_KEY) no vale o se quedó sin saldo: revisarla en NaN y en las variables del servicio.' },
+  { proveedor: 'Telegram', es: /telegram/i, accion: () => 'El bot de Telegram no tiene permiso: revisar TELEGRAM_BOT_TOKEN y que el bot siga en el chat (no lo hayan bloqueado o sacado).' },
+  { proveedor: 'Gemini', es: /gemini|generativelanguage/i, accion: () => 'La clave de Gemini (GEMINI_API_KEY) no vale o no tiene esa API habilitada: revisarla en Google AI Studio y en las variables del servicio.' },
+  ...([['Brave', /brave/i, 'BRAVE_API_KEY'], ['Tavily', /tavily/i, 'TAVILY_API_KEY'], ['Firecrawl', /firecrawl|alexandria/i, 'FIRECRAWL_API_KEY'], ['Supadata', /supadata/i, 'SUPADATA_API_KEY'], ['ElevenLabs', /elevenlabs/i, 'la clave de ElevenLabs'], ['Suno', /\bsuno\b/i, 'la clave de Suno']] as const)
+    .map(([proveedor, es, clave]) => ({ proveedor, es: es as RegExp, accion: () => `${proveedor} rechazó la credencial: ${clave} venció, no tiene permiso para eso o se acabó el cupo. Cargarla de nuevo en Afuera → Cuentas o en las variables del servicio.` })),
+  { proveedor: 'Exa', es: /\bexa\b/i, accion: () => 'Exa (sin clave) no dejó: es de su lado. Ya se prueba el siguiente buscador; si sigue, esperar un rato.' },
+  { proveedor: 'Redes', es: /instagram|facebook|threads|linkedin|tiktok|\bx\.com|twitter|mastodon|bluesky/i, accion: () => 'La red rechazó el token de la cuenta: cargalo de nuevo en Afuera → Cuentas (o la cuenta perdió el permiso para eso).' },
+]
+export function accionPorPermiso(texto: string, origen = '', donde: string | null = null): { proveedor: string; accion: string } | null {
+  const todo = `${origen} ${donde ?? ''} ${texto}`
+  for (const p of PERMISOS) if (p.es.test(todo)) return { proveedor: p.proveedor, accion: p.accion(todo) }
+  // Un sitio cualquiera (leer una página, la Libroteca, explorar): no es una credencial de Deprocast.
+  if (/^https?:\/\//i.test(donde ?? '') || /^(explorar|herramienta:leer_|lector|libroteca)/i.test(origen)) {
+    let host = ''
+    try { host = new URL(String(donde)).hostname } catch { /* sin link */ }
+    return { proveedor: host || 'sitio ajeno', accion: `${host || 'El sitio'} no acepta lecturas automáticas (403): no es un error de Deprocast ni de una clave tuya. Probar otra vía (otro lector o buscador) o abrirlo a mano; no reintentar igual.` }
+  }
+  return null
+}
+
 /** Lo que identifica a un fallo para agruparlo: origen + código + dónde (sin números ni query). */
 export function huellaDe(origen: string, codigo: string, donde?: string | null): string {
   const d = String(donde ?? '').replace(/\?.*$/, '').replace(/\d+/g, '#').toLowerCase()
@@ -81,8 +118,10 @@ export function registrarFallo(db: Db, f: Fallo, ahora = Date.now()) {
   const cat = CODIGOS[c.codigo]
   const donde = f.donde ?? null
   const huella = huellaDe(f.origen, c.codigo, donde ?? f.mensaje.slice(0, 120))
+  const permiso = c.codigo === 'sin_permiso' && !f.accion ? accionPorPermiso(`${f.mensaje} ${f.salida ?? ''}`, f.origen, donde) : null
   const completo = {
-    ...f, codigo: c.codigo, ajeno: f.ajeno ?? c.ajeno, donde, huella, accion: f.accion ?? cat.accion, causa: f.causa ?? cat.que,
+    ...f, codigo: c.codigo, ajeno: f.ajeno ?? c.ajeno, donde, huella, accion: f.accion ?? permiso?.accion ?? cat.accion, causa: f.causa ?? (permiso ? `${permiso.proveedor}: ${cat.que}` : cat.que),
+    ...(permiso ? { proveedor: permiso.proveedor } : {}),
     reintentable: f.reintentable ?? cat.reintentable, recuperado: !!f.recuperado,
   }
   try {
@@ -95,7 +134,7 @@ export function registrarFallo(db: Db, f: Fallo, ahora = Date.now()) {
 }
 
 /** El bloque aparte que acompaña a un resultado que falló (la salida útil no se contamina). */
-export const bloqueFallo = (f: ReturnType<typeof registrarFallo>) => ({ codigo: f.codigo, reintentable: f.reintentable, accion: f.accion, ajeno: f.ajeno, huella: f.huella, ...(f.donde ? { donde: f.donde } : {}) })
+export const bloqueFallo = (f: ReturnType<typeof registrarFallo>) => ({ codigo: f.codigo, reintentable: f.reintentable, accion: f.accion, ajeno: f.ajeno, huella: f.huella, ...(f.donde ? { donde: f.donde } : {}), ...('proveedor' in f && f.proveedor ? { proveedor: f.proveedor } : {}) })
 
 /**
  * Una respuesta de otra página que en realidad es un error (un JSON con estadoHttp/status 4xx-5xx, o con «error» y

@@ -590,8 +590,9 @@ const DIAS_SIN_REPETIR = 14
 export async function conseguirLibros(db: Db, o: { planilla?: string | null; carpeta?: string | null; ids?: string[] | null; lote?: number | null; reintentar?: boolean; subir?: boolean } = {}, ahora = Date.now()) {
   const subir = o.subir !== false
   if (subir) {
-    const { driveCompleto } = await import('./google/oauth.ts')
-    if (!driveCompleto(db)) throw new Error('Para subir a la Libroteca hace falta el permiso completo de Drive: la carpeta la creaste vos y con el permiso actual Deprocast solo escribe en lo suyo. Perfil → Google → «Drive completo» (vuelve a conectar). Mientras tanto puedo buscar y verificar sin subir.')
+    const { confirmarDriveCompleto } = await import('./google/oauth.ts')
+    const drive = await confirmarDriveCompleto(db)
+    if (!drive.ok) throw Object.assign(new Error(`Para subir a la Libroteca hace falta el permiso completo de Drive: la carpeta la creaste vos y con el permiso actual Deprocast solo escribe en lo suyo. Perfil → Google → «Drive completo» (se suma a lo que ya diste, sin desconectar nada). Mientras tanto puedo buscar y verificar sin subir (subir: false). (${drive.motivo})`), { sinPermiso: true })
   }
   const { cruce, dir } = await cruceCompleto(db, o)
   asegurarIntentos(db)

@@ -143,8 +143,26 @@ let traerMovil = async (desde: string): Promise<CommitRef[]> => {
 /** En las pruebas: los commits de main y (si se pasan) los del móvil; sin pasarlos, el móvil no trae nada. */
 export function _probarCommits(f: typeof traer, movil: typeof traerMovil = async () => []) { traer = f; traerMovil = movil }
 
+/**
+ * Las que un commit cerró y «Mandar a La Fragua» reabrió sin querer (antes de que resolverPropuesta lo impidiera):
+ * quedaron abiertas con su cierre puesto, y ningún commit las volvía a cerrar porque ya lo había visto. Esa marca
+ * (abierta, cerrada_por = 'commit' y con cierre) no la deja nada más: Reabrir y la autocrítica borran las dos.
+ */
+export function repararReabiertas(db: Db): number[] {
+  const filas = db.prepare(`SELECT id, cierre FROM propuestas WHERE estado = 'abierta' AND cerrada_por = 'commit' AND cierre IS NOT NULL`).all() as { id: number; cierre: string }[]
+  const out: number[] = []
+  for (const f of filas) {
+    const c = json<Cierre | null>(f.cierre, null)
+    if (!c?.sha) continue
+    db.prepare(`UPDATE propuestas SET estado = ?, resuelta_en = ?, en_cola = NULL WHERE id = ?`).run(c.intencion === 'descartada' ? 'descartada' : 'aceptada', Date.parse(c.fecha) || Date.now(), f.id)
+    out.push(f.id)
+  }
+  return out
+}
+
 /** Lee los commits nuevos y cierra lo que nombran. La primera vez mira tres semanas para atrás. */
 export async function revisarCommits(db: Db, ahora = Date.now()) {
+  repararReabiertas(db)
   const desde = ajuste(db, 'fragua_commits_desde') || new Date(ahora - 21 * DIA).toISOString()
   const commits = await traer(desde)
   // Los del móvil, con su propia marca (si un día no se pueden leer, no se pierden: se leen la próxima).

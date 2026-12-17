@@ -40,8 +40,18 @@ export type Aparte = keyof typeof APARTE
 const tokensDe = (db: Db) => new Set((ajuste(db, 'google_alcances') ?? '').split(/\s+/).filter(Boolean))
 /** ¿Dio ese permiso? Por el token entero («drive» a secas está adentro de «drive.file»), con o sin el prefijo. */
 const tiene = (db: Db, a: string) => { const t = tokensDe(db); return t.has(a) || t.has(a.replace('https://www.googleapis.com/auth/', '')) }
-/** ¿Tiene esta conexión el permiso completo de Drive? */
+/** ¿Tiene esta conexión el permiso completo de Drive? (Lo anotado; para confirmarlo con Google, confirmarDriveCompleto.) */
 export const driveCompleto = (db: Db) => tiene(db, DRIVE_COMPLETO)
+/**
+ * Fragua #417 (sumado el 17/12): antes de subir, se pregunta a Google. Si lo anotado dice que no, se renueva el acceso
+ * (Google contesta con los permisos reales) y se vuelve a mirar: el permiso pudo haberse dado después de lo anotado.
+ * Si sigue sin estar, no se intenta subir nada y vuelve el paso a seguir. Sin Google conectado, también lo dice.
+ */
+export async function confirmarDriveCompleto(db: Db): Promise<{ ok: true } | { ok: false; motivo: string }> {
+  if (driveCompleto(db)) return { ok: true }
+  try { await accesoGoogle(db, true) } catch (e) { return { ok: false, motivo: `Google no responde a esta conexión (${e instanceof Error ? e.message : e}): Perfil → Google → «Volver a conectar».` } }
+  return driveCompleto(db) ? { ok: true } : { ok: false, motivo: 'Google confirma que esta conexión no tiene el permiso completo de Drive.' }
+}
 const AUTORIZAR = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN = 'https://oauth2.googleapis.com/token'
 const REVOCAR = 'https://oauth2.googleapis.com/revoke'
@@ -177,6 +187,9 @@ export async function accesoGoogle(db: Db, forzar = false, ahora = Date.now()): 
   try {
     const t = await pedirToken({ refresh_token: refresh, client_id: c.id, client_secret: c.secreto, grant_type: 'refresh_token' })
     accesos.set(db, { token: t.access_token, vence: ahora + (Number(t.expires_in) || 3600) * 1000 })
+    // Google dice en cada renovación qué permisos tiene de verdad este acceso: eso vale más que lo anotado al conectar.
+    const reales = String(t.scope ?? '').split(/\s+/).filter(Boolean)
+    if (reales.length) fijarAjuste(db, 'google_alcances', reales.join(' '))
     return t.access_token
   } catch (e) {
     // Revocado o vencido: hay que volver a conectar (y se dice en la pantalla).

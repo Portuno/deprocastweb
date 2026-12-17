@@ -1495,10 +1495,12 @@ export const HERRAMIENTAS: Herramienta[] = [
     ejecutar: async (a, { db }) => ({ ...verUso(db, Number(a.dias) || 30), velocidad_del_chat: (await import('../perfil.ts')).velocidadChat(db, Math.min(Number(a.dias) || 7, 30)) }),
   },
   {
-    nombre: 'listar_propuestas', familia: 'lectura', descripcion: 'Las propuestas de mejora a la plataforma ya registradas y su estado.', parametros: S({}),
+    nombre: 'listar_propuestas', familia: 'lectura', descripcion: 'Las propuestas de mejora a la plataforma ya registradas y su estado: «abierta» (por hacer), «hecha» (ya resuelta: no se manda a forjar), «descartada».', parametros: S({}),
     ejecutar: async (_, { db }) => {
       const { destinoDeFila } = await import('../fragua-destinos.ts')
-      return (db.prepare('SELECT id, titulo, detalle, area, destino, prioridad, estado FROM propuestas ORDER BY id DESC LIMIT 40').all() as any[]).map(({ detalle: _d, ...p }) => ({ ...p, destino: destinoDeFila({ ...p, detalle: _d }) }))
+      // «aceptada» es el nombre interno de la ya resuelta: el modelo lo leía como «aceptada para forjar» y la reabría.
+      return (db.prepare('SELECT id, titulo, detalle, area, destino, prioridad, estado, cerrada_por FROM propuestas ORDER BY id DESC LIMIT 40').all() as any[])
+        .map(({ detalle: _d, estado, cerrada_por, ...p }) => ({ ...p, estado: estado === 'aceptada' ? 'hecha' : estado, ...(estado === 'aceptada' && cerrada_por ? { cerrada_por } : {}), destino: destinoDeFila({ ...p, detalle: _d }) }))
     },
   },
   {
@@ -3716,6 +3718,18 @@ export function esquemas(hs: Herramienta[]) {
 /** La primera línea con algo de un Markdown (para el resumen en el Archivo). */
 const primeraDe = (t: string) => (t.split('\n').map((x) => x.replace(/^[#>\-*\d.\s]+/, '').trim()).find((x) => x.length > 2) ?? '').slice(0, 120)
 
+/**
+ * Fragua #441: lo que no existe no se vuelve a pedir. El registro mostró leer_pieza con el mismo id inexistente ocho
+ * veces: el modelo lo repetía y cada vez se buscaba y se anotaba otro fallo. Ahora, si la misma herramienta con los
+ * mismos argumentos ya contestó «no existe» en esta conversación (o en las últimas 6 horas, si no hay conversación),
+ * devuelve ese mismo error al instante, marcado como repetido, sin ejecutarse ni anotar otro fallo. Solo las de lectura:
+ * una acción con los mismos datos puede andar después de que cambió algo.
+ */
+const NO_EXISTE = new Map<string, { resultado: Record<string, unknown>; en: number }>()
+const NO_EXISTE_MS = 6 * 3_600_000
+const claveNoExiste = (ctx: Ctx, nombre: string, a: unknown) => `${ctx.conversacionId ?? '-'}|${nombre}|${JSON.stringify(a ?? {})}`
+export function _olvidarNoExiste() { NO_EXISTE.clear() }
+
 export async function ejecutarHerramienta(hs: Herramienta[], nombre: string, argumentos: string, ctx: Ctx): Promise<{ resultado: unknown; resumen: string; ok: boolean; inversa?: Inversa | null }> {
   const h = hs.find((x) => x.nombre === nombre)
   if (!h) return { resultado: { error: `No existe la herramienta ${nombre}` }, resumen: `pidió ${nombre} (no existe)`, ok: false }
@@ -3725,12 +3739,22 @@ export async function ejecutarHerramienta(hs: Herramienta[], nombre: string, arg
   } catch {
     return { resultado: { error: 'Argumentos que no son JSON válido' }, resumen: `${nombre}: argumentos inválidos`, ok: false }
   }
+  const claveNE = claveNoExiste(ctx, nombre, a)
+  const ya = NO_EXISTE.get(claveNE)
+  if (ya && Date.now() - ya.en < NO_EXISTE_MS) {
+    return { resultado: { ...ya.resultado, repetido: true, aviso: 'Ya lo pediste en esta conversación y no existe: no lo pidas de nuevo igual. Si buscás otra cosa, buscala por su texto.' }, resumen: `${nombre}: otra vez lo que no existe`, ok: false }
+  }
   // Un fallo (Fragua #191): se registra estructurado y viaja en un bloque «fallo» aparte, con su código y su acción.
   const conFallo = async (resultado: Record<string, unknown>, mensaje: string) => {
     const { registrarFallo, bloqueFallo } = await import('../fallos.ts')
     const donde = typeof a?.url === 'string' ? a.url : typeof a?.id !== 'undefined' ? `${nombre}:${a.id}` : null
     const f = registrarFallo(ctx.db, { origen: `herramienta:${nombre}`, mensaje, donde, entrada: recorte(argumentos ?? '', 600), salida: typeof resultado.salida === 'string' ? resultado.salida : null })
-    return { ...resultado, fallo: bloqueFallo(f) }
+    const out = { ...resultado, fallo: bloqueFallo(f) }
+    if (f.codigo === 'no_encontrado' && h.familia === 'lectura') {
+      if (NO_EXISTE.size >= 500) for (const [k, v] of NO_EXISTE) if (Date.now() - v.en >= NO_EXISTE_MS || NO_EXISTE.size >= 500) NO_EXISTE.delete(k)
+      NO_EXISTE.set(claveNE, { resultado: out, en: Date.now() })
+    }
+    return out
   }
   try {
     const { resultado, inversa } = separarInversa(await h.ejecutar(a, ctx))

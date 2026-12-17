@@ -962,8 +962,15 @@ export function listarPropuestas(db: Db) {
  */
 export function resolverPropuesta(db: Db, id: number, estado: 'aceptada' | 'descartada' | 'abierta' | 'hecha') {
   if (!['aceptada', 'descartada', 'abierta', 'hecha'].includes(estado)) throw new Error('Estado inválido')
-  const previa = db.prepare('SELECT estado FROM propuestas WHERE id = ?').get(id) as { estado: string } | undefined
+  const previa = db.prepare('SELECT estado, cerrada_por, cierre FROM propuestas WHERE id = ?').get(id) as { estado: string; cerrada_por: string | null; cierre: string | null } | undefined
   if (!previa) throw new Error(`No existe la propuesta ${id}`)
+  // «Mandar a La Fragua» una que ya está cerrada la reabría (y ningún commit la volvía a cerrar: ya lo había visto).
+  // Así quedaron abiertas en diciembre propuestas resueltas por commit. Reabrir es otra cosa: Reabrir en La Fragua.
+  if (estado === 'aceptada' && previa.estado !== 'abierta') {
+    let sha = ''
+    try { sha = String(JSON.parse(previa.cierre ?? 'null')?.sha ?? '').slice(0, 7) } catch { /* sin cierre */ }
+    throw new Error(`La propuesta ${id} ya está cerrada (${previa.estado === 'descartada' ? 'descartada' : sha ? `por el commit ${sha}` : `por ${previa.cerrada_por ?? 'mano'}`}): no se manda a forjar. Si no quedó bien, se reabre desde La Fragua.`)
+  }
   if (previa.estado === 'abierta' && estado !== 'abierta') anotar(db, 'propuesta', id, estado === 'descartada' ? 'rechazada' : 'aceptada')
   if (estado === 'aceptada') return void db.prepare(`UPDATE propuestas SET estado = 'abierta', prioridad = 'alta', resuelta_en = NULL WHERE id = ?`).run(id)
   // Cerrada a mano (distinta de la que cierra un commit, Fragua #211).

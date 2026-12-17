@@ -42,6 +42,15 @@ export const canal = (id: string) => CANALES.find((c) => c.id === id.toLowerCase
 const TTL = 30 * 60_000
 const FRENO: Partial<Record<Codigo, number>> = { LIMITE: 10 * 60_000, BLOQUEADO: 30 * 60_000 }
 
+/**
+ * Fragua #439: un backend que dijo «demasiados pedidos» (Exa, Jina, Firecrawl) no hace fallar la búsqueda. Primero va
+ * el siguiente de la cadena, sin esperar; si ninguno trajo nada, se reintentan los limitados con espera creciente
+ * (2 s y 5 s), y recién ahí se rinde, diciendo que es un límite y no que está roto.
+ */
+let ESPERAS_LIMITE = [2000, 5000]
+let dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+export function _probarEsperas(esperas: number[], f?: (ms: number) => Promise<void>) { ESPERAS_LIMITE = esperas; if (f) dormir = f }
+
 let pedirPrueba: Ctx['pedir'] | null = null
 /** Para los tests: todos los pedidos de explorar pasan por acá (sin DNS). */
 export function _probarExplorar(f: Ctx['pedir'] | null) { pedirPrueba = f }
@@ -76,24 +85,44 @@ async function cadena<A, R>(ctx: Ctx, c: Canal, accion: string, backends: Backen
   const fallas: string[] = []
   let ultimo: Codigo = 'ROTO'
   let vacioDe: { valor: R; via: string } | null = null
-  for (const b of backends) {
-    if (frenado(ctx.db, c.id, b.id, ctx.ahora) && backends.length > 1) { fallas.push(`${b.nombre}: en pausa`); continue }
+  const limitados: Backend<A, R>[] = []
+  const probar = async (b: Backend<A, R>, reintento: boolean): Promise<{ valor: R; via: string } | null> => {
     try {
       const valor = await b.correr(args, ctx)
       anotarSalud(ctx.db, c.id, b.id, ctx.ahora)
-      if (vacio(valor)) { vacioDe ??= { valor, via: b.nombre }; continue }
+      if (vacio(valor)) { vacioDe ??= { valor, via: b.nombre }; return null }
       ctx.db.prepare('INSERT INTO explorar_cache (clave, valor, via, en) VALUES (?, ?, ?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor, via = excluded.via, en = excluded.en').run(clave, JSON.stringify(valor), b.nombre, ctx.ahora)
-      return { valor, via: b.nombre }
+      return { valor, via: reintento ? `${b.nombre} (al reintentar)` : b.nombre }
     } catch (e) {
       const err = e instanceof ErrorExplorar ? e : new ErrorExplorar('ROTO', e instanceof Error ? e.message : String(e))
       anotarSalud(ctx.db, c.id, b.id, ctx.ahora, err)
-      void import('../fallos.ts').then((f) => f.registrarFallo(ctx.db, { origen: `explorar:${c.id}`, mensaje: `${b.nombre}: ${err.message}`, donde: b.id, recuperado: !CORTAN.includes(err.codigo), ajeno: true })).catch(() => {})
+      // Un límite que todavía se va a reintentar no es un fallo para anotar: se anota si al final no se pudo.
+      if (err.codigo !== 'LIMITE') void import('../fallos.ts').then((f) => f.registrarFallo(ctx.db, { origen: `explorar:${c.id}`, mensaje: `${b.nombre}: ${err.message}`, donde: b.id, recuperado: !CORTAN.includes(err.codigo), ajeno: true })).catch(() => {})
       if (CORTAN.includes(err.codigo)) throw err
-      ultimo = err.codigo
-      fallas.push(`${b.nombre}: ${err.message}`)
+      if (err.codigo === 'LIMITE' && !reintento) limitados.push(b)
+      if (!reintento) { ultimo = err.codigo; fallas.push(`${b.nombre}: ${err.message}`) }
+      return null
     }
   }
+  for (const b of backends) {
+    if (frenado(ctx.db, c.id, b.id, ctx.ahora) && backends.length > 1) { fallas.push(`${b.nombre}: en pausa`); continue }
+    const r = await probar(b, false)
+    if (r) return r
+  }
   if (vacioDe) return vacioDe
+  for (const ms of limitados.length ? ESPERAS_LIMITE : []) {
+    await dormir(ms)
+    for (const b of limitados) {
+      const r = await probar(b, true)
+      if (r) return r
+    }
+    if (vacioDe) return vacioDe
+  }
+  if (limitados.length) {
+    void import('../fallos.ts').then((f) => f.registrarFallo(ctx.db, { origen: `explorar:${c.id}`, mensaje: `límite de pedidos en ${limitados.map((b) => b.nombre).join(', ')}, también al reintentar`, donde: limitados[0].id, ajeno: true, recuperado: false })).catch(() => {})
+    const soloLimites = fallas.every((f) => /demasiados|en pausa|límite|limit|rate/i.test(f))
+    if (soloLimites) throw new ErrorExplorar('LIMITE', `${c.nombre}: todos los buscadores dicen «demasiados pedidos» ahora (reintenté ${ESPERAS_LIMITE.length} veces). Probá de nuevo en unos minutos. (${fallas.join(' · ')})`)
+  }
   throw new ErrorExplorar(ultimo, `${c.nombre}: no pude (${fallas.join(' · ')})`)
 }
 
