@@ -146,9 +146,26 @@ export function errorEnRespuesta(texto: string): { estado: number | null; codigo
   let j: any
   try { j = JSON.parse(crudo) } catch { return null }
   const estado = Number(j.estadoHttp ?? j.status ?? j.statusCode ?? j.code) || null
-  const codigo = typeof j.error === 'string' ? j.error : typeof j.code === 'string' ? j.code : null
-  if ((estado && estado >= 400) || (j.error && (codigo || j.message))) return { estado: estado && estado >= 400 ? estado : null, codigo, mensaje: String(j.message ?? j.error?.message ?? j.error ?? 'error').slice(0, 300) }
+  // El error anidado de las APIs de Google y otras: {"error": {"code": 400, "status": "…", "message": "…"}}.
+  const anidado = j.error && typeof j.error === 'object' ? j.error : null
+  const codigo = typeof j.error === 'string' ? j.error : typeof j.code === 'string' ? j.code
+    : typeof anidado?.code === 'string' ? anidado.code : typeof anidado?.status === 'string' ? anidado.status : null
+  if ((estado && estado >= 400) || (j.error && (codigo || j.message || anidado?.message))) return { estado: estado && estado >= 400 ? estado : null, codigo, mensaje: String(j.message ?? j.error?.message ?? j.error ?? 'error').slice(0, 300) }
   return null
+}
+
+/**
+ * El parámetro del link que el sitio rechaza («inappropriate value 20261216a for request parameter cb», «invalid
+ * parameter: cb»), si el link lo trae, y el link sin él (Fragua #442). Si el mensaje no nombra uno que esté, null.
+ */
+export function parametroRechazado(mensaje: string, url: string): { parametro: string; url: string } | null {
+  let u: URL
+  try { u = new URL(url) } catch { return null }
+  const nombres = [...mensaje.matchAll(/(?:request\s+)?param(?:eter|etro)?s?\s*(?:[:=]\s*)?[«"'`]?([\w.-]+)[»"'`]?/gi)].map((m) => m[1])
+  const parametro = nombres.find((n) => u.searchParams.has(n))
+  if (!parametro) return null
+  u.searchParams.delete(parametro)
+  return { parametro, url: u.toString() }
 }
 
 /** Los fallos de las últimas horas, agrupados por huella: los tres más repetidos con su acción, y la lista. */

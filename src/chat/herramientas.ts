@@ -3235,16 +3235,26 @@ ${a.detalle ?? ''}`)
       if (guardada?.contenido?.trim()) return { titulo: guardada.titulo, pieza: guardada.id, ...tramo(guardada.contenido, a.desde ?? 0) }
       // Por explorar (plan v31): elige el canal por el sitio y, si uno falla, prueba el siguiente (Jina, Exa…).
       const ex = await import('../explorar/index.ts')
-      const l = await ex.leerLink(db, a.url).catch(async (e) => {
+      const { errorEnRespuesta, parametroRechazado } = await import('../fallos.ts')
+      const leerUna = (url: string) => ex.leerLink(db, url).catch(async (e) => {
         if (e instanceof ex.ErrorExplorar && ['NO_ENCONTRADO', 'ENTRADA_MALA'].includes(e.codigo)) return { error: e.message }
-        const v = await leer(a.url) // el lector propio, como antes, por si todo lo demás falló
+        const v = await leer(url) // el lector propio, como antes, por si todo lo demás falló
         return v.markdown ? { titulo: v.titulo, markdown: v.markdown, aviso: v.aviso, via: 'el lector propio' } : { error: v.aviso ?? (e instanceof Error ? e.message : 'No pude leer esa página') }
       })
-      if ('error' in l) return { error: l.error }
+      let l = await leerUna(a.url)
       // Una página que devuelve un error (un JSON con estadoHttp 409, «nombre_ocupado»…) no es contenido (Fragua #191).
-      const err = (await import('../fallos.ts')).errorEnRespuesta(l.markdown)
-      if (err) return { error: `El sitio respondió ${err.estado ?? 'con un error'}${err.codigo ? ` (${err.codigo})` : ''}: ${err.mensaje}`, salida: l.markdown.slice(0, 600) }
-      return { titulo: l.titulo, ...tramo(l.markdown, a.desde ?? 0), aviso: l.aviso, via: l.via }
+      let err = 'error' in l ? null : errorEnRespuesta(l.markdown)
+      // Si el error es por un parámetro del link (un «cb=20261216a» para saltear la caché), se lee una vez sin él (Fragua #442).
+      let sinParam: string | null = null
+      const p = parametroRechazado('error' in l ? String(l.error) : err?.mensaje ?? '', a.url)
+      if (p) {
+        const otra = await leerUna(p.url)
+        if (!('error' in otra) && !errorEnRespuesta(otra.markdown)) { l = otra; err = null; sinParam = p.parametro }
+      }
+      if ('error' in l) return { error: `${l.error}${p ? ` (también sin el parámetro «${p.parametro}»)` : ''}` }
+      if (err) return { error: `El sitio respondió ${err.estado ?? 'con un error'}${err.codigo ? ` (${err.codigo})` : ''}: ${err.mensaje}${p ? ` (también sin el parámetro «${p.parametro}»)` : ''}`, salida: l.markdown.slice(0, 600) }
+      const aviso = [sinParam ? `El sitio rechazaba el parámetro «${sinParam}» del link: lo leí sin él.` : '', l.aviso ?? ''].filter(Boolean).join(' ') || undefined
+      return { titulo: l.titulo, ...tramo(l.markdown, a.desde ?? 0), aviso, via: l.via }
     },
     resumen: (a, r) => `leyó ${recorte(a.url, 50)}${r?.total > (r?.hasta ?? 0) ? ` (${Math.round((r.hasta / r.total) * 100)} %)` : ''}`,
   },

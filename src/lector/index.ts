@@ -247,7 +247,16 @@ export async function leer(url: string): Promise<Lectura> {
   }
   let r: Response
   try { r = await pedir(u) } catch (e) { return lectura(u, 'error', u, '', { aviso: `No pude abrirla: ${e instanceof Error ? e.message : e}` }) }
-  if (!r.ok) return lectura(u, 'error', u, '', { aviso: `La página respondió ${r.status}.` })
+  if (!r.ok) {
+    // Una API que responde con error suele decir por qué en su JSON: va en el aviso (Fragua #442).
+    let por = ''
+    if (/json/i.test(r.headers.get('content-type') ?? '')) {
+      const { errorEnRespuesta } = await import('../fallos.ts')
+      const e = errorEnRespuesta(await r.text().catch(() => ''))
+      if (e) por = `: ${e.codigo ? `[${e.codigo}] ` : ''}${e.mensaje}`
+    }
+    return lectura(u, 'error', u, '', { aviso: `La página respondió ${r.status}${por || '.'}` })
+  }
   const tipo = r.headers.get('content-type') ?? ''
   if (/pdf/i.test(tipo) || /\.pdf($|\?)/i.test(u)) {
     const texto = textoDePdf(Buffer.from(await r.arrayBuffer()))
@@ -256,6 +265,15 @@ export async function leer(url: string): Promise<Lectura> {
   if (/text\/(plain|markdown)|\.md($|\?)/i.test(tipo + u) && !/html/i.test(tipo)) {
     const texto = await r.text()
     return lectura(u, 'texto', texto.match(/^#\s+(.+)$/m)?.[1] ?? u.split('/').pop() ?? u, texto)
+  }
+  // Un JSON (una API) o un CSV se leen como datos, no como página (Fragua #438): el JSON ordenado, en un bloque de código.
+  if (/[/+]json\b|text\/csv/i.test(tipo) || /\.(json|csv)($|\?)/i.test(u)) {
+    const crudo = await r.text()
+    const esJson = !/csv/i.test(tipo) && !/\.csv($|\?)/i.test(u)
+    let cuerpo = crudo
+    if (esJson) try { cuerpo = JSON.stringify(JSON.parse(crudo), null, 2) } catch { /* va como vino */ }
+    const nombre = decodeURIComponent(new URL(u).pathname.split('/').filter(Boolean).pop() ?? '') || new URL(u).hostname
+    return lectura(u, esJson ? 'json' : 'csv', nombre, `\`\`\`${esJson ? 'json' : 'csv'}\n${cuerpo.trim()}\n\`\`\``, { aviso: `Es ${esJson ? 'un JSON' : 'un CSV'} (datos, no una página): va tal cual.` })
   }
   if (!/html|xml/i.test(tipo)) return lectura(u, 'archivo', u, '', { aviso: `Es un archivo (${tipo || 'sin tipo'}), no una página.` })
   const html = await r.text()

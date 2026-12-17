@@ -39,7 +39,8 @@ export async function leerConLector(url: string): Promise<Leido> {
   const l = await leer(url)
   if (l.fuente === 'error' && /respondió (404|410)/.test(l.aviso ?? '')) throw new ErrorExplorar('NO_ENCONTRADO', 'La página no existe')
   if (l.fuente === 'error' && /respondió (401|403|429)/.test(l.aviso ?? '')) throw new ErrorExplorar(/429/.test(l.aviso!) ? 'LIMITE' : 'BLOQUEADO', l.aviso!)
-  if (!l.markdown || palabras(l.markdown) < 40) throw new ErrorExplorar('ROTO', l.aviso ?? 'La página vino casi vacía')
+  // Un JSON o un CSV son datos: cortos y sin prosa, pero completos (Fragua #438).
+  if (!l.markdown || (palabras(l.markdown) < 40 && l.fuente !== 'json' && l.fuente !== 'csv')) throw new ErrorExplorar('ROTO', l.aviso ?? 'La página vino casi vacía')
   return { url: l.url, titulo: l.titulo, markdown: l.markdown, autor: l.meta.autor ? String(l.meta.autor) : undefined, fecha: l.meta.fecha ? String(l.meta.fecha) : undefined, ...(l.aviso ? { aviso: l.aviso } : {}) }
 }
 export const lector: Backend<{ url: string }, Leido> = { id: 'lector', nombre: 'el lector propio', correr: ({ url }) => leerConLector(url) }
