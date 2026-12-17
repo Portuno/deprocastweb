@@ -1452,6 +1452,27 @@ export const HERRAMIENTAS: Herramienta[] = [
     ejecutar: async (a, { db }) => (await import('../superficies.ts')).superficies(db, a.superficie || null),
   },
   {
+    nombre: 'encargar_a_artefacto', familia: 'accion',
+    descripcion: 'Le manda una orden a un artefacto (Slop or Not, Chwit, Morpheon, Corruptópolis, Terreta Hub o una app conectada que lea encargos): queda en su cola con de dónde salió, la app la toma y, cuando la cierra, su respuesta vuelve a esta charla. Para cuando él te pide algo que hace otro de sus programas. Si el artefacto no tiene app conectada, la orden igual queda en cola: decíselo. No es para mejoras del artefacto (eso es proponer_mejora).',
+    parametros: S({ artefacto: str('A cuál (nombre o id)'), orden: str('Lo que tiene que hacer, completo y en sus palabras'), contexto: str('Lo que necesita saber para hacerlo (links, ids, lo que salió en la charla)') }, ['artefacto', 'orden']),
+    ejecutar: async (a, { db, conversacionId }) => {
+      const via = conversacionId ? (db.prepare(`SELECT via FROM mensajes WHERE conversacion_id = ? AND rol = 'operador' ORDER BY id DESC LIMIT 1`).get(conversacionId) as { via: string | null } | undefined)?.via : null
+      const r = (await import('../encargos-artefactos.ts')).encargar(db, { artefacto: a.artefacto, orden: a.orden, contexto: a.contexto, origen: via || 'chat', conversacionId })
+      return { encargo: r.encargo.id, artefacto: r.encargo.artefacto, estado: r.encargo.estado, conectada: r.conectada, aviso: r.aviso }
+    },
+    resumen: (a, r) => `le encargó a ${r?.artefacto ?? a.artefacto}: ${recorte(a.orden, 50)}`,
+  },
+  {
+    nombre: 'ver_encargos_artefactos', familia: 'lectura',
+    descripcion: 'Las órdenes que les mandaste a los artefactos (encargar_a_artefacto): a cuál, qué, en qué quedó (pendiente, tomado, hecho, fallido, cancelado) y lo que contestaron. Con «cancelar» (el id), cancela uno que nadie cerró todavía; solo si él lo pide.',
+    parametros: S({ artefacto: str('Solo los de uno'), estado: { type: 'string', enum: ['pendiente', 'tomado', 'hecho', 'fallido', 'cancelado'], description: 'Solo en ese estado' }, cancelar: int('El id del encargo a cancelar') }),
+    ejecutar: async (a, { db }) => {
+      const e = await import('../encargos-artefactos.ts')
+      if (a.cancelar) return { cancelado: e.cancelarEncargo(db, Number(a.cancelar)) }
+      return { ...e.estadoEncargos(db), encargos: e.listarEncargos(db, { artefacto: a.artefacto || null, estado: a.estado || null }) }
+    },
+  },
+  {
     nombre: 'pedir_herramientas', familia: 'lectura',
     descripcion: 'Suma herramientas para este turno. Tenés a mano lo de todos los días; para lo demás pedí el grupo: liga (agentes, encargos, ticks, propuestas, La Fragua), corpus (fuentes, cargas, quántomos, entidades, ingerir), misiones (primarias, runs, reportes, ayudantes, personajes, inventario), salud (comidas, sueño, actividad, meditación), plata (finanzas, monedero, compras, mercados), agenda (calendario, reservas, recorrido, lo que hiciste), gente (personas, contactos, empresas), aprender (Academia, dominios, idiomas), mente (bucles, evidencia, sueños, modelos, gemelo, brújula, preguntas, criba, páginas), clientes (encargos, discovery, extracciones); vida trae los siete juntos, programados (encargos que hacés solo cada tanto, con informe), correo (su Gmail: leer, buscar, borradores), drive (buscar y leer en su Drive, guardar documentos en su carpeta Mastropiero; leer, escribir y crear planillas), web (buscar en internet, leer y guardar links, radar), crear (cuadernos, librería, taller, cuentas, Directo). Y mcp: los servidores MCP de sus otras apps (ver_servidores_mcp, usar_mcp).',
     parametros: S({ grupos: { type: 'array', items: { type: 'string', enum: ['liga', 'corpus', 'misiones', 'salud', 'plata', 'agenda', 'gente', 'aprender', 'mente', 'clientes', 'vida', 'correo', 'drive', 'programados', 'web', 'crear', 'grafo', 'observatorio', 'mcp'] }, description: 'Uno o varios grupos' } }, ['grupos']),
@@ -3631,12 +3652,12 @@ ${a.detalle ?? ''}`)
  * (pedir_herramientas) o cuando el mensaje ya lo anuncia. Así cada respuesta no carga las 110 herramientas.
  */
 export const NUCLEO = [
-  'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_superficies', 'ver_dia', 'ver_agenda', 'ver_linea', 'archivar_evento', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
+  'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_superficies', 'encargar_a_artefacto', 'ver_dia', 'ver_agenda', 'ver_linea', 'archivar_evento', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
   'corregir_memoria', 'listar_entidades', 'ver_entidad', 'ver_misiones', 'crear_mision', 'actualizar_mision', 'anotar_side_quest', 'ver_run', 'traer_banda', 'preparar_run',
   'marcar_mision', 'descartar_tarea_plan', 'mover_tarea_plan', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'cambiar_modulo_propuesta', 'silenciar_aviso', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
 ]
 export const GRUPOS: Record<string, string[]> = {
-  liga: ['ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],
+  liga: ['ver_encargos_artefactos', 'ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],
   corpus: ['ver_compuerta', 'decidir_compuerta', 'fijar_fuente_compuerta', 'ver_suenos_noche', 'anotar_de_nota', 'al_diario', 'ver_diario', 'crear_dominio', 'retirar_pieza', 'corregir_pieza', 'procesar_anotaciones', 'no_son_lo_mismo', 'listar_fuentes', 'listar_quantomos', 'listar_cargas', 'ver_duplicados', 'ingerir', 'crear_fuente', 'crear_quantomo', 'sellar_quantomo', 'pedir_mejora_quantomo', 'resolver_propuesta_quantomo', 'editar_entidad', 'fusionar_entidades', 'deshacer_carga', 'olvidar'],
   misiones: ['exportar_misiones', 'ver_criterios', 'fijar_criterio', 'ver_reportes', 'ver_informe', 'sugerir_misiones', 'proponer_primarias', 'asignar_mision', 'rehacer_run', 'arrancar_run', 'cerrar_run', 'reporte_semanal', 'procesar_jugador', 'fijar_principal', 'sumar_ayudante', 'quitar_ayudante', 'pedir_aportes', 'ver_aportes', 'ver_personaje', 'escribir_historia', 'inventario_agregar', 'inventario_editar'],
   // Lo que era «vida» (93 herramientas, unos 15.500 tokens), en grupos chicos: cada mensaje trae solo lo suyo.

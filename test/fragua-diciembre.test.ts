@@ -292,7 +292,7 @@ test('#416: cada superficie dice qué lee, escribe y dispara, con herramientas q
     assert.equal(de('telegram').estado, 'sin conectar', 'sin token no se hace pasar por conectado')
     assert.equal(de('telefono').estado, 'sin conectar')
     assert.equal(de('web').estado, 'siempre')
-    assert.match(de('artefactos').falta!, /No hay vía/)
+    assert.match(de('artefactos').falta!, /permiso «encargos»/) // la vía existe desde la segunda mitad de #416
     db.prepare(`INSERT INTO dispositivos (nombre, plataforma, tipo, estado, prefijo, token_hash, creado_en) VALUES ('Huawei', 'android', 'telefono', 'activo', 'abc', 'x', 1)`).run()
     assert.equal(superficies(db, 'telefono').superficies[0].estado, 'conectada')
     assert.match(t.contexto, /misma base/)

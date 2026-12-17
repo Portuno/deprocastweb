@@ -1106,6 +1106,23 @@ CREATE TABLE IF NOT EXISTS apps_conectadas (
   usos INTEGER NOT NULL DEFAULT 0,
   revocada_en INTEGER
 );
+-- Encargos a los artefactos (Fragua #416): Mastropiero deja una orden desde el chat y la app del artefacto (conectada con
+-- el permiso «encargos») la lee, la toma y la cierra con su respuesta, que vuelve a la charla de donde salió.
+CREATE TABLE IF NOT EXISTS artefacto_encargos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  destino TEXT NOT NULL,              -- el artefacto, en minúsculas y sin espacios (slopornot, chwit, morpheon…)
+  orden TEXT NOT NULL,
+  contexto TEXT,
+  origen TEXT NOT NULL,               -- de dónde salió: «chat», «telegram», «whatsapp»…
+  conversacion_id INTEGER,            -- la charla a la que vuelve la respuesta
+  estado TEXT NOT NULL DEFAULT 'pendiente', -- pendiente | tomado | hecho | fallido | cancelado
+  respuesta TEXT,
+  app_id INTEGER,                     -- la app que lo tomó
+  creado_en INTEGER NOT NULL,
+  tomado_en INTEGER,
+  resuelto_en INTEGER
+);
+CREATE INDEX IF NOT EXISTS artefacto_encargos_destino ON artefacto_encargos(destino, estado);
 -- Los avisos de las rutinas del domingo que van al informe semanal en vez de a Hoy (plan v29).
 CREATE TABLE IF NOT EXISTS informe_avisos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

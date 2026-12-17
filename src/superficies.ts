@@ -6,6 +6,7 @@
  * Cuando se suma una superficie o una herramienta, se suma acá; el test verifica que cada herramienta nombrada exista.
  */
 import type { Db } from './db.ts'
+import { estadoEncargos } from './encargos-artefactos.ts'
 
 export type EstadoSuperficie = 'conectada' | 'sin conectar' | 'siempre'
 export type Superficie = {
@@ -87,9 +88,12 @@ export const SUPERFICIES: Superficie[] = [
     herramientas: ['proponer_mejora', 'listar_propuestas', 'forjar_mejora'], falta: 'La forja trabaja en la web y en Mastropiero; el móvil se propone pero no se forja solo.',
   },
   {
-    id: 'artefactos', nombre: 'Artefactos con repo propio (Slop or Not, Chwit, Mesa…)', tipo: 'artefacto', estado: () => 'sin conectar',
-    lee: '', escribe: '', dispara: '',
-    herramientas: ['proponer_mejora'], falta: 'No hay vía para mandarles órdenes desde el chat: cada uno vive aparte. Hoy solo se les puede dejar una propuesta en la Fragua.',
+    id: 'artefactos', nombre: 'Artefactos con repo propio (Slop or Not, Chwit, Morpheon…)', tipo: 'artefacto',
+    estado: (db) => (estadoEncargos(db).conectados.length ? 'conectada' : 'sin conectar'),
+    detalle: (db) => { const e = estadoEncargos(db); return [e.conectados.length ? `Leen encargos: ${e.conectados.join(', ')}` : '', e.pendientes ? `${e.pendientes} encargo${e.pendientes > 1 ? 's' : ''} sin cerrar` : ''].filter(Boolean).join(' · ') || null },
+    lee: 'lo que contestan a sus encargos', escribe: 'encargos (órdenes con origen y destino)', dispara: 'nada: cada app toma sus encargos por la API',
+    herramientas: ['encargar_a_artefacto', 'ver_encargos_artefactos', 'proponer_mejora'],
+    falta: 'Cada artefacto tiene que conectarse (Apps conectadas, permiso «encargos») y leer GET /api/apps/encargos; hasta entonces sus órdenes esperan en cola.',
   },
 ]
 

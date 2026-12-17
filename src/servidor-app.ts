@@ -2498,11 +2498,23 @@ async function atenderApp(req: http.IncomingMessage, res: http.ServerResponse, u
   const responder = (codigo: number, cuerpo: unknown) => void res.writeHead(codigo, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify(cuerpo))
   const apps = await import('./apps.ts')
   const ruta = url.pathname.slice('/api/apps/'.length)
-  if (!['yo', 'suenos', 'eventos', 'cargar', 'mensaje'].includes(ruta)) return responder(404, { error: 'Ruta desconocida' })
-  const permiso = ruta === 'yo' ? undefined : (ruta as 'suenos' | 'eventos' | 'cargar' | 'mensaje')
+  // Encargos (Fragua #416): GET encargos (lo que tiene para hacer), POST encargos/<id>/tomar y POST encargos/<id> (cerrarlo).
+  const enc = /^encargos(?:\/(\d+)(\/tomar)?)?$/.exec(ruta)
+  if (!enc && !['yo', 'suenos', 'eventos', 'cargar', 'mensaje'].includes(ruta)) return responder(404, { error: 'Ruta desconocida' })
+  const permiso = ruta === 'yo' ? undefined : enc ? 'encargos' : (ruta as 'suenos' | 'eventos' | 'cargar' | 'mensaje')
   const { app, motivo } = apps.autenticarApp(db, req.headers.authorization, permiso)
   if (!app) return responder(motivo === 'sin_permiso' ? 403 : 401, { error: motivo === 'sin_permiso' ? `Esta app no tiene permiso para ${permiso}` : 'Falta el token o no es válido (Authorization: Bearer dpc_…)' })
   try {
+    if (enc) {
+      const e = await import('./encargos-artefactos.ts')
+      if (!enc[1]) return req.method === 'GET' ? responder(200, { app: app.nombre, destinos: e.destinosDeApp(app), encargos: e.encargosDeApp(db, app) }) : responder(405, { error: 'Usá GET' })
+      if (req.method !== 'POST') return responder(405, { error: 'Usá POST' })
+      if (enc[2]) return responder(200, e.tomarEncargo(db, app, Number(enc[1])))
+      let b: Record<string, any> = {}
+      try { const crudo = await leerCrudo(req, 1024 * 1024); b = crudo.length ? JSON.parse(crudo.toString('utf8')) : {} } catch { return responder(400, { error: 'JSON inválido' }) }
+      if (b.estado != null && !['hecho', 'fallido'].includes(b.estado)) return responder(400, { error: '«estado» es «hecho» o «fallido»' })
+      return responder(200, await e.cerrarEncargo(db, app, Number(enc[1]), { estado: b.estado, respuesta: b.respuesta }))
+    }
     if (ruta === 'yo') return req.method === 'GET' ? responder(200, { app: app.nombre, permisos: app.permisos, gasto: gastoDeLaCuenta(db) }) : responder(405, { error: 'Usá GET' })
     // Lo que contestó Mastropiero a un mensaje que quedó «pensando».
     if (ruta === 'mensaje' && req.method === 'GET') {

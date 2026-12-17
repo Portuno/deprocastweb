@@ -21,6 +21,7 @@ Todo pedido lleva `Authorization: Bearer dpc_…`. El token se ve una sola vez a
 | `cargar` | `POST <base>/api/apps/cargar`: documentos y notas al corpus. |
 | `mensaje` | `POST <base>/api/apps/mensaje`: hablarle a Mastropiero. |
 | `memoria` | Por la puerta MCP (`POST <base>/mcp`): `leer_memoria` (hechos, metas, preferencias, sueños y visión del dueño de la cuenta, filtrables por tipo u horizonte) y `ver_personaje` (su ficha: historia, inventario y misiones; «jugador» por defecto). Solo lectura y sin gastar tokens. |
+| `encargos` | La app es un artefacto: `GET/POST <base>/api/apps/encargos`, las órdenes que Mastropiero le deja desde el chat. Ver [encargos.md](encargos.md). |
 | `cuentas` | Solo en la cuenta del dueño: `GET/POST <servidor>/api/apps/cuentas`, alta y topes de cuentas de Bot. Ver abajo. |
 
 `leer` y `memoria` abren la misma puerta MCP, cada uno con su lista: una app ve y llama solo las herramientas de sus permisos. Con los dos, ve las dos listas.
