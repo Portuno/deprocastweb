@@ -65,9 +65,10 @@ export function repoDeModulo(db: Db | null, id: ModuloId): string {
   if (env) return env
   const conf = db ? json<Record<string, string>>(ajuste(db, 'fragua_repos'), {}) ?? {} : {}
   if (conf[id]) return String(conf[id]).trim()
-  // Los que se sabe dónde viven (sus remotos, 10/12/2026), del mismo dueño que la web.
+  // Los que se sabe dónde viven (sus remotos, 10/12/2026), del mismo dueño que la web. Slop or Not no: desde el 17/12 es
+  // una app aparte que arma con Grok (Grok le trae los posteos de los sitios que elige y él los criba); Deproslop es Mesa.
   const dueno = repoWeb().split('/')[0]
-  const conocido: Partial<Record<ModuloId, string>> = { slopornot: 'Deproslop', chwit: 'chwit' }
+  const conocido: Partial<Record<ModuloId, string>> = { chwit: 'chwit' }
   return dueno && conocido[id] ? `${dueno}/${conocido[id]}` : ''
 }
 
