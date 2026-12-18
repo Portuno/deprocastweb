@@ -1452,7 +1452,7 @@ const rutas: [string, RegExp, Ruta][] = [
       return aceptadas.has(p.id) ? 'aceptada' : 'abierta'
     }
     // Las tres secciones (2/12/2026): web, móvil y Mastropiero. Cada propuesta con la suya; cada forja, la de su propuesta.
-    const propuestas = (db.prepare(`SELECT id, titulo, detalle, area, destino, modulo, prioridad, estado, nota, en_cola, origen FROM propuestas WHERE estado = 'abierta' ORDER BY id DESC`).all() as any[]).map((p) => ({ ...p, destino: dst.destinoDeFila(p), modulo: mods.moduloDeFila(p), etapa: etapaDe(p), enCola: p.en_cola ?? null, forja: forjaDe(p.id) }))
+    const propuestas = (db.prepare(`SELECT id, titulo, detalle, area, destino, sobre, modulo, prioridad, estado, nota, en_cola, origen, creada_en FROM propuestas WHERE estado = 'abierta' ORDER BY id DESC`).all() as any[]).map((p) => ({ ...p, destino: dst.destinoDeFila(p), modulo: mods.moduloDeFila(p), etapa: etapaDe(p), enCola: p.en_cola ?? null, forja: forjaDe(p.id) }))
     const destinoDeProp = new Map<number, string>()
     for (const p of db.prepare(`SELECT p.id, p.titulo, p.detalle, p.area, p.destino FROM propuestas p WHERE p.id IN (SELECT propuesta_id FROM fragua WHERE propuesta_id IS NOT NULL)`).all() as any[]) destinoDeProp.set(p.id, dst.destinoDeFila(p))
     return {

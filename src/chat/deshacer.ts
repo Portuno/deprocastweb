@@ -5,7 +5,7 @@
  */
 import type { Db } from '../db.ts'
 
-export type Inversa = { tabla: 'salud' | 'movimientos' | 'misiones' | 'memoria'; id: number; previo?: { titulo: string; datos: Record<string, unknown> } | null }
+export type Inversa = { tabla: 'salud' | 'movimientos' | 'misiones' | 'memoria' | 'propuestas'; id: number; previo?: { titulo: string; datos: Record<string, unknown> } | null }
 
 /** Separa del resultado de una herramienta su forma de deshacerse (el modelo no la ve). */
 export function separarInversa(resultado: unknown): { resultado: unknown; inversa: Inversa | null } {
@@ -27,6 +27,8 @@ function aplicar(db: Db, x: Inversa) {
     if (cuelga) descartar()
     else try { db.prepare('DELETE FROM misiones WHERE id = ?').run(x.id) } catch { descartar() }
   } else if (x.tabla === 'memoria') db.prepare(`UPDATE memoria SET estado = 'archivada' WHERE id = ?`).run(x.id)
+  // Una nota de los tableros de La Fragua: queda descartada (no se borra: el número ya se le dijo).
+  else if (x.tabla === 'propuestas') db.prepare(`UPDATE propuestas SET estado = 'descartada', resuelta_en = ? WHERE id = ? AND estado = 'abierta'`).run(Date.now(), x.id)
 }
 
 /** Deshace las acciones de esos mensajes de herramienta. Deja una línea en la charla para que Mastropiero lo sepa. */

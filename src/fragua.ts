@@ -458,7 +458,7 @@ export async function forjarMejora(db: Db, p: { propuestaId?: number | null; ped
  * menos de dos intentos): primero las de prioridad alta, después las más viejas.
  */
 export function propuestasParaForjar(db: Db, limite: number, o: { soloAutocritica?: boolean } = {}): { id: number; titulo: string }[] {
-  // Las del móvil no se forjan acá (2/12/2026): se saltean, sin gastar el lugar de otra.
+  // Las del móvil y las de los tableros no se forjan acá: se saltean, sin gastar el lugar de otra.
   return (db.prepare(`
     SELECT p.id, p.titulo, p.detalle, p.area, p.destino, p.modulo FROM propuestas p
     WHERE p.estado = 'abierta' ${o.soloAutocritica ? "AND p.origen = 'autocritica' AND p.prioridad = 'alta'" : ''}
@@ -466,7 +466,7 @@ export function propuestasParaForjar(db: Db, limite: number, o: { soloAutocritic
       AND (SELECT COUNT(*) FROM fragua f WHERE f.propuesta_id = p.id AND f.estado != 'interrumpida') < 2
     ORDER BY CASE p.prioridad WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END, p.id`).all() as { id: number; titulo: string; detalle: string; area: string | null; destino: string | null; modulo: string | null }[])
     // Ni las de un módulo con repo propio (un artefacto, Rust): la forja las rechazaría y la noche tiraría un error (Fragua #415).
-    .filter((p) => destinoDeFila(p) !== 'movil' && !porQueNoSeForjaModulo(db, moduloDeFila(p))).slice(0, limite).map((p) => ({ id: p.id, titulo: p.titulo }))
+    .filter((p) => !porQueNoSeForjaDestino(destinoDeFila(p)) && !porQueNoSeForjaModulo(db, moduloDeFila(p))).slice(0, limite).map((p) => ({ id: p.id, titulo: p.titulo }))
 }
 
 /** La Fragua de noche: forja de a una las propuestas que tocan, hasta el límite o el tope de gasto. */

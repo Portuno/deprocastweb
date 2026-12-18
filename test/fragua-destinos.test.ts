@@ -28,12 +28,12 @@ test('Fragua en tres secciones: anotar a mano, pasar de sección con registro y 
     assert.equal(pa.destino, 'movil')
     assert.equal(pb.destino, 'mastropiero')
     assert.equal(pb.area, 'chat')
-    assert.throws(() => cambiarDestino(db, pb.id, 'cualquiera', 'a mano'), /uno de los tres/)
+    assert.throws(() => cambiarDestino(db, pb.id, 'cualquiera', 'a mano'), /uno de estos/)
     assert.deepEqual(cambiarDestino(db, pb.id, 'web', 'a mano'), { id: pb.id, destino: 'web', cambio: true })
     const reg = db.prepare('SELECT de, a, por FROM propuestas_areas WHERE propuesta_id = ?').get(pb.id) as any
     assert.deepEqual({ ...reg }, { de: 'destino:mastropiero', a: 'destino:web', por: 'a mano' })
     const cuenta = Object.fromEntries(destinosConCuenta(db).map((d) => [d.id, d.abiertas]))
-    assert.deepEqual(cuenta, { web: 1, movil: 1, mastropiero: 0 })
+    assert.deepEqual(cuenta, { web: 1, movil: 1, mastropiero: 0, proyectos: 0, humanas: 0, edificios: 0 })
     assert.match(noSeForjaPropuesta(db, pa.id) ?? '', /no se forjan acá/)
     assert.equal(noSeForjaPropuesta(db, pb.id), null)
     // La Fragua de noche se saltea las del teléfono sin gastar el lugar de otra.

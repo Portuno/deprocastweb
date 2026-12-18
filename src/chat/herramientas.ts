@@ -1523,7 +1523,7 @@ export const HERRAMIENTAS: Herramienta[] = [
     ejecutar: async (_, { db }) => {
       const { destinoDeFila } = await import('../fragua-destinos.ts')
       // «aceptada» es el nombre interno de la ya resuelta: el modelo lo leía como «aceptada para forjar» y la reabría.
-      return (db.prepare('SELECT id, titulo, detalle, area, destino, prioridad, estado, cerrada_por FROM propuestas ORDER BY id DESC LIMIT 40').all() as any[])
+      return (db.prepare('SELECT id, titulo, detalle, area, destino, sobre, prioridad, estado, cerrada_por FROM propuestas ORDER BY id DESC LIMIT 40').all() as any[])
         .map(({ detalle: _d, estado, cerrada_por, ...p }) => ({ ...p, estado: estado === 'aceptada' ? 'hecha' : estado, ...(estado === 'aceptada' && cerrada_por ? { cerrada_por } : {}), destino: destinoDeFila({ ...p, detalle: _d }) }))
     },
   },
@@ -1887,6 +1887,18 @@ ${a.detalle ?? ''}`)
       return { propuesta, estado: 'abierta', destino }
     },
     resumen: (a, r) => r?.sumada ? `sumó a la propuesta #${r.propuesta} (misma causa): ${recorte(a.titulo, 50)}` : `propuso la mejora #${r?.propuesta}: ${recorte(a.titulo, 50)}`,
+  },
+  {
+    // Los tableros de La Fragua (18/12/2026): lo que sale de la charla y no es código, para que él lo evalúe.
+    nombre: 'anotar_en_fragua', familia: 'accion',
+    descripcion: 'Anota en La Fragua algo que salió de la charla para que él lo evalúe después. No es un cambio de código (eso es proponer_mejora). Tres tableros: proyectos (una idea o un pendiente de uno de sus proyectos, o un proyecto nuevo que podría hacer; sobre = el nombre del proyecto), humanas (algo que le toca hacer a él: revisar algo, mandar un correo, llamar, decidir; sobre = el proyecto, si es de uno) y edificios (una idea para un edificio de Deprocast: Academia, La Fragua, el Panteón, Ludus u otro; sobre = cuál). Si ya hay una abierta con el mismo título, lo nuevo se suma a esa.',
+    parametros: S({ tablero: str('proyectos | humanas | edificios', { enum: ['proyectos', 'humanas', 'edificios'] }), titulo: str('Qué es, en una línea'), detalle: str('Lo que dijo y el porqué, concreto, para que lo entienda sin la charla'), sobre: str('El proyecto o el edificio, por su nombre'), prioridad: str('alta | media | baja', { enum: ['alta', 'media', 'baja'] }) }, ['tablero', 'titulo']),
+    ejecutar: async (a, { db, conversacionId }) => {
+      const superficie = (await import('../telegram.ts')).superficieDelTurno() ?? 'pantalla'
+      const r = (await import('../fragua-destinos.ts')).anotarEnTablero(db, { destino: a.tablero, titulo: a.titulo, detalle: a.detalle, sobre: a.sobre, prioridad: a.prioridad, conversacionId, origen: 'chat', superficie })
+      return { nota: r.id, tablero: r.destino, sobre: r.sobre, ...(r.sumada ? { sumada: true, aviso: `Ya estaba abierta como #${r.id}: lo nuevo quedó sumado ahí.` } : {}), _deshacer: r.sumada ? null : { tabla: 'propuestas', id: r.id } }
+    },
+    resumen: (a, r) => `${r?.sumada ? 'sumó a' : 'anotó en'} La Fragua (${a.tablero}${r?.sobre ? ` · ${r.sobre}` : ''}) #${r?.nota}: ${recorte(a.titulo, 50)}`,
   },
 
   {
@@ -3672,7 +3684,7 @@ ${a.detalle ?? ''}`)
 export const NUCLEO = [
   'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_superficies', 'encargar_a_artefacto', 'ver_dia', 'ver_agenda', 'ver_linea', 'archivar_evento', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
   'corregir_memoria', 'listar_entidades', 'ver_entidad', 'ver_misiones', 'crear_mision', 'actualizar_mision', 'anotar_side_quest', 'ver_run', 'traer_banda', 'preparar_run',
-  'marcar_mision', 'descartar_tarea_plan', 'mover_tarea_plan', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'cambiar_modulo_propuesta', 'silenciar_aviso', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
+  'marcar_mision', 'descartar_tarea_plan', 'mover_tarea_plan', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'anotar_en_fragua', 'cambiar_modulo_propuesta', 'silenciar_aviso', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
 ]
 export const GRUPOS: Record<string, string[]> = {
   liga: ['ver_encargos_artefactos', 'ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],

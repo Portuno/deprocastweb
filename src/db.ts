@@ -2627,6 +2627,7 @@ const COLUMNAS_NUEVAS: Record<string, [string, string][]> = {
     ['superficie', 'TEXT'], //      Fragua #415: por dónde llegó (WhatsApp, Telegram, pantalla, web), para ver qué superficie genera qué
     ['en_cola', 'INTEGER'], //      Fragua #215: esperando que vuelva el token para forjarse sola
     ['destino', 'TEXT'], //        web | movil | mastropiero (2/12/2026); vacío: el de su texto (fragua-destinos.ts)
+    ['sobre', 'TEXT'], //          los tableros (18/12/2026): de qué proyecto o edificio es la nota
   ],
   proyectos: [
     ['entidad_id', 'INTEGER'], // la entidad tipo proyecto (el espacio de proyecto los junta)

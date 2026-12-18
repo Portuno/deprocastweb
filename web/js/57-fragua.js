@@ -11,6 +11,9 @@ let fraguaEspera = null
 let frArea = null
 /** La sección (2/12/2026): web (este código), movil (la app del teléfono, otro repo) o mastropiero (el cerebro). */
 let frDestino = 'web'
+/** Los tableros (18/12/2026): Proyectos, Tareas humanas y Edificios. Notas para evaluar, no código; se filtran por «sobre». */
+const FR_TABLEROS = ['proyectos', 'humanas', 'edificios']
+let frSobre = null
 /** Fragua #370: dos pestañas. La Fragua (las sugerencias) y La Forja (donde se hacen los cambios), cada una con sus estados. */
 let frVista = 'fragua'
 let frEtapa = 'todas'
@@ -19,16 +22,16 @@ const ETAPAS_FR = [['abierta', 'Abiertas'], ['aceptada', 'Aceptadas'], ['en cola
 const FILTROS_FORJA = [['curso', 'En curso', ['haciendo']], ['fallo', 'Falló', ['rota', 'fallo', 'interrumpida']], ['listo', 'Diff listo', ['lista', 'permisos']], ['aplicada', 'Aplicada', ['aplicada']]]
 
 function montarFragua(seccion) {
-  if (['web', 'movil', 'mastropiero'].includes(seccion)) { frDestino = seccion; frArea = null }
+  if (['web', 'movil', 'mastropiero', ...FR_TABLEROS].includes(seccion)) { frDestino = seccion; frArea = null; frSobre = null }
   $('#principal').innerHTML = `
     <div class="titulo"><h1>La Fragua</h1><p>Donde Mastropiero mejora su propio código sin tocar lo que está andando. Cada mejora se escribe en una copia aparte, se compila y se prueba entera (todo lo que toca del servidor trae su test); vos leés el cambio y decidís. Nada entra solo.</p></div>
     <div class="pestanas-espacio fr-vistas" role="tablist" id="fr-vistas"></div>
     <nav class="fr-destinos" id="fr-destinos"></nav>
     <div class="pasos"><span><b>1</b>Propuesta o pedido</span><span><b>2</b>Elige archivos y arma un plan</span><span><b>3</b>Escribe en una rama aparte</span><span><b>4</b>Typecheck y tests (si falla, se corrige hasta 2 veces)</span><span><b>5</b>Vos lo aplicás y reiniciás el servidor</span></div>
     <form class="seccion" id="fr-pedir">
-      <h3>Pedir una mejora</h3>
+      <h3 id="fr-pedir-tit">Pedir una mejora</h3>
       <textarea name="pedido" rows="2" placeholder="Qué querés que cambie, con el detalle que tengas («que en la Criba la tecla d también descarte»). O forjá una de las propuestas de abajo." class="w-full"></textarea>
-      <div class="fila mt-2"><span class="tenue" style="flex:1;font-size:12.5px">Mejor si es algo concreto y chico: un cambio por forja.</span><button class="btn btn-chico" id="fr-noche" type="button" title="Forjar sola de noche (y la cola cuando vuelve el token)">De noche: …</button><button class="btn btn-primario" id="fr-pedir-btn">⚒ Forjar</button></div>
+      <div class="fila mt-2"><span class="tenue" id="fr-pedir-pista" style="flex:1;font-size:12.5px">Mejor si es algo concreto y chico: un cambio por forja.</span><button class="btn btn-chico" id="fr-noche" type="button" title="Forjar sola de noche (y la cola cuando vuelve el token)">De noche: …</button><button class="btn btn-primario" id="fr-pedir-btn">⚒ Forjar</button></div>
     </form>
     <div id="fr-cuerpo"></div>
     <div id="fr-errores"></div>`
@@ -38,7 +41,12 @@ function montarFragua(seccion) {
     if (!p) return
     try {
       if (frDestino === 'web') { await api('/fragua', { pedido: p }); toast('A la fragua<small>Tarda unos minutos; te aviso en Hoy.</small>') }
-      else {
+      else if (FR_TABLEROS.includes(frDestino)) {
+        // Un tablero: queda anotada, con el proyecto o edificio que se está mirando (o el que nombre el texto).
+        const [titulo, ...resto] = p.split(/\n+/)
+        const r = await api('/propuestas', { titulo: titulo.slice(0, 160), detalle: resto.join('\n'), destino: frDestino, sobre: frSobre && frSobre !== '—' ? frSobre : null })
+        toast(r.sumada ? `Sumada a #${r.id}` : `#${r.id} anotada${r.sobre ? `<small>${esc(r.sobre)}</small>` : ''}`, 'suave')
+      } else {
         // Móvil: queda anotada (se hace con Claude Code en su repo). Mastropiero: anotada en su sección y a forjar.
         const [titulo, ...resto] = p.split(/\n+/)
         const r = await api('/propuestas', { titulo: titulo.slice(0, 160), detalle: resto.join('\n') || p, destino: frDestino })
@@ -112,27 +120,33 @@ async function refrescarFragua() {
   const vencido = !!tk.vencido
   // Las tres secciones: cada una con lo suyo (propuestas, grupos, forjas y cerradas).
   const destino = frDestino
-  const esMovil = destino === 'movil'
+  const esTablero = FR_TABLEROS.includes(destino)
+  const esMovil = destino === 'movil' || esTablero
   const dst = (d.destinos ?? []).find((x) => x.id === destino) ?? { nombre: destino, cubre: '', url: null, repo: '' }
   const enDestino = (x) => (x?.destino ?? 'web') === destino
-  const props = d.propuestas.filter(enDestino)
+  const sobreOk = (p) => !esTablero || !frSobre || (frSobre === '—' ? !p.sobre : p.sobre === frSobre)
+  const todasDelDestino = d.propuestas.filter(enDestino)
+  const props = todasDelDestino.filter(sobreOk)
   pintarDestinos(d.destinos ?? [], dst)
   // Las agrupadas por causa (Fragua #208) se muestran dentro de su grupo, no sueltas.
   const porId = new Map(d.propuestas.map((p) => [p.id, p]))
-  const grupos = (d.grupos ?? []).filter((g) => enDestino(porId.get(g.principal)))
+  const grupos = esTablero ? [] : (d.grupos ?? []).filter((g) => enDestino(porId.get(g.principal)))
   const enGrupo = new Set(grupos.flatMap((g) => g.ids))
   // Las categorías, contadas dentro de la sección (las vacías no se muestran).
   const areas = (d.areas ?? []).map((a) => { const xs = props.filter((p) => p.area === a.id); return { ...a, abiertas: xs.length, altas: xs.filter((p) => p.prioridad === 'alta').length } }).filter((a) => a.abiertas || a.id === frArea)
   const area = frArea && areas.some((a) => a.id === frArea) ? frArea : 'todas'
   const etapa = ETAPAS_FR.some(([k]) => k === frEtapa) ? frEtapa : 'todas'
   const sueltas = props.filter((p) => !enGrupo.has(p.id) && (area === 'todas' || p.area === area) && (etapa === 'todas' || p.etapa === etapa))
-  const chipsArea = areas.length > 1 ? `<div class="chips fr-areas">${areas.map((a) => `<button class="chip ${a.id === area ? 'on' : ''}" data-fr-area="${a.id}" title="${esc(a.cubre)}">${esc(a.nombre)} <small>${a.abiertas}${a.altas ? ` · ${a.altas} alta${a.altas === 1 ? '' : 's'}` : ''}</small></button>`).join('')}<button class="chip ${area === 'todas' ? 'on' : ''}" data-fr-area="todas">Todas <small>${props.length}</small></button></div>` : ''
+  // En los tableros, en vez de las categorías, por proyecto o edificio (y las que no dicen de cuál).
+  const sinSobre = todasDelDestino.filter((p) => !p.sobre).length
+  const chipsSobre = esTablero && ((dst.porSobre ?? []).length + (sinSobre ? 1 : 0)) > 1 ? `<div class="chips fr-areas">${(dst.porSobre ?? []).map((x) => `<button class="chip ${x.nombre === frSobre ? 'on' : ''}" data-fr-sobre="${esc(x.nombre)}">${esc(x.nombre)} <small>${x.n}</small></button>`).join('')}${sinSobre ? `<button class="chip ${frSobre === '—' ? 'on' : ''}" data-fr-sobre="—">${destino === 'humanas' ? 'Sueltas' : 'Sin nombre'} <small>${sinSobre}</small></button>` : ''}<button class="chip ${frSobre ? '' : 'on'}" data-fr-sobre="">Todas <small>${todasDelDestino.length}</small></button></div>` : ''
+  const chipsArea = esTablero ? chipsSobre : areas.length > 1 ? `<div class="chips fr-areas">${areas.map((a) => `<button class="chip ${a.id === area ? 'on' : ''}" data-fr-area="${a.id}" title="${esc(a.cubre)}">${esc(a.nombre)} <small>${a.abiertas}${a.altas ? ` · ${a.altas} alta${a.altas === 1 ? '' : 's'}` : ''}</small></button>`).join('')}<button class="chip ${area === 'todas' ? 'on' : ''}" data-fr-area="todas">Todas <small>${props.length}</small></button></div>` : ''
   const forjas = esMovil ? [] : d.forjas.filter(enDestino)
   const cerradas = (d.cerradas ?? []).filter(enDestino)
   const noSePuede = esMovil ? null : d.noSePuede
   const descartadas = cerradas.filter((c) => c.estado === 'descartada')
   const cuentaEtapa = (k) => (k === 'descartada' ? descartadas.length : props.filter((p) => p.etapa === k).length)
-  const chipsEtapa = `<div class="chips fr-etapas">${ETAPAS_FR.map(([k, n]) => `<button class="chip ${k === etapa ? 'on' : ''}" data-fr-etapa="${k}">${n} <small>${cuentaEtapa(k)}</small></button>`).join('')}<button class="chip ${etapa === 'todas' ? 'on' : ''}" data-fr-etapa="todas">Todas</button></div>`
+  const chipsEtapa = `<div class="chips fr-etapas">${ETAPAS_FR.filter(([k]) => !esTablero || k === 'abierta' || k === 'descartada').map(([k, n]) => `<button class="chip ${k === etapa ? 'on' : ''}" data-fr-etapa="${k}">${n} <small>${cuentaEtapa(k)}</small></button>`).join('')}<button class="chip ${etapa === 'todas' ? 'on' : ''}" data-fr-etapa="todas">Todas</button></div>`
   const modulos = d.modulos ?? []
   const modDe = (id) => modulos.find((m) => m.id === id) ?? { id, nombre: id, aqui: true }
   const vistaForja = frVista === 'forja'
@@ -145,7 +159,15 @@ async function refrescarFragua() {
   for (const [sel, ver] of [['#fr-pedir', !vistaForja], ['#fr-destinos', !vistaForja], ['.pasos', vistaForja]]) { const el = $(sel); if (el) el.hidden = !ver }
   // Dónde está lo forjado de cada una (Fragua #209): en rama, aplicada en la nube, descartada… y si lleva una semana esperando.
   const lineaForja = (f) => f ? `<p class="tenue chico fr-estado">⚒ Forja #${f.id}: ${esc(f.texto)}${f.archivos ? ` · ${f.archivos} archivos` : ''}${f.viejo ? ` · <b class="fr-viejo">hace ${f.dias} días sin aplicar</b>` : ''} <button class="btn btn-chico" data-ver="${f.id}">Ver</button>${f.enlace ? ` <a href="${esc(f.enlace)}" target="_blank" rel="noopener">diff ↗</a>` : ''}</p>` : ''
-  const tarjeta = (p) => `
+  // La nota de un tablero: de qué proyecto o edificio, cuándo salió y qué hacer con ella (no se forja).
+  const notaTablero = (p) => `
+        <article class="tarjeta" data-prop="${p.id}">
+          <div class="tarjeta-cab">#${p.id}${p.sobre ? `<span class="chip">${esc(p.sobre)}</span>` : ''}${p.prioridad === 'alta' ? '<span class="estado-chip vivo">alta</span>' : ''}${p.origen === 'chat' ? '<span class="chip" title="Salió de hablar con Mastropiero">chat</span>' : ''}<span class="espacio"></span>${p.creada_en ? `<small class="tenue">${fecha(p.creada_en)}</small>` : ''}</div>
+          <h4>${esc(p.titulo)}</h4>
+          ${p.detalle ? `<p class="recorte" title="Tocá para ver todo">${esc(p.detalle)}</p>` : ''}
+          <div class="tarjeta-pie"><button class="btn btn-chico btn-primario" data-hecha>✓ Hecha</button><span class="espacio"></span><button class="btn btn-chico" data-fr-seccion title="Pasar a otra sección">⇄</button><button class="btn btn-chico" data-mover title="Pasala a un encargo, una idea o un proyecto">Mover a…</button><button class="btn btn-chico" data-descartar>Descartar</button></div>
+        </article>`
+  const tarjeta = (p) => esTablero ? notaTablero(p) : `
         <article class="tarjeta" data-prop="${p.id}">
           <div class="tarjeta-cab">#${p.id}<button class="chip" data-fr-cambiar-area title="Cambiar de categoría (queda registro de la anterior)">${esc((d.areas ?? []).find((a) => a.id === p.area)?.nombre ?? p.area ?? 'sin categoría')}</button>${p.prioridad ? `<span class="estado-chip ${p.prioridad === 'alta' ? 'vivo' : ''}">${esc(p.prioridad)}</span>` : ''}${p.origen === 'bloqueos' ? '<span class="chip" title="La armó sola el vigía de bloqueos">vigía</span>' : ''}${p.etapa && p.etapa !== 'abierta' ? `<span class="estado-chip ${p.etapa === 'aceptada' ? 'ok' : ''}">${esc(p.etapa)}</span>` : ''}<button class="chip" data-fr-modulo title="Módulo (en qué repo va el cambio)">${esc(modDe(p.modulo).nombre)}</button></div>
           <h4>${esc(p.titulo)}</h4>
@@ -170,9 +192,9 @@ async function refrescarFragua() {
     </section>` : ''}
     <section class="seccion">
       ${chipsEtapa}${chipsArea}
-      <div class="seccion-cab"><h3>Propuestas abiertas · ${area === 'todas' ? props.length : `${sueltas.length} de ${props.length}`}</h3>${props.length ? `<button class="btn btn-chico btn-primario" data-fr-copiar-todo title="Copia todas las propuestas abiertas, de todas las categorías (título, categoría, prioridad y detalle), para pegarlas en el chat o en Claude Code">📋 Copiar todo</button>` : ''}<span class="tenue">Las deja Mastropiero cuando ve algo para mejorar (o se las pedís en el chat). Forjar una la convierte en un cambio para revisar. Un commit que dice «Fragua #N» la cierra sola.</span></div>
+      <div class="seccion-cab"><h3>${esTablero ? 'Abiertas' : 'Propuestas abiertas'} · ${area === 'todas' ? props.length : `${sueltas.length} de ${props.length}`}</h3>${props.length ? `<button class="btn btn-chico btn-primario" data-fr-copiar-todo title="Copia todas las propuestas abiertas, de todas las categorías (título, categoría, prioridad y detalle), para pegarlas en el chat o en Claude Code">📋 Copiar todo</button>` : ''}${esTablero ? '' : '<span class="tenue">Las deja Mastropiero cuando ve algo para mejorar (o se las pedís en el chat). Forjar una la convierte en un cambio para revisar. Un commit que dice «Fragua #N» la cierra sola.</span>'}</div>
       ${etapa === 'descartada' ? (descartadas.map((c) => `<div class="forja-fila" data-cerrada="${c.id}"><span class="num">#${c.id}</span><span class="que"><b title="${esc(c.titulo)}">${esc(c.titulo)}</b><small>${fecha(c.resueltaEn)}</small></span><span></span><span></span></div>`).join('') || '<p class="tenue">Nada.</p>')
-        : sueltas.length ? `<div class="tarjetas">${sueltas.map(tarjeta).join('')}</div>` : props.length ? '<p class="tenue">Nada en este filtro.</p>' : '<p class="vacio">No hay propuestas abiertas. Pedí una mejora arriba o contale al chat qué cambiarías.</p>'}
+        : sueltas.length ? `<div class="tarjetas">${sueltas.map(tarjeta).join('')}</div>` : props.length ? '<p class="tenue">Nada en este filtro.</p>' : esTablero ? '<p class="vacio">Vacío.</p>' : '<p class="vacio">No hay propuestas abiertas. Pedí una mejora arriba o contale al chat qué cambiarías.</p>'}
     </section>
     ${cerradas.length ? `<section class="seccion"><details>
       <summary><h3 class="en-linea">Cerradas en las últimas dos semanas · ${cerradas.length}</h3> <span class="tenue">las que cerró un commit se pueden reabrir</span></summary>
@@ -207,6 +229,7 @@ async function refrescarFragua() {
     </section>`
   cont.innerHTML = vistaForja ? htmlForja : htmlFragua
   $$('[data-fr-area]', cont).forEach((b) => (b.onclick = () => { frArea = b.dataset.frArea; refrescarFragua() }))
+  $$('[data-fr-sobre]', cont).forEach((b) => (b.onclick = () => { frSobre = b.dataset.frSobre || null; refrescarFragua() }))
   $$('[data-fr-etapa]', cont).forEach((b) => (b.onclick = () => { frEtapa = b.dataset.frEtapa; refrescarFragua() }))
   $$('[data-fr-forja]', cont).forEach((b) => (b.onclick = () => { frForjaFiltro = b.dataset.frForja; refrescarFragua() }))
   const errores = $('#fr-errores')
@@ -215,11 +238,12 @@ async function refrescarFragua() {
   const copiarTodo = $('[data-fr-copiar-todo]', cont)
   if (copiarTodo) copiarTodo.onclick = async () => {
     const nombreArea = (id) => (d.areas ?? []).find((a) => a.id === id)?.nombre ?? id ?? 'sin categoría'
+    const deQue = (p) => (esTablero ? p.sobre ?? 'sin nombre' : nombreArea(p.area))
     const lista = props
     const texto = [
       `La Fragua de Deprocast · ${dst.nombre}${dst.repo ? ` (${dst.repo})` : ''} · Propuestas abiertas · ${lista.length} (${new Date().toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' })})`,
       ...lista.map((p) => [
-        `#${p.id} · ${nombreArea(p.area)}${p.prioridad ? ` · ${p.prioridad}` : ''} — ${p.titulo}`,
+        `#${p.id} · ${deQue(p)}${p.prioridad ? ` · ${p.prioridad}` : ''} — ${p.titulo}`,
         p.forja ? `⚒ Forja #${p.forja.id}: ${p.forja.texto}` : '',
         p.nota ? `◐ ${p.nota}` : '',
         p.detalle ?? '',
@@ -274,7 +298,7 @@ Revisá si sigue vigente en el código, implementala con tests y poné «Fragua 
       const cuerpo = v === 'encargo' || v === 'idea' ? { a: v } : { a: 'proyecto', proyecto: a.trim() }
       try { const r = await api(`/propuestas/${id}/mover`, cuerpo); toast(`#${id} movida<small>${esc(r.destino)}</small>`, 'suave'); refrescarFragua() } catch (e) { error(e) }
     }
-    $('[data-hecha]', el).onclick = async () => { try { await api(`/propuestas/${id}`, { estado: 'hecha' }); toast(`#${id} forjada`, 'suave'); refrescarFragua() } catch (e) { error(e) } }
+    $('[data-hecha]', el).onclick = async () => { try { await api(`/propuestas/${id}`, { estado: 'hecha' }); toast(`#${id} ${esTablero ? 'hecha' : 'forjada'}`, 'suave'); refrescarFragua() } catch (e) { error(e) } }
     const det = $('.recorte', el)
     if (det) det.onclick = () => det.classList.toggle('abierto')
   })
@@ -299,23 +323,31 @@ Revisá si sigue vigente en el código, implementala con tests y poné «Fragua 
   if (haciendo) fraguaEspera = setTimeout(() => cuandoSeVea(() => { if (vista === 'fragua') refrescarFragua() }), 5000)
 }
 
-/** Las tres secciones arriba: cuántas abiertas tiene cada una, su repo y (Mastropiero) el link a su página. */
+/** Las secciones arriba (las tres de código y los tres tableros): cuántas abiertas tiene cada una, su repo y (Mastropiero) el link a su página. */
 function pintarDestinos(destinos, dst) {
   const nav = $('#fr-destinos')
   if (!nav) return
-  const ICONO = { web: '◧', movil: '▯', mastropiero: '♪' }
+  const ICONO = { web: '◧', movil: '▯', mastropiero: '♪', proyectos: '◇', humanas: '✋', edificios: '⌂' }
   nav.innerHTML = `<div class="fr-destinos-fila">${destinos.map((x) => `<button class="fr-destino ${x.id === frDestino ? 'on' : ''}" data-fr-destino="${x.id}" title="${esc(x.cubre)}">
       <span class="fr-destino-ico">${ICONO[x.id] ?? '•'}</span><b>${esc(x.nombre)}</b><small>${x.abiertas}${x.altas ? ` · ${x.altas} alta${x.altas === 1 ? '' : 's'}` : ''}</small></button>`).join('')}</div>
     <div class="fr-destino-pie tenue chico">${esc((dst.cubre ?? '').replace(/^./, (x) => x.toUpperCase()))}${dst.url ? ` · <a href="${esc(dst.url)}" target="_blank" rel="noopener">${esc(dst.repo)} ↗</a>` : ''}${frDestino === 'movil' ? ' · se hace con Claude Code' : ''}${frDestino === 'mastropiero' ? ' · <button class="btn btn-chico" data-fr-ver-mastro>Ver a Mastropiero →</button>' : ''}</div>`
-  $$('[data-fr-destino]', nav).forEach((b) => (b.onclick = () => { if (frDestino === b.dataset.frDestino) return; frDestino = b.dataset.frDestino; frArea = null; refrescarFragua() }))
+  $$('[data-fr-destino]', nav).forEach((b) => (b.onclick = () => { if (frDestino === b.dataset.frDestino) return; frDestino = b.dataset.frDestino; frArea = null; frSobre = null; refrescarFragua() }))
   const ver = $('[data-fr-ver-mastro]', nav)
   if (ver) ver.onclick = () => irA('mastropiero')
   const pasos = $('#principal .pasos')
-  if (pasos) pasos.style.display = frDestino === 'movil' ? 'none' : ''
+  const tablero = FR_TABLEROS.includes(frDestino)
+  if (pasos) pasos.style.display = frDestino === 'movil' || tablero ? 'none' : ''
+  const tit = $('#fr-pedir-tit')
+  if (tit) tit.textContent = tablero ? 'Anotar' : 'Pedir una mejora'
+  const pista = $('#fr-pedir-pista')
+  if (pista) pista.textContent = tablero ? '' : 'Mejor si es algo concreto y chico: un cambio por forja.'
+  const noche = $('#fr-noche')
+  if (noche) noche.style.display = tablero || frDestino === 'movil' ? 'none' : ''
   const pedido = $('#fr-pedir textarea')
-  if (pedido) pedido.placeholder = frDestino === 'movil' ? 'Qué cambiar en la app del teléfono. Queda anotada para Claude Code.' : frDestino === 'mastropiero' ? 'Qué cambiar en cómo piensa, habla o decide Mastropiero.' : 'Qué querés que cambie, con el detalle que tengas («que en la Criba la tecla d también descarte»). O forjá una de las propuestas de abajo.'
+  const QUE = { proyectos: 'Una idea o un pendiente de un proyecto (con su nombre).', humanas: 'Algo que te toca hacer: revisar, mandar un correo, decidir.', edificios: 'Una idea para la Academia, La Fragua, el Panteón, Ludus…' }
+  if (pedido) pedido.placeholder = tablero ? QUE[frDestino] : frDestino === 'movil' ? 'Qué cambiar en la app del teléfono. Queda anotada para Claude Code.' : frDestino === 'mastropiero' ? 'Qué cambiar en cómo piensa, habla o decide Mastropiero.' : 'Qué querés que cambie, con el detalle que tengas («que en la Criba la tecla d también descarte»). O forjá una de las propuestas de abajo.'
   const btn = $('#fr-pedir-btn')
-  if (btn) btn.textContent = frDestino === 'movil' ? '＋ Anotar' : '⚒ Forjar'
+  if (btn) btn.textContent = frDestino === 'movil' || tablero ? '＋ Anotar' : '⚒ Forjar'
 }
 
 function pintarDiff(diff) {

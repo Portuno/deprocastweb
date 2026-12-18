@@ -45,7 +45,8 @@ const POR_TITULO: [RegExp, ModuloId][] = [
   [/\bpante[oó]n\b/i, 'mastropiero'],
   [/\bacademia\b/i, 'academia'],
 ]
-const POR_DESTINO: Record<DestinoId, ModuloId> = { web: 'deprocastweb', movil: 'deprocastmobile', mastropiero: 'mastropiero' }
+// Los tableros (proyectos, tareas humanas, edificios) no se forjan: su módulo no importa, queda el de la web.
+const POR_DESTINO: Record<DestinoId, ModuloId> = { web: 'deprocastweb', movil: 'deprocastmobile', mastropiero: 'mastropiero', proyectos: 'deprocastweb', humanas: 'deprocastweb', edificios: 'deprocastweb' }
 
 type Fila = { modulo?: string | null; destino?: string | null; area?: string | null; titulo?: string | null; detalle?: string | null }
 

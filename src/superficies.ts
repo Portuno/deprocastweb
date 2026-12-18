@@ -84,8 +84,8 @@ export const SUPERFICIES: Superficie[] = [
   },
   {
     id: 'fragua', nombre: 'La Fragua', tipo: 'artefacto', estado: () => 'siempre',
-    lee: 'propuestas y forjas', escribe: 'propuestas (web, móvil, Mastropiero)', dispara: 'forjas, solo cuando él lo pide',
-    herramientas: ['proponer_mejora', 'listar_propuestas', 'forjar_mejora'], falta: 'La forja trabaja en la web y en Mastropiero; el móvil se propone pero no se forja solo.',
+    lee: 'propuestas y forjas', escribe: 'propuestas (web, móvil, Mastropiero) y notas para evaluar (proyectos, tareas humanas, edificios)', dispara: 'forjas, solo cuando él lo pide',
+    herramientas: ['proponer_mejora', 'anotar_en_fragua', 'listar_propuestas', 'forjar_mejora'], falta: 'La forja trabaja en la web y en Mastropiero; el móvil se propone pero no se forja solo.',
   },
   {
     id: 'artefactos', nombre: 'Artefactos con repo propio (Slop or Not, Chwit, Morpheon…)', tipo: 'artefacto',
