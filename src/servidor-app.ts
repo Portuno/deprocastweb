@@ -2058,6 +2058,7 @@ async function vozDeDispositivo(req: http.IncomingMessage, url: URL, disp: impor
   }
   const r = await d.recibirVoz(db, disp, audio, url.searchParams.get('nombre') || 'voz.m4a', {
     modo, inicio: n('inicio'), fin: n('fin'), ruidoDb: n('ruidoDb'), proximidad: url.searchParams.get('proximidad') === '1', caminando: url.searchParams.get('caminando') === '1', lat: n('lat'), lon: n('lon'), nota: url.searchParams.get('nota') === '1',
+    db: n('db'), dbMax: n('dbMax'), piso: n('piso'), llamada: n('llamada'),
   })
   return { codigo: 201, cuerpo: r }
 }
@@ -2455,6 +2456,34 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
         const m = e instanceof Error ? e.message : String(e)
         return responder(/vino vacío|no tenía voz|no es un audio|inválid/i.test(m) ? 422 : 503, { error: m })
       }
+    }
+    // Fragua #459: su voz. Se enseña frase por frase (WAV); queda solo la huella.
+    if (ruta === 'voz/propia' && req.method === 'GET') return responder(200, (await import('./voz-propia.ts')).estadoVozPropia(db))
+    if (ruta === 'voz/propia' && req.method === 'POST') {
+      const VP = await import('./voz-propia.ts')
+      if (url.searchParams.get('que') === 'olvidar') { await leerCrudo(req, 1024).catch(() => null); VP.olvidarVozPropia(db); return responder(200, VP.estadoVozPropia(db)) }
+      const audio = await leerCrudo(req, 8 * 1024 * 1024)
+      try { const r = VP.ensenarVoz(db, [new Uint8Array(audio)], { sumar: url.searchParams.get('nueva') !== '1' }); return responder(200, { ...VP.estadoVozPropia(db), consistencia: r.consistencia }) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
+    // Fragua #458: las voces de los agentes.
+    if (ruta === 'voces' && req.method === 'GET') { const V = await import('./voces-agentes.ts'); return responder(200, { agentes: await V.tarjetas(db), nube: (await import('./voz.ts')).VOCES_MASTROPIERO }) }
+    if (ruta === 'voces' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
+      try { const clave = String(b.clave ?? ''); return responder(200, { clave, voz: await (await import('./voces-agentes.ts')).asignarVoz(db, clave, b.voz ?? {}) }) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
+    if (ruta === 'voces/probar' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
+      try { return responder(200, { audio: (await (await import('./voz.ts')).audioDePrueba(String(b.texto ?? ''), String(b.nube ?? ''))).toString('base64') }) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
+    // Fragua #457 y #460: las llamadas en vivo y las marcas de la grabadora.
+    if (ruta === 'llamada' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
+      const L = await import('./llamadas-vivo.ts')
+      try { return responder(200, b.que === 'terminar' ? await L.terminarLlamada(db, Number(b.id)) : L.empezarLlamada(db, disp.id, typeof b.agente === 'string' && b.agente ? b.agente : 'mastropiero')) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
+    if (ruta === 'marca' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
+      return responder(200, (await import('./llamadas-vivo.ts')).marcar(db, disp.id, { en: Number(b.en) || undefined, nota: typeof b.nota === 'string' ? b.nota : null }))
     }
     // Las voces: lo último que se dijo (con su hablante), los hablantes, vincular uno a una persona, olvidarlo.
     const voces = await import('./hablantes.ts')

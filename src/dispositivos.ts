@@ -14,7 +14,13 @@ import type { Db } from './db.ts'
 export type Dispositivo = { id: number; nombre: string; plataforma: string; tipo: string; estado: string; prefijo: string; creadoEn: number; ultimaVez: number | null; revocadoEn: number | null }
 export const TIPOS_DISPOSITIVO = ['telefono', 'tableta', 'reloj', 'compu', 'otro'] as const
 export type ModoVoz = 'dictado' | 'pasivo' | 'conversacion'
-export type MetaVoz = { modo: ModoVoz; inicio?: number; fin?: number; proximidad?: boolean; ruidoDb?: number; caminando?: boolean; lat?: number; lon?: number; nota?: boolean }
+export type MetaVoz = { modo: ModoVoz; inicio?: number; fin?: number; proximidad?: boolean; ruidoDb?: number; caminando?: boolean; lat?: number; lon?: number; nota?: boolean
+  /** Fragua #460: el nivel real del tramo (dBFS): medio, máximo y el piso de ruido. */
+  db?: number; dbMax?: number; piso?: number
+  /** Fragua #457: el tramo es un turno de una llamada en vivo (su id). */
+  llamada?: number }
+/** «silencio» en una llamada: «me estás pisando». Para al agente y no se manda (Fragua #457). */
+export const esSilencio = (t: string) => /^\W*(silencio|callate|cállate|para|pará|pare)([\s,]+(por favor|un segundo|un poco))?\W*$/i.test(t.trim())
 
 const CODIGO_MS = 10 * 60_000
 const INTENTOS = 5
@@ -88,7 +94,7 @@ export function autenticarDispositivo(db: Db, autorizacion: string | undefined, 
  * Un segmento de voz: se transcribe (el audio no se guarda) y va a donde corresponde según el modo. Devuelve el texto y
  * a dónde fue.
  */
-export async function recibirVoz(db: Db, d: Dispositivo, audio: Buffer, nombre: string, meta: MetaVoz, ahora = Date.now()): Promise<{ texto: string; destino: 'chat' | 'nota' | 'conversacion' | 'nada'; piezaId?: number; hablante?: import('./hablantes.ts').Hablante | null }> {
+export async function recibirVoz(db: Db, d: Dispositivo, audio: Buffer, nombre: string, meta: MetaVoz, ahora = Date.now()): Promise<{ texto: string; destino: 'chat' | 'nota' | 'conversacion' | 'nada' | 'ajeno' | 'silencio'; piezaId?: number; hablante?: import('./hablantes.ts').Hablante | null; esEl?: boolean | null }> {
   if (!audio.length) throw new Error('El audio vino vacío')
   const tr = await transcribir(db, audio, nombre || 'voz.m4a')
   const texto = (typeof tr === 'string' ? tr : tr.texto).trim()
@@ -103,22 +109,29 @@ export async function recibirVoz(db: Db, d: Dispositivo, audio: Buffer, nombre: 
     db.prepare('INSERT INTO voz_segmentos (dispositivo_id, modo, texto, meta, destino, creado_en) VALUES (?, ?, ?, ?, ?, ?)').run(d.id, meta.modo, texto, JSON.stringify({ ...meta, ruido }), 'ruido', ahora)
     return { texto: '', destino: 'nada' }
   }
+  // Fragua #457: en una llamada, «silencio» es «me estás pisando»: el teléfono ya calló al agente; no va al chat.
+  if (meta.llamada && esSilencio(texto)) {
+    db.prepare('INSERT INTO voz_segmentos (dispositivo_id, modo, texto, meta, destino, creado_en) VALUES (?, ?, ?, ?, ?, ?)').run(d.id, meta.modo, texto, JSON.stringify(meta), 'silencio', ahora)
+    return { texto, destino: 'silencio' }
+  }
   const colaId = meta.modo !== 'conversacion' ? await import('./google/drive.ts').then((d) => d.alDrive(db, { datos: audio, nombre: nombre || 'voz.m4a', tipo: 'audio', origen: 'teléfono', descripcion: texto })).catch(() => null) : null
-  const datos = JSON.stringify({ ...meta, dispositivo: d.nombre })
-  // Quién habló: la huella de la voz (si el audio es un WAV que se entiende) contra los hablantes conocidos.
-  const { huellaDe, leerWav } = await import('./conciencia/huella.ts')
+  // Quién habló: la huella de la voz (si el audio es un WAV que se entiende) contra los hablantes conocidos. La huella
+  // sale de 15 s del medio (Fragua #134: sobre el audio entero trababa el servidor).
   const voces = await import('./hablantes.ts')
-  const wav = leerWav(new Uint8Array(audio))
-  // La huella sale de 15 s del medio: alcanza para reconocer la voz, y sobre el audio entero trababa el servidor
-  // segundos (Fragua #134: «bloqueo de 5545 ms (POST /api/dispositivo/voz)»).
-  const tramo = wav ? Math.min(wav.muestras.length, wav.sr * 15) : 0
-  const desde = wav ? Math.max(0, Math.floor((wav.muestras.length - tramo) / 2)) : 0
-  const huella = wav ? huellaDe(wav.muestras.subarray(desde, desde + tramo), wav.sr) : null
+  const VP = await import('./voz-propia.ts')
+  const huella = VP.huellaDeWav(new Uint8Array(audio))
   const quien = huella ? voces.identificar(db, huella, ahora) : null
   voces.anotarTurno(db, { dispositivoId: d.id, hablanteId: quien?.hablante.id ?? null, texto, inicio: meta.inicio ?? ahora, fin: meta.fin, modo: meta.modo }, ahora)
+  // Fragua #459: ¿es él? Queda en el tramo y en la pieza. Si seguro no es él, no entra como suyo ni va solo al chat.
+  const marca = VP.esEl(db, huella)
+  const datos = JSON.stringify({ ...meta, dispositivo: d.nombre, esEl: marca.es, parecidoEl: marca.parecido })
+  if (marca.es === false && meta.modo !== 'conversacion') {
+    db.prepare('INSERT INTO voz_segmentos (dispositivo_id, modo, texto, meta, destino, creado_en) VALUES (?, ?, ?, ?, ?, ?)').run(d.id, meta.modo, texto, datos, 'ajeno', ahora)
+    return { texto, destino: 'ajeno', hablante: quien?.hablante ?? null, esEl: false }
+  }
   if (meta.modo === 'conversacion') {
     db.prepare('INSERT INTO voz_segmentos (dispositivo_id, modo, texto, meta, destino, creado_en) VALUES (?, ?, ?, ?, ?, ?)').run(d.id, meta.modo, texto, datos, 'conversacion', ahora)
-    return { texto, destino: 'conversacion', hablante: quien?.hablante ?? null }
+    return { texto, destino: 'conversacion', hablante: quien?.hablante ?? null, esEl: marca.es }
   }
   if (meta.modo === 'dictado') {
     const { conversacionHoy, enviar } = await import('./chat/index.ts')
@@ -127,23 +140,25 @@ export async function recibirVoz(db: Db, d: Dispositivo, audio: Buffer, nombre: 
     const cuando = new Date(meta.inicio ?? ahora).toTimeString().slice(0, 5)
     const lugar = meta.lat != null && meta.lon != null ? ` en ${meta.lat.toFixed(5)},${meta.lon.toFixed(5)}` : ''
     // Mobile 2.12: un audio de mantener apretado (como en WhatsApp) es un mensaje dicho, no la charla en vivo.
-    const extra = meta.nota
+    const extra = meta.llamada
+      ? `(Llamada en vivo desde ${d.nombre}, ${cuando}: te escucha, no te lee. Contestá como en una llamada: corto, una idea por vez, sin listas, tablas ni links. Lo que decida, anotalo en el momento.)`
+      : meta.nota
       ? `(Audio desde ${d.nombre} a las ${cuando}${lugar}: lo dijo en vez de escribirlo. Contestá como a un mensaje escrito, con el formato que haga falta.)`
       : `(Dictado desde ${d.nombre} a las ${cuando}${lugar}${meta.caminando ? ', caminando' : ''}. Es una charla en vivo mientras camina: contestá corto y para escuchar, de a una cosa; si pide una lista para pensar, dala de a un ítem por vez. Lo que decida, anotalo en el momento.)`
     void enviar(db, conversacionHoy(db).id, texto, { via: 'voz', extra }).catch((e) => console.error('  voz → chat:', e instanceof Error ? e.message : e))
     const seg = Number(db.prepare('INSERT INTO voz_segmentos (dispositivo_id, modo, texto, meta, destino, creado_en) VALUES (?, ?, ?, ?, ?, ?)').run(d.id, meta.modo, texto, datos, 'chat', ahora).lastInsertRowid)
     archivar(db, { colaId, nombre: nombre || 'voz.m4a', segmentoId: seg, texto, segmentos }, ahora)
-    return { texto, destino: 'chat' }
+    return { texto, destino: 'chat', esEl: marca.es }
   }
   // Lo que nombra en una nota de voz también puede ir a su Librería (Fragua #181).
   void import('./obras-menciones.ts').then((o) => o.detectarObras(db, texto, 'nota de voz')).catch(() => {})
   const { ingerir } = await import('./mastropiero.ts')
   const cuando = new Date(meta.inicio ?? ahora)
   const titulo = `Voz · ${cuando.toLocaleString('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${meta.caminando ? ' · caminando' : ''}`
-  const { corpusId } = ingerir(db, { fuente: 'operador', titulo, contenido: texto, dominio: 'voz', origenId: `voz:${d.id}:${meta.inicio ?? ahora}`, meta: { voz: { ...meta, dispositivo: d.nombre } } }, ahora)
+  const { corpusId } = ingerir(db, { fuente: 'operador', titulo, contenido: texto, dominio: 'voz', origenId: `voz:${d.id}:${meta.inicio ?? ahora}`, meta: { voz: { ...meta, dispositivo: d.nombre, esEl: marca.es, parecidoEl: marca.parecido } } }, ahora)
   const seg = Number(db.prepare('INSERT INTO voz_segmentos (dispositivo_id, modo, texto, meta, destino, pieza_id, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?)').run(d.id, meta.modo, texto, datos, 'nota', corpusId, ahora).lastInsertRowid)
   archivar(db, { colaId, nombre: nombre || 'voz.m4a', segmentoId: seg, piezaId: corpusId, texto, segmentos }, ahora)
-  return { texto, destino: 'nota', piezaId: corpusId }
+  return { texto, destino: 'nota', piezaId: corpusId, esEl: marca.es }
 }
 
 /** Lo mínimo para que la app abra al instante: el chat de Hoy (lo último) y cuántas cosas esperan tu ok. */

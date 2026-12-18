@@ -14,6 +14,8 @@ import { enviar } from './chat/index.ts'
 /** Las voces castellanas de kokoro. Santa por defecto (grave): la del maestro, hasta tener una mejor. */
 export const VOCES_MASTROPIERO: Record<string, string> = { em_santa: 'Santa (grave)', em_alex: 'Alex', ef_dora: 'Dora' }
 export const vozDeMastropiero = (db: Db) => {
+  // Primero la del gestor de voces (Fragua #458); si no, la que se eligió antes en Ajustes.
+  try { const g = JSON.parse(ajuste(db, 'voces_agentes') ?? '{}')?.mastropiero?.nube; if (g && VOCES_MASTROPIERO[g]) return g } catch { /* sin asignar */ }
   const v = ajuste(db, 'voz_mastropiero')
   return v && VOCES_MASTROPIERO[v] ? v : 'em_santa'
 }
@@ -25,10 +27,10 @@ export function _probarVoz(o: { sintetizar?: typeof sintetizar; transcribir?: ty
   if (o.transcribir) transcribir = o.transcribir
 }
 
-/** Lo que no se lee en voz alta: las citas [#id], el markdown, los links. */
-export function paraDecir(texto: string): string {
+/** Lo que no se lee en voz alta: las citas [#id] (o «pieza 123», si el agente las lee: Fragua #458), el markdown, los links. */
+export function paraDecir(texto: string, citas = false): string {
   return texto
-    .replace(/\[#\d+\]/g, '')
+    .replace(/\[#(\d+)\]/g, citas ? ' (pieza $1)' : '')
     .replace(/https?:\/\/\S+/g, 'el link')
     .replace(/[*_`#>|]+/g, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -36,9 +38,18 @@ export function paraDecir(texto: string): string {
     .trim()
 }
 
+/** Para probar una voz de la nube antes de asignarla (Fragua #458): el mp3 de una frase corta, sin guardarlo. */
+export async function audioDePrueba(texto: string, voz: string): Promise<Buffer> {
+  if (!VOCES_MASTROPIERO[voz]) throw new Error(`No hay una voz «${voz}» en la nube`)
+  const t = paraDecir(texto).slice(0, 240) || 'Hola. Así sueno.'
+  return sintetizar(t, voz)
+}
+
 /** El audio de una frase con la voz de Mastropiero (guardado: la misma frase no se pide dos veces). */
 export async function decir(db: Db, texto: string, dir: string, voz = vozDeMastropiero(db)): Promise<string | null> {
-  const t = paraDecir(texto).slice(0, 600)
+  let citas = false
+  try { citas = !!JSON.parse(ajuste(db, 'voces_agentes') ?? '{}')?.mastropiero?.citas } catch { /* sin asignar */ }
+  const t = paraDecir(texto, citas).slice(0, 600)
   if (!t) return null
   const archivo = `tts-${crypto.createHash('sha1').update(`${voz}|${t}`).digest('hex').slice(0, 16)}.mp3`
   const ruta = path.join(dir, archivo)

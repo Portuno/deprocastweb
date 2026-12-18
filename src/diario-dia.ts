@@ -15,7 +15,7 @@ import { metros } from './ubicacion.ts'
 
 export type Momento = {
   en: number
-  tipo: 'sueno' | 'sonado' | 'evento' | 'parada' | 'trayecto' | 'foto' | 'charla' | 'comida' | 'ejercicio' | 'animo' | 'salud' | 'gasto' | 'musica' | 'bluetooth' | 'llamada' | 'mensajes' | 'sitios'
+  tipo: 'sueno' | 'sonado' | 'evento' | 'parada' | 'trayecto' | 'foto' | 'charla' | 'comida' | 'ejercicio' | 'animo' | 'salud' | 'gasto' | 'musica' | 'bluetooth' | 'llamada' | 'mensajes' | 'sitios' | 'marca'
   icono: string
   titulo: string
   sub: string | null
@@ -162,6 +162,15 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
     }
   }
 
+  // ─── las llamadas en vivo con un agente (Fragua #457) y las marcas de la grabadora (Fragua #460) ───
+  if (existe(db, 'llamadas_vivo')) {
+    const L = await import('./llamadas-vivo.ts')
+    for (const l of L.llamadasEntre(db, a, b)) {
+      const fin = l.fin ?? Date.now()
+      momentos.push({ en: l.inicio, hasta: fin, tipo: 'llamada', icono: '☎', titulo: `Llamada con ${l.agente === 'mastropiero' ? 'Mastropiero' : l.agente}`, sub: `${hm(l.inicio)}–${l.fin ? hm(l.fin) : 'sigue'} · ${dur(Math.max(1, Math.round((fin - l.inicio) / MIN)))}${l.cortes ? ` · ${l.cortes} corte${l.cortes === 1 ? '' : 's'}` : ''}`, clave: `llamada_vivo:${l.id}` })
+    }
+    for (const m of L.marcasEntre(db, a, b)) momentos.push({ en: m.en, tipo: 'marca', icono: '📌', titulo: m.nota ?? 'Marca', sub: hm(m.en), clave: `marca:${m.id}` })
+  }
   // ─── quién te llamó y quién te escribió (Mobile 2.4): cada llamada, y los mensajes por hora ───
   let llamadas = 0, recibidos = 0
   if (existe(db, 'llamadas_telefono')) {

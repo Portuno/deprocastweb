@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 20
+export const VERSION = 21
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -33,7 +33,7 @@ export const RUTAS: Ruta[] = [
   { ruta: 'mensajes', metodo: 'GET', para: 'Los mensajes de la charla de hoy anteriores a uno (para cargarlos al subir)', pide: '?antes=<id>&n=60', da: '{ conversacion, hayMas, mensajes[{id, rol, texto, en}] }', desde: '2.22' },
   { ruta: 'cambio', metodo: 'GET', para: 'La marca barata de «algo cambió en Hoy»', da: '{ marca, servidorEn }', desde: '1.0' },
   { ruta: 'mensaje', metodo: 'POST', para: 'Escribirle a Mastropiero', pide: '{ texto, id?, en? }', da: '{ ok, repetido? }', desde: '1.0' },
-  { ruta: 'voz', metodo: 'POST', para: 'Un tramo de voz (WAV/M4A crudo); se transcribe', pide: 'cuerpo: audio · ?modo=dictado|pasivo|conversacion&inicio&fin&caminando&id&lat&lon&nota=1 (2.12: un audio de mantener apretado, se contesta como mensaje)', da: '{ texto, destino: chat|nota|conversacion|nada, hablante? } (422: sin voz)', desde: '1.0' },
+  { ruta: 'voz', metodo: 'POST', para: 'Un tramo de voz (WAV/M4A crudo); se transcribe', pide: 'cuerpo: audio · ?modo=dictado|pasivo|conversacion&inicio&fin&caminando&id&lat&lon&nota=1&db&dbMax&piso&llamada (2.12: un audio de mantener apretado, se contesta como mensaje)', da: '{ texto, destino: chat|nota|conversacion|nada|ajeno|silencio, hablante?, esEl? } (422: sin voz)', desde: '1.0' },
   { ruta: 'turnos', metodo: 'GET', para: 'Lo último que se dijo, con su hablante', pide: '?desde=<ms>', da: '{ turnos[{id, hablante, texto, inicio, fin, modo}], hablantes }', desde: '1.0' },
   { ruta: 'hablantes/:id', metodo: 'POST', para: 'Ponerle nombre a una voz', pide: '{ entidadId? , yo? }', da: 'Hablante', desde: '1.0' },
   { ruta: 'hablantes/:id/olvidar', metodo: 'POST', para: 'Olvidar una voz (borra su huella)', da: '{ ok }', desde: '1.0' },
@@ -109,6 +109,13 @@ export const RUTAS: Ruta[] = [
   { ruta: 'exportar', metodo: 'POST', para: 'Exportar a su Drive (carpeta Mastropiero): métricas, Validar (cribado y pendiente, CSV) o el Diario de un día', pide: '{ que: metricas|validar|diario, fecha? }', da: '{ archivos[{titulo, link}] }', desde: '2.16' },
   { ruta: 'diario', metodo: 'GET', para: 'El Diario del día: todo lo capturado en una línea (cada momento con su clave, qué borra y, las charlas, sus turnos; sin lo sacado)', pide: '?fecha=AAAA-MM-DD', da: 'DiarioDia { fecha, resumen, momentos[{…, clave, borra, partes?}], ocultos, pasosPorHora, mapa }', desde: '2.2' },
   { ruta: 'diario', metodo: 'POST', para: 'Sacar un momento del Diario: ocultarlo (queda registrado) o borrarlo también en su origen; o devolver uno oculto. No vuelve con la sincronización', pide: '{ que?: quitar|devolver, clave, como: ocultar|borrar, fecha, tipo, titulo, desde?, hasta? }', da: '{ clave, como, borrado[] } | { clave, devuelto } (422: sin clave, o borrar lo que vive afuera)', desde: '2.21' },
+  { ruta: 'voz/propia', metodo: 'GET', para: 'Si Deprocast reconoce su voz (Fragua #459): cuántas frases y desde cuándo; nunca la huella', da: '{ sabe, frases, en }', desde: '2.23' },
+  { ruta: 'voz/propia', metodo: 'POST', para: 'Enseñar su voz con una frase de referencia (WAV): queda solo la huella, no el audio. O olvidarla', pide: 'cuerpo: WAV · ?nueva=1 (la primera frase: reemplaza) | ?que=olvidar', da: '{ sabe, frases, en, consistencia } (422: la frase no tenía voz)', desde: '2.23' },
+  { ruta: 'voces', metodo: 'GET', para: 'Las voces de los agentes (Fragua #458): una tarjeta por agente con su voz asignada, y las voces de la nube', da: '{ agentes[{clave, nombre, para, input, proceso, output, hoy, voz{telefono, nube, velocidad, tono, idioma, citas}}], nube{id: nombre} }', desde: '2.23' },
+  { ruta: 'voces', metodo: 'POST', para: 'Asignar (o cambiar) la voz de un agente; queda en la nube', pide: '{ clave, voz{telefono?, nube?, velocidad?, tono?, idioma?, citas?} }', da: '{ clave, voz } (422: agente o voz que no existe)', desde: '2.23' },
+  { ruta: 'voces/probar', metodo: 'POST', para: 'Probar una voz de la nube antes de asignarla: el mp3 de una frase corta', pide: '{ nube, texto? }', da: '{ audio: base64 mp3 }', desde: '2.23' },
+  { ruta: 'llamada', metodo: 'POST', para: 'Una llamada en vivo con un agente (Fragua #457): empezar (o retomar si cortó hace menos de 10 min) y terminar (queda en el Diario y, si habló, como pieza suya)', pide: '{ que: empezar|terminar, id?, agente? }', da: '{ id, agente, inicio, fin, cortes, piezaId, retomada? | minutos, turnos }', desde: '2.23' },
+  { ruta: 'marca', metodo: 'POST', para: 'Marcar un momento mientras graba (Fragua #460): queda la hora y, si hay, una nota; aparece en el Diario', pide: '{ en?, nota? }', da: '{ id, en, nota }', desde: '2.23' },
   { ruta: 'diario/ocultos', metodo: 'GET', para: 'Lo sacado del Diario de un día (para devolver lo oculto)', pide: '?fecha=AAAA-MM-DD', da: '{ ocultos[{clave, tipo, titulo, como, en}] }', desde: '2.21' },
 ]
 

@@ -37,7 +37,7 @@ export function queBorra(clave: string): string | null {
   return ({
     salud: 'el registro de salud', suenos: 'el sueño anotado y su pieza del corpus', corpus: 'la foto y su pieza del corpus',
     voz: 'lo transcripto de esa charla', voz_turno: 'ese turno transcripto', movimientos: 'el gasto en Plata (queda anulado, con su rastro)',
-    parada: 'los puntos del recorrido de esa parada', trayecto: 'los puntos del recorrido de ese trayecto', sitios: 'esas visitas a sitios',
+    parada: 'los puntos del recorrido de esa parada', marca: 'la marca', llamada_vivo: 'el registro de la llamada (la pieza con lo que se dijo queda en el corpus)', trayecto: 'los puntos del recorrido de ese trayecto', sitios: 'esas visitas a sitios',
   } as Record<string, string>)[t] ?? null
 }
 
@@ -99,6 +99,10 @@ async function borrarOrigen(db: Db, clave: string): Promise<string[]> {
     let n = existe(db, 'recorrido_puntos') ? Number(db.prepare('DELETE FROM recorrido_puntos WHERE en >= ? AND en <= ?').run(desde, hasta).changes) : 0
     if (existe(db, 'capas_minuto')) n += Number(db.prepare('UPDATE capas_minuto SET lat = NULL, lon = NULL WHERE minuto >= ? AND minuto <= ? AND lat IS NOT NULL').run(desde, hasta).changes)
     if (n) out.push(`${n} punto${n === 1 ? '' : 's'} del recorrido`)
+  }
+  if ((t === 'marca' || t === 'llamada_vivo') && Number.isFinite(id)) {
+    const tabla = t === 'marca' ? 'voz_marcas' : 'llamadas_vivo'
+    if (existe(db, tabla) && db.prepare(`DELETE FROM ${tabla} WHERE id = ?`).run(id).changes) out.push(t === 'marca' ? 'la marca' : 'el registro de la llamada')
   }
   if (t === 'sitios' && existe(db, 'sitios_telefono') && Number.isFinite(desde) && Number.isFinite(hasta)) {
     const n = db.prepare('DELETE FROM sitios_telefono WHERE desde >= ? AND desde <= ?').run(desde, hasta).changes

@@ -73,7 +73,7 @@ let transcribir = (db: Db, audio: Buffer, nombre: string) => nanTranscribir(db, 
 let separarNota = async (db: Db, texto: string) => (await import('./tandas.ts')).vocesDeNota(db, texto)
 // Una foto que no es un registro se lee entera: texto, estructura y lo ilegible (Fragua #270). Inyectable para las pruebas.
 let ver = async (db: Db, imagen: Buffer, mime = 'image/jpeg'): Promise<LecturaImagen | string> => leerImagen(db, { datos: imagen, mime })
-let hablar = (texto: string) => sintetizar(texto, 'em_alex')
+let hablar = (texto: string, voz = 'em_alex') => sintetizar(texto, voz)
 /**
  * Un envío (mensaje, edición, audio, archivo) que se corta por timeout, sin red o un 5xx de Telegram se reintenta dos
  * veces (a los 1,5 y a los 4 s) antes de darlo por perdido. Un 4xx no: el problema es el mensaje, no la red.
@@ -677,7 +677,8 @@ async function conversar(db: Db, texto: string, o: { porVoz?: boolean } = {}) {
   const marco = respuestaSola && v.tocaVoz(v.vozDelCanal(db, v.canalVoz(nombreCanal())), !!o.porVoz) ? v.marcoParaVoz(respuestaSola) : null
   if (marco) {
     try {
-      const mp3 = await hablar(marco)
+      // La voz que le asignó a Mastropiero en el gestor de voces (Fragua #458); si no eligió, la de siempre.
+      const mp3 = await hablar(marco, (await import('./voces-agentes.ts')).vozDe(db, 'mastropiero').nube ?? 'em_alex')
       if (otroCanal()) await otroCanal()!.audio?.(mp3, 'Mastropiero')
       else {
         await pedir('sendChatAction', { chat_id: suChat(), action: 'upload_voice' }).catch(() => {})
@@ -1178,14 +1179,17 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
     A.marcar(db, ent.id, 'transcripto', { error: null })
     // Reenviado de otro chat: es la voz de otra persona (Fragua #431). No va como nota suya, ni a Sueños, ni a sus registros.
     const reenvio = reenvioDe(msg)
-    if (reenvio.reenviado) {
+    // Fragua #459: si él enseñó su voz y la huella de este audio no es la suya, tampoco es suyo (aunque no diga reenviado).
+    const VP = await import('./voz-propia.ts')
+    const ajenoPorVoz = !reenvio.reenviado && !!VP.vozPropia(db) && VP.esEl(db, VP.huellaDeAudio(datos)).es === false
+    if (reenvio.reenviado || ajenoPorVoz) {
       const a = await guardarAudioAjeno(db, t, { segundos: voz.duration ?? null, id: voz.file_unique_id ?? voz.file_id, nombre: reenvio.nombre })
       const guardado = a.pieza ?? a.repetida?.id ?? null
       if (guardado) A.marcar(db, ent.id, 'transcripto', { piezaId: guardado })
-      const quien = a.hablante ? `de ${a.hablante}${a.personaId ? '' : ' (no la tengo en tus personas)'}` : 'de otra persona (no sé de quién: WhatsApp no lo dice)'
+      const quien = a.hablante ? `de ${a.hablante}${a.personaId ? '' : ' (no la tengo en tus personas)'}` : ajenoPorVoz ? 'de otra persona (no es su voz: la huella no coincide con la que él enseñó)' : 'de otra persona (no sé de quién: WhatsApp no lo dice)'
       const ordenes = A.tomarOrdenes(db, ent.id)
       const esperando = ordenes.length ? ` Mientras este audio llegaba te pidió: ${ordenes.map((x, i) => `${i + 1}) ${x}`).join(' ')} — hacelo ahora.` : ''
-      return conversar(db, `(Audio reenviado ${quien}: NO es su voz ni lo dijo él; no le atribuyas nada de esto ni lo anotes como suyo.${guardado ? ` Quedó en su corpus como audio de un tercero [#${guardado}].` : ''} Si no sabés de quién es y importa, preguntale.${esperando}) Lo que dice el audio: ${t}`, { porVoz: true })
+      return conversar(db, `(Audio ${ajenoPorVoz ? 'con otra voz' : 'reenviado'} ${quien}: NO es su voz ni lo dijo él; no le atribuyas nada de esto ni lo anotes como suyo.${guardado ? ` Quedó en su corpus como audio de un tercero [#${guardado}].` : ''} Si no sabés de quién es y importa, preguntale.${esperando}) Lo que dice el audio: ${t}`, { porVoz: true })
     }
     // Un audio que cuenta un sueño («soñé que…») va a Sueños, no a la charla.
     if (PARECE_SUENO.test(t)) return guardarSuenoTelegram(db, { texto: t })
