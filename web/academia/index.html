@@ -471,6 +471,25 @@ function repararPerfil() {
   });
   if (cambio) guardar();
 }
+// Lo que hizo en el teléfono (o en otra pestaña): al volver a esta pestaña, se trae el perfil de la cuenta y se junta
+// (prácticas, exámenes, niveles verificados y respuestas). En medio de una tanda no se toca nada.
+async function refrescarPerfil() {
+  if (!store.db || S.px || S.ex) return;
+  try {
+    const d = await store.db.doc(`data/users/${store.uid}/perfil`).get(); const x = d.exists ? JSON.parse(JSON.stringify(d.data())) : null; if (!x) return;
+    let cambio = false;
+    const firma = p => [p.f, p.d, p.n, p.ok, p.tot].join("|"), ya = new Set((perfil.practicas || []).map(firma));
+    const faltan = (x.practicas || []).filter(p => !ya.has(firma(p)));
+    if (faltan.length) { perfil.practicas = [...(perfil.practicas || []), ...faltan].sort((a, b) => (a.f < b.f ? -1 : a.f > b.f ? 1 : 0)).slice(-500); cambio = true; }
+    perfil.examenes ??= {}; Object.entries(x.examenes || {}).forEach(([k, e]) => { const n = perfil.examenes[k]; if (!n || (e.fecha || "") > (n.fecha || "") || (e.fecha === n.fecha && e.ok > n.ok)) { perfil.examenes[k] = e; cambio = true; } });
+    Object.entries(x.dominios || {}).forEach(([k, e]) => { if ((e.verificado || 0) > ver(k)) { est(k).verificado = e.verificado; cambio = true; } });
+    perfil.resp ??= {}; Object.entries(x.resp || {}).forEach(([k, r]) => { if (!perfil.resp[k] || (r.n || 0) > (perfil.resp[k].n || 0)) { perfil.resp[k] = r; cambio = true; } });
+    if (cambio) { LS.set("academia-perfil", perfil); render(); }
+  } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refrescarPerfil(); });
+addEventListener("focus", () => refrescarPerfil());
+setInterval(() => { if (document.visibilityState === "visible") refrescarPerfil(); }, 60000);
 function guardar(que = "perfil", dominio) {
   LS.set("academia-perfil", perfil);
   if (!store.db) return;

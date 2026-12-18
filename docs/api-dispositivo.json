@@ -1,5 +1,5 @@
 {
-  "version": 22,
+  "version": 23,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -685,6 +685,29 @@
       "pide": "{ en?, nota? }",
       "da": "{ id, en, nota }",
       "desde": "2.23"
+    },
+    {
+      "ruta": "academia",
+      "metodo": "GET",
+      "para": "La práctica de la Academia: una tanda de 12 preguntas de un dominio y nivel (las mismas de la web); sin dom, el que toca. Si faltan preguntas, se preparan en la nube y vuelve preparando",
+      "pide": "?dom=&n= | ?azar=1",
+      "da": "{ tema{dom, n, nombre, casa, nivel, verificado, mejor}, preguntas[{id, q, ops[], c, ex}], preparando, aprueba }",
+      "desde": "2.25"
+    },
+    {
+      "ruta": "academia",
+      "metodo": "POST",
+      "para": "Anotar una tanda de la práctica en el perfil de la Academia (lo ve la web) y, si pasó y lo pide, dar el nivel por aprobado",
+      "pide": "{ dom, n, respuestas?[{id, ok}], aprobar? }",
+      "da": "{ ok, tot, paso, minimo, tema }",
+      "desde": "2.25"
+    },
+    {
+      "ruta": "academia/temas",
+      "metodo": "GET",
+      "para": "Los dominios de la Academia por casa, con el nivel verificado de cada uno (para elegir qué practicar)",
+      "da": "{ casas[{id, nombre, dominios[{id, nombre, verificado}]}] }",
+      "desde": "2.25"
     },
     {
       "ruta": "diario/ocultos",

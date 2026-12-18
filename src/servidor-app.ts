@@ -2495,6 +2495,18 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
         return responder(200, { ...l, ...(b.vivo ? { vivo, sinVivo } : {}) })
       } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
     }
+    // La Academia en el teléfono: la práctica, sobre el mismo perfil que la página /academia/.
+    if (ruta === 'academia' || ruta === 'academia/temas') {
+      const A = await import('./academia-practica.ts')
+      try {
+        if (ruta === 'academia/temas' && req.method === 'GET') return responder(200, { casas: A.temas(db) })
+        if (ruta === 'academia' && req.method === 'GET') return responder(200, A.tanda(db, { dom: url.searchParams.get('dom'), n: Number(url.searchParams.get('n')) || null, azar: url.searchParams.get('azar') === '1' }))
+        if (ruta === 'academia' && req.method === 'POST') {
+          const b = JSON.parse((await leerCrudo(req, 64 * 1024)).toString('utf8') || '{}')
+          return responder(200, A.anotarTanda(db, { dom: String(b.dom ?? ''), n: Number(b.n), respuestas: b.respuestas, aprobar: !!b.aprobar }))
+        }
+      } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
     if (ruta === 'marca' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
       return responder(200, (await import('./llamadas-vivo.ts')).marcar(db, disp.id, { en: Number(b.en) || undefined, nota: typeof b.nota === 'string' ? b.nota : null }))

@@ -175,10 +175,46 @@ export function leerColeccion(db: Db, ruta: string): { id: string; datos: unknow
     .filter((r) => !r.ruta.slice(pre.length).includes('/'))
     .map((r) => ({ id: r.ruta.slice(pre.length), datos: json(r.datos, null) }))
 }
+type PerfilJunto = {
+  dominios?: Record<string, { verificado?: number; [k: string]: unknown }>
+  practicas?: { f: string; d: string; n: number; ok: number; tot: number }[]
+  examenes?: Record<string, { fecha: string; ok: number; tot: number; modo?: string }>
+  resp?: Record<string, { n: number; ok: number; [k: string]: unknown }>
+  [k: string]: unknown
+}
+/**
+ * La página guarda el perfil entero cada vez: si quedó abierta desde antes de una práctica en el teléfono, lo pisaría.
+ * Por eso, al guardar el perfil, se junta con el que había (prácticas, exámenes, niveles verificados y respuestas).
+ */
+export function juntarPerfiles(guardado: PerfilJunto | null, nuevo: PerfilJunto): PerfilJunto {
+  if (!guardado) return nuevo
+  // Borrar el perfil (en la página) es a propósito: no se rearma.
+  if (!nuevo.practicas?.length && !Object.keys(nuevo.dominios ?? {}).length) return nuevo
+  const r: PerfilJunto = { ...nuevo }
+  const firma = (x: { f: string; d: string; n: number; ok: number; tot: number }) => `${x.f}|${x.d}|${x.n}|${x.ok}|${x.tot}`
+  const ya = new Set((nuevo.practicas ?? []).map(firma))
+  const faltan = (guardado.practicas ?? []).filter((x) => !ya.has(firma(x)))
+  if (faltan.length) r.practicas = [...faltan, ...(nuevo.practicas ?? [])].sort((a, b) => (a.f < b.f ? -1 : a.f > b.f ? 1 : 0)).slice(-500)
+  const ex = { ...(nuevo.examenes ?? {}) }
+  for (const [k, e] of Object.entries(guardado.examenes ?? {})) { const n = ex[k]; if (!n || (e.fecha ?? '') > (n.fecha ?? '') || ((e.fecha ?? '') === (n.fecha ?? '') && e.ok > n.ok)) ex[k] = e }
+  r.examenes = ex
+  const doms = { ...(nuevo.dominios ?? {}) }
+  for (const [d, x] of Object.entries(guardado.dominios ?? {})) {
+    const n = doms[d] ?? {}
+    if ((x.verificado ?? 0) > (n.verificado ?? 0)) doms[d] = { ...n, verificado: x.verificado }
+  }
+  r.dominios = doms
+  const resp = { ...(nuevo.resp ?? {}) }
+  for (const [id, x] of Object.entries(guardado.resp ?? {})) if (!resp[id] || (x.n ?? 0) > (resp[id].n ?? 0)) resp[id] = x
+  r.resp = resp
+  return r
+}
+
 /** Guarda un documento. El perfil, además, avisa al resto de Deprocast lo que cambió (exámenes, niveles, lecturas, notas). */
 export function escribirDoc(db: Db, ruta: string, datos: unknown, ahora = Date.now()) {
   if (!rutaValida(ruta)) throw new Error(`Ruta inválida: ${ruta}`)
   const antes = ruta === RUTA_PERFIL ? leerDoc(db, ruta) : null
+  if (ruta === RUTA_PERFIL && datos && typeof datos === 'object') datos = juntarPerfiles(antes, datos as PerfilJunto)
   db.prepare('INSERT INTO academia_docs (ruta, datos, en) VALUES (?, ?, ?) ON CONFLICT(ruta) DO UPDATE SET datos = excluded.datos, en = excluded.en').run(ruta, JSON.stringify(datos ?? null), ahora)
   if (ruta === RUTA_PERFIL) {
     try { alCambiarPerfil(db, antes ?? {}, (datos ?? {}) as Perfil, ahora) } catch (e) { console.error('  academia → deprocast:', e instanceof Error ? e.message : e) }
