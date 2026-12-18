@@ -325,6 +325,25 @@ const CONTEOS: Record<string, string> = {
   tarjetasPiezas: 'SELECT COUNT(*) AS n FROM tarjetas_piezas',
 }
 const conteos = new WeakMap<Db, { en: number; v: Record<string, number> }>()
+
+/**
+ * Fragua #388: suma un conteo de a tramos de ids que se ajustan solos al tiempo que tardan. Con tramos fijos (500 y 2000
+ * ids) la nube, más lenta que la compu, se trababa: contarDeAPoco y cuantasFaltan sumaron 3 s en una ventana. Un tramo
+ * que tarda más de 40 ms se parte a la mitad para el siguiente; uno de menos de 10 ms se duplica (hasta 8000 ids).
+ */
+export async function sumarPorTramos(maxId: number, inicial: number, contar: (desde: number, hasta: number) => number): Promise<number> {
+  let paso = inicial, total = 0
+  for (let d = 0; d < maxId;) {
+    const t0 = performance.now()
+    total += contar(d, d + paso)
+    d += paso
+    const ms = performance.now() - t0
+    if (ms > 40) paso = Math.max(50, Math.floor(paso / 2))
+    else if (ms < 10) paso = Math.min(8000, paso * 2)
+    await ceder()
+  }
+  return total
+}
 export async function contarDeAPoco(db: Db, maxEdadMs = 120_000) {
   const ya = conteos.get(db)
   if (ya && Date.now() - ya.en < maxEdadMs) return
@@ -337,10 +356,8 @@ export async function contarDeAPoco(db: Db, maxEdadMs = 120_000) {
   // Los dos que recorren todo (el corpus, los destilados con su JSON), de a tramos de ids.
   const maxC = (db.prepare('SELECT COALESCE(MAX(id), 0) AS n FROM corpus').get() as { n: number }).n
   const tramo = db.prepare(`${SQL_POR_HACER} AND c.id > ? AND c.id <= ?`)
-  v.porHacer = 0
-  for (let d = 0; d < maxC; d += TRAMO_IDS) { v.porHacer += (tramo.get(d, d + TRAMO_IDS) as { n: number }).n; await ceder() }
-  v.tarjetasFaltan = 0
-  for (let d = 0; d < maxC; d += 2000) { v.tarjetasFaltan += cuantasFaltan(db, { desde: d, hasta: d + 2000 }); await ceder() }
+  v.porHacer = await sumarPorTramos(maxC, TRAMO_IDS, (d, h) => (tramo.get(d, h) as { n: number }).n)
+  v.tarjetasFaltan = await sumarPorTramos(maxC, 2000, (d, h) => cuantasFaltan(db, { desde: d, hasta: h }))
   conteos.set(db, { en: Date.now(), v })
 }
 

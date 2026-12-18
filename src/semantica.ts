@@ -193,6 +193,16 @@ export function cuantizar(v: Float32Array): { q: Int8Array; esc: number } {
  */
 const poniendoAlDia = new WeakMap<Db, Promise<Indice>>()
 const ceder = () => new Promise<void>((ok) => setImmediate(ok))
+/**
+ * Fragua #388: ceder por tiempo y no por cantidad. Las tandas fijas (500 pasajes, 20 mil comparaciones) andaban en la
+ * compu (29 ms como mucho, npm run medir) pero la nube corre en una CPU compartida varias veces más lenta: lo que acá son
+ * 30 ms allá llegaba al segundo. Cada 25 ms de trabajo seguido, se suelta el turno, en cualquier máquina.
+ */
+const MS_SEGUIDOS = 25
+function reloj() {
+  let t0 = performance.now()
+  return async () => { if (performance.now() - t0 > MS_SEGUIDOS) { await ceder(); t0 = performance.now() } }
+}
 function indice(db: Db): Promise<Indice> {
   const ya = poniendoAlDia.get(db)
   if (ya) return ya
@@ -209,9 +219,10 @@ function indice(db: Db): Promise<Indice> {
         await ceder()
       }
       const quedan = vacio(Math.max(1024, vivos.size + 1024), ix.ultimo)
+      const tic = reloj()
       for (let k = 0; k < ix.n; k++) {
         if (vivos.has(ix.ids[k])) copiarFila(ix, k, quedan)
-        if (k % 50_000 === 49_999) await ceder()
+        if (k % 1000 === 999) await tic()
       }
       ix = quedan
       indices.set(db, ix)
@@ -219,16 +230,19 @@ function indice(db: Db): Promise<Indice> {
     // Solo lo nuevo desde la última vez, de a 500: cada tanda lee 1 MB de vectores (de a 2000, en frío, eran 100 a 280 ms
     // de disco sin ceder).
     const tanda = db.prepare('SELECT id, pieza_id, desde, hasta, vec FROM pasajes WHERE id > ? ORDER BY id LIMIT 500')
+    const tic = reloj()
     for (;;) {
       const nuevas = tanda.all(ix.ultimo) as any[]
       if (!nuevas.length) break
       if (ix.n + nuevas.length > ix.ids.length) ix = crecer(ix, Math.max(ix.ids.length * 2, ix.n + nuevas.length + 1024))
-      for (const r of nuevas) {
+      for (let i = 0; i < nuevas.length; i++) {
+        const r = nuevas[i]
         const j = ix.n
         ix.ids[j] = r.id; ix.pieza[j] = r.pieza_id; ix.desde[j] = r.desde; ix.hasta[j] = r.hasta
         meterVector(ix, j, deBlob(r.vec))
         ix.n++
         ix.ultimo = r.id
+        if (i % 50 === 49) { indices.set(db, ix); await tic() }
       }
       indices.set(db, ix)
       if (nuevas.length < 500) break
@@ -252,8 +266,9 @@ async function cercanosPorPasaje(db: Db, q: Float32Array, limite: number, nivele
   const Q = ix.q
   // Los puntajes en un arreglo plano y solo los mejores ordenados (ordenar 150 mil objetos trababa el servidor).
   const sims = new Float32Array(n)
+  const tic = reloj()
   for (let k = 0; k < n; k++) {
-    if (k && k % 20_000 === 0) await ceder()
+    if (k % 2000 === 1999) await tic()
     const off = k * DIMS_P
     let s = 0
     for (let i = 0; i < d; i++) s += Q[off + i] * qq[i]
@@ -416,6 +431,33 @@ export function vectoresDe(db: Db, tipo: 'memoria' | 'quantomo'): Map<number, Fl
   const mapa = new Map((db.prepare('SELECT id, vec FROM vec_items WHERE tipo = ?').all(tipo) as { id: number; vec: Uint8Array }[]).map((r) => [r.id, deBlob(r.vec)]))
   porTipo.set(tipo, { firma, ultimo: f.m ?? 0, mapa })
   return mapa
+}
+
+/**
+ * Fragua #388: los vectores de los recuerdos y el índice de pasajes, puestos en memoria al arrancar y cediendo el turno.
+ * En frío, el primer turno del chat los leía enteros sin soltar (una traba de 2,2 s en la nube con cercanosPorPasaje,
+ * vectoresDe y deBlob arriba). Lo llama el precalentado del servidor; si algo cambió entre tanto, vectoresDe lo completa.
+ */
+export async function calentarSemantica(db: Db): Promise<void> {
+  await indice(db)
+  const porTipo = cacheItems.get(db) ?? new Map<string, { firma: string; ultimo: number; mapa: Map<number, Float32Array> }>()
+  cacheItems.set(db, porTipo)
+  for (const tipo of ['memoria'] as const) { // los quántomos tienen su propio caché int8 (quantomos.ts)
+    if (porTipo.has(tipo)) continue
+    const tanda = db.prepare('SELECT id, vec FROM vec_items WHERE tipo = ? AND id > ? ORDER BY id LIMIT 500')
+    const mapa = new Map<number, Float32Array>()
+    const tic = reloj()
+    let ultimo = 0
+    for (;;) {
+      const filas = tanda.all(tipo, ultimo) as { id: number; vec: Uint8Array }[]
+      for (const r of filas) { mapa.set(r.id, deBlob(r.vec)); ultimo = r.id }
+      if (filas.length < 500) break
+      await tic()
+    }
+    // La firma de lo leído: si mientras tanto se sumó algo, no cierra y vectoresDe lee solo lo nuevo (o todo, si se borró).
+    if (!porTipo.has(tipo)) porTipo.set(tipo, { firma: `${mapa.size}:${mapa.size ? ultimo : null}`, ultimo, mapa })
+    await ceder()
+  }
 }
 
 /** Similitud por sentido entre la consulta (vector de 1024 o 512) y un ítem (512). */

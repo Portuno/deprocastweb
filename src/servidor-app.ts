@@ -210,7 +210,8 @@ setInterval(() => {
     if (bloqueos.length > 15) bloqueos.shift()
     try { registrarError(db, 'lento', `bloqueo de ${Math.round(atraso)} ms (${durante.join(', ') || 'nada anotado'})`) } catch { /* medir no rompe nada */ }
     anotarBloqueo(db, atraso, durante, t) // Fragua #212: la autocrítica los junta por hora
-    trabas?.huboBloqueo() // Fragua #393: que el muestreo mire esta ventana
+    // Fragua #393 y #388: que el muestreo mire esta ventana, y justo el hueco en que el tic no pudo correr.
+    if (trabas) { const fin = trabas.ahoraUs(); trabas.huboBloqueo(fin - Math.round((atraso + TIC_VIGIA) * 1000), fin) }
   }
   for (let i = enMarcha.length - 1; i >= 0; i--) if (enMarcha[i].hasta !== null && t - enMarcha[i].hasta! > 10_000) enMarcha.splice(i, 1)
 }, TIC_VIGIA).unref()
@@ -3445,6 +3446,8 @@ async function precalentar() {
     try { await r[2]({}, ruta.match(r[1])!.slice(1), new URLSearchParams()) } catch { /* una ruta que falla en frío no frena al resto */ }
     await new Promise((ok) => setImmediate(ok))
   }
+  // Fragua #388: el índice de pasajes y los vectores de los recuerdos, antes del primer turno del chat (cediendo el turno).
+  try { await (await import('./semantica.ts')).calentarSemantica(db) } catch { /* en frío igual se arman al buscar */ }
   caliente = true
   fin()
 }

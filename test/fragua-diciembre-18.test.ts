@@ -184,3 +184,60 @@ test('Fragua #388: el caché de vectores de los quántomos se llena una sola vez
   assert.equal(new Set(a.map((x) => x.id)).size, 450, 'sin vectores repetidos')
   assert.deepEqual(a, b)
 })
+
+test('Fragua #388: la traba se atribuye a lo que corrió en el hueco del bloqueo, no al tramo ocupado más largo', async () => {
+  const { trabasDe } = await import('../src/trabas.ts')
+  const marco = (id: number, functionName: string, url: string, children: number[] = [], lineNumber = 9) => ({ id, callFrame: { functionName, url, lineNumber }, children })
+  // Un índice que cede cada 10 ms (nunca idle, 12 s ocupado) y, en el medio, 1,5 s de otra función que no suelta.
+  const secuencia = [...Array(600).fill(4), ...Array(150).fill(5), ...Array(600).fill(4)]
+  const p = {
+    nodes: [marco(1, '(root)', '', [2, 3]), marco(2, '(idle)', ''), marco(3, 'tic', 'file:///app/src/servidor-app.ts', [4, 5], 99),
+      marco(4, 'indice', 'file:///app/src/semantica.ts', [], 198), marco(5, 'seccionesDe', 'file:///app/src/informe.ts', [], 39)],
+    samples: secuencia, timeDeltas: secuencia.map(() => 10_000), startTime: 1_000_000,
+  }
+  // Sin intervalo: como antes, el tramo más largo (todo) y la culpa al índice.
+  assert.match(trabasDe(p as any, 1000)[0].codigo[0].donde, /indice/)
+  // Con el hueco del bloqueo (de 6 s a 7,5 s): la culpa es de seccionesDe.
+  const desde = 1_000_000 + 600 * 10_000, hasta = desde + 150 * 10_000
+  const [t] = trabasDe(p as any, 1000, [{ desde, hasta }])
+  assert.equal(t.ms, 1500)
+  assert.equal(t.codigo[0].donde, 'src/informe.ts:40 seccionesDe')
+  assert.ok(t.codigo[0].pct >= 99) // la muestra del borde puede ser del índice
+  // Un intervalo sin muestras (otro reloj): vuelve a lo de antes.
+  assert.match(trabasDe(p as any, 1000, [{ desde: 1, hasta: 5 }])[0].codigo[0].donde, /indice/)
+})
+
+test('Fragua #388: los conteos de todo el corpus ajustan su tramo al tiempo que tardan', async () => {
+  const { sumarPorTramos } = await import('../src/reproceso.ts')
+  const pasos: number[] = []
+  // Cada id «cuesta» 0,1 ms: 2000 ids son 200 ms, así que el tramo se achica hasta quedar por debajo de 40 ms.
+  const total = await sumarPorTramos(20_000, 2000, (d, h) => {
+    pasos.push(h - d)
+    const fin = performance.now() + (h - d) * 0.1
+    while (performance.now() < fin) { /* trabajo */ }
+    return h - d
+  })
+  assert.ok(total >= 20_000)
+  assert.ok(pasos.at(-1)! <= 500, `el tramo se achicó: ${pasos.slice(0, 6).join(', ')}…`)
+  // Lo barato crece.
+  const rapidos: number[] = []
+  await sumarPorTramos(100_000, 500, (d, h) => { rapidos.push(h - d); return 0 })
+  assert.ok(Math.max(...rapidos) === 8000)
+})
+
+test('Fragua #388: el precalentado deja listos los vectores de los recuerdos y el índice de pasajes', async () => {
+  const sem = await import('../src/semantica.ts')
+  const db = abrir(':memory:')
+  const vec = (v: number[]) => Buffer.from(new Float32Array(v).buffer)
+  for (let i = 1; i <= 1200; i++) db.prepare(`INSERT INTO vec_items (tipo, id, modelo, vec, en) VALUES ('memoria', ?, 'juguete', ?, 1)`).run(i, vec([1, i, 0, 0]))
+  await sem.calentarSemantica(db)
+  const prep = db.prepare.bind(db)
+  let lecturas = 0
+  ;(db as any).prepare = (sql: string) => { if (/SELECT id, vec FROM vec_items/.test(sql)) lecturas++; return prep(sql) }
+  assert.equal(sem.vectoresDe(db, 'memoria').size, 1200)
+  assert.equal(lecturas, 0, 'ya estaba en memoria: no relee la tabla')
+  // Uno nuevo después: se lee solo ese.
+  ;(db as any).prepare = prep
+  db.prepare(`INSERT INTO vec_items (tipo, id, modelo, vec, en) VALUES ('memoria', 5000, 'juguete', ?, 1)`).run(vec([0, 1, 0, 0]))
+  assert.equal(sem.vectoresDe(db, 'memoria').size, 1201)
+})
