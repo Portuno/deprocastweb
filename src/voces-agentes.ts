@@ -2,6 +2,7 @@
  * El gestor de voces (Fragua #458). Cada agente o arquetipo tiene su voz, siempre la misma, con el mismo ritmo:
  * - en el teléfono, una voz del motor del teléfono (su id, sin red);
  * - en la nube, una de kokoro (VOCES_MASTROPIERO), la que usan los audios de WhatsApp y Telegram;
+ * - en la llamada en tiempo real, una de Gemini Live (VOCES_VIVO);
  * - velocidad y tono (0,5 a 2), el idioma o acento para el que se elige («es-AR» para Mastropiero) y si lee las citas
  *   [#id] («pieza 123») o se las saltea.
  * La asignación vive en la nube (un ajuste): el teléfono la trae y la usa en las llamadas y en lo que lee en voz alta.
@@ -9,11 +10,11 @@
  */
 import { ajuste, fechaLocal, fijarAjuste, type Db } from './db.ts'
 
-export type VozAgente = { telefono: string | null; nube: string | null; velocidad: number; tono: number; idioma: string; citas: boolean }
+export type VozAgente = { telefono: string | null; nube: string | null; vivo: string | null; velocidad: number; tono: number; idioma: string; citas: boolean }
 export type Tarjeta = { clave: string; nombre: string; para: string; input: string; proceso: string; output: string; hoy: string; voz: VozAgente }
 
 const CLAVE = 'voces_agentes'
-export const DEFECTO: VozAgente = { telefono: null, nube: null, velocidad: 1, tono: 1, idioma: 'es-AR', citas: false }
+export const DEFECTO: VozAgente = { telefono: null, nube: null, vivo: null, velocidad: 1, tono: 1, idioma: 'es-AR', citas: false }
 
 export function vocesAsignadas(db: Db): Record<string, VozAgente> {
   try {
@@ -30,10 +31,13 @@ export async function asignarVoz(db: Db, clave: string, v: Partial<Record<keyof 
   if (!/^(mastropiero|arquetipo:\d{1,2})$/.test(clave)) throw new Error(`No conozco al agente «${clave}»`)
   const { VOCES_MASTROPIERO } = await import('./voz.ts')
   const antes = vozDe(db, clave)
+  const { vozVivoValida } = await import('./llamadas-vivo.ts')
+  if (v.vivo != null && v.vivo !== '' && !vozVivoValida(v.vivo)) throw new Error(`No hay una voz «${v.vivo}» para las llamadas`)
   if (v.nube != null && v.nube !== '' && !VOCES_MASTROPIERO[String(v.nube)]) throw new Error(`No hay una voz «${v.nube}» en la nube (hay: ${Object.keys(VOCES_MASTROPIERO).join(', ')})`)
   const nueva: VozAgente = {
     telefono: v.telefono === undefined ? antes.telefono : v.telefono ? String(v.telefono).slice(0, 200) : null,
     nube: v.nube === undefined ? antes.nube : v.nube ? String(v.nube) : null,
+    vivo: v.vivo === undefined ? antes.vivo ?? null : v.vivo ? vozVivoValida(v.vivo) : null,
     velocidad: v.velocidad === undefined ? antes.velocidad : entre(v.velocidad, antes.velocidad),
     tono: v.tono === undefined ? antes.tono : entre(v.tono, antes.tono),
     idioma: v.idioma === undefined ? antes.idioma : /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(String(v.idioma)) ? String(v.idioma) : antes.idioma,
@@ -70,4 +74,22 @@ export async function tarjetas(db: Db, ahora = Date.now()): Promise<Tarjeta[]> {
     }
   } catch { /* sin arquetipos */ }
   return out
+}
+
+/** Las voces de las llamadas, con cómo suenan (de Google, guardado un día; sin red, solo los nombres). */
+let catalogo: { en: number; voces: { id: string; nombre: string; genero: string | null; tono: string | null; descripcion: string | null }[] } | null = null
+export async function vocesVivo(ahora = Date.now()) {
+  const { VOCES_VIVO } = await import('./llamadas-vivo.ts')
+  if (catalogo && ahora - catalogo.en < 86_400_000) return catalogo.voces
+  const solo = VOCES_VIVO.map((v) => ({ id: v, nombre: v, genero: null, tono: null, descripcion: null }))
+  const clave = process.env.GEMINI_API_KEY?.trim()
+  if (!clave) return solo
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/voices?type=prebuilt&pageSize=500', { headers: { 'x-goog-api-key': clave }, signal: AbortSignal.timeout(8000) })
+    const j = await r.json() as { voces?: never; voices?: { id: string; display_name?: string; gender?: string; pitch?: string; description?: string }[] }
+    const porId = new Map((j.voices ?? []).map((x) => [x.id.toLowerCase(), x]))
+    const voces = VOCES_VIVO.map((v) => { const x = porId.get(v.toLowerCase()); return { id: v, nombre: v, genero: x?.gender ?? null, tono: x?.pitch ?? null, descripcion: x?.description ?? null } })
+    catalogo = { en: ahora, voces }
+    return voces
+  } catch { return solo }
 }

@@ -137,9 +137,53 @@ test('#458: cada agente con su voz, guardada en la nube; la nube y las citas la 
   await assert.rejects(V.asignarVoz(db, 'nadie', {}), /No conozco/)
   await assert.rejects(V.asignarVoz(db, 'mastropiero', { nube: 'robot' }), /No hay una voz/)
   const v = await V.asignarVoz(db, 'mastropiero', { telefono: 'es-us-x-esd-local', nube: 'em_alex', velocidad: 5, citas: true })
-  assert.deepEqual(v, { telefono: 'es-us-x-esd-local', nube: 'em_alex', velocidad: 2, tono: 1, idioma: 'es-AR', citas: true })
+  assert.deepEqual(v, { telefono: 'es-us-x-esd-local', nube: 'em_alex', vivo: null, velocidad: 2, tono: 1, idioma: 'es-AR', citas: true })
   assert.equal((await V.asignarVoz(db, 'mastropiero', { tono: 0.8 })).nube, 'em_alex', 'lo que no viene queda como estaba')
   assert.equal(voz_.vozDeMastropiero(db), 'em_alex')
   assert.equal(voz_.paraDecir('Mirá esto [#12].', true), 'Mirá esto (pieza 12).')
   assert.equal(voz_.paraDecir('Mirá esto [#12].'), 'Mirá esto .')
+})
+
+test('#457 en tiempo real: token efímero (la clave queda en la nube), instrucciones de llamada, y al cortar la transcripción de los dos lados', async () => {
+  const db = abrir(':memory:')
+  const guardada = process.env.GEMINI_API_KEY
+  delete process.env.GEMINI_API_KEY
+  assert.equal(await L.configVivo(db), null, 'sin Gemini en la nube no hay tiempo real (sigue por turnos)')
+  process.env.GEMINI_API_KEY = 'clave-de-prueba'
+  let pedido: any = null
+  const avisos: { texto: string; extra: string }[] = []
+  L._probarLlamadas({ pedirToken: async (clave, cuerpo) => { pedido = { clave, cuerpo }; return { name: 'auth_tokens/efimero' } }, alChat: async (_db, texto, extra) => { avisos.push({ texto, extra }) } })
+  const cfg = (await L.configVivo(db, 'mastropiero', T))!
+  assert.equal(cfg.token, 'auth_tokens/efimero')
+  assert.equal(pedido.clave, 'clave-de-prueba')
+  assert.equal(pedido.cuerpo.uses, 5)
+  assert.ok(!JSON.stringify(cfg).includes('clave-de-prueba'), 'la clave nunca va al teléfono')
+  assert.equal(cfg.modelo, 'gemini-live-1')
+  assert.equal(cfg.voz, 'Charon')
+  assert.equal(cfg.idioma, 'es-AR')
+  assert.equal(cfg.silencioMs, 1000)
+  assert.match(cfg.instrucciones, /LLAMADA DE VOZ EN VIVO/)
+  assert.match(cfg.instrucciones, /Mastropiero/)
+
+  await V.asignarVoz(db, 'mastropiero', { vivo: 'puck' })
+  assert.equal(V.vozDe(db, 'mastropiero').vivo, 'Puck')
+  await assert.rejects(V.asignarVoz(db, 'mastropiero', { vivo: 'robot' }), /para las llamadas/)
+  assert.equal((await L.configVivo(db, 'mastropiero', T, { instrucciones: false }))!.voz, 'Puck')
+
+  const l = L.empezarLlamada(db, 1, 'mastropiero', T)
+  const fin = await L.terminarLlamada(db, l.id, T + 3 * 60_000, {
+    turnos: [{ quien: 'agente', texto: 'Hola, ¿cómo venís?', en: T + 2000 }, { quien: 'el', texto: 'Bien, acordate de llamar a Juan mañana', en: T + 6000 }, { quien: 'el', texto: '   ', en: T + 7000 }],
+    uso: { entrada: 1200, salida: 800, ms: 180_000 },
+  })
+  assert.equal(fin.turnos, 1)
+  const pieza = db.prepare('SELECT contenido FROM corpus WHERE id = ?').get(fin.piezaId!) as { contenido: string }
+  assert.match(pieza.contenido, /Mastropiero\*\*: Hola, ¿cómo venís\?[\s\S]*Él\*\*: Bien, acordate de llamar a Juan/)
+  const gasto = db.prepare(`SELECT motor, agente_id, tokens_in, tokens_out FROM llamadas WHERE agente_id = 'llamada'`).get() as any
+  assert.deepEqual({ ...gasto }, { motor: 'gemini', agente_id: 'llamada', tokens_in: 1200, tokens_out: 800 }, 'lo gastado queda en el registro')
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(avisos.length, 1)
+  assert.equal(avisos[0].texto, `☎ Llamada de 3 min [#${fin.piezaId}]`)
+  assert.match(avisos[0].extra, /Hacé ahora lo que quedó acordado[\s\S]*llamar a Juan/)
+  assert.equal(L.wavDePcm(Buffer.alloc(480), 24000).length, 524)
+  if (guardada) process.env.GEMINI_API_KEY = guardada; else delete process.env.GEMINI_API_KEY
 })

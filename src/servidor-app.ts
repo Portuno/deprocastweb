@@ -2467,20 +2467,33 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
       try { const r = VP.ensenarVoz(db, [new Uint8Array(audio)], { sumar: url.searchParams.get('nueva') !== '1' }); return responder(200, { ...VP.estadoVozPropia(db), consistencia: r.consistencia }) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
     }
     // Fragua #458: las voces de los agentes.
-    if (ruta === 'voces' && req.method === 'GET') { const V = await import('./voces-agentes.ts'); return responder(200, { agentes: await V.tarjetas(db), nube: (await import('./voz.ts')).VOCES_MASTROPIERO }) }
+    if (ruta === 'voces' && req.method === 'GET') { const V = await import('./voces-agentes.ts'); return responder(200, { agentes: await V.tarjetas(db), nube: (await import('./voz.ts')).VOCES_MASTROPIERO, vivo: await V.vocesVivo() }) }
     if (ruta === 'voces' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
       try { const clave = String(b.clave ?? ''); return responder(200, { clave, voz: await (await import('./voces-agentes.ts')).asignarVoz(db, clave, b.voz ?? {}) }) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
     }
     if (ruta === 'voces/probar' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
-      try { return responder(200, { audio: (await (await import('./voz.ts')).audioDePrueba(String(b.texto ?? ''), String(b.nube ?? ''))).toString('base64') }) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+      try {
+        if (b.vivo) return responder(200, { audio: (await (await import('./llamadas-vivo.ts')).probarVozVivo(String(b.vivo), String(b.texto ?? ''))).toString('base64'), tipo: 'wav' })
+        return responder(200, { audio: (await (await import('./voz.ts')).audioDePrueba(String(b.texto ?? ''), String(b.nube ?? ''))).toString('base64'), tipo: 'mp3' })
+      } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
     }
     // Fragua #457 y #460: las llamadas en vivo y las marcas de la grabadora.
     if (ruta === 'llamada' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
       const L = await import('./llamadas-vivo.ts')
-      try { return responder(200, b.que === 'terminar' ? await L.terminarLlamada(db, Number(b.id)) : L.empezarLlamada(db, disp.id, typeof b.agente === 'string' && b.agente ? b.agente : 'mastropiero')) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+      try {
+        if (b.que === 'terminar') return responder(200, await L.terminarLlamada(db, Number(b.id), Date.now(), { turnos: b.turnos, uso: b.uso && typeof b.uso === 'object' ? b.uso : undefined }))
+        // Fragua #457, en tiempo real: un token nuevo para reconectar (Gemini cortó o avisó que corta), sin rearmar todo.
+        if (b.que === 'token') return responder(200, { token: await L.tokenVivo() })
+        const agente = typeof b.agente === 'string' && b.agente ? b.agente : 'mastropiero'
+        const l = L.empezarLlamada(db, disp.id, agente)
+        // vivo: si la app lo pide (APK 1.11) y la nube tiene Gemini. Si falla, la llamada sigue por turnos.
+        let vivo: Awaited<ReturnType<typeof L.configVivo>> = null, sinVivo: string | null = null
+        if (b.vivo) try { vivo = await L.configVivo(db, agente) } catch (e) { sinVivo = e instanceof Error ? e.message : String(e) }
+        return responder(200, { ...l, ...(b.vivo ? { vivo, sinVivo } : {}) })
+      } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
     }
     if (ruta === 'marca' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')

@@ -1,5 +1,5 @@
 {
-  "version": 21,
+  "version": 22,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -651,14 +651,14 @@
       "ruta": "voces",
       "metodo": "GET",
       "para": "Las voces de los agentes (Fragua #458): una tarjeta por agente con su voz asignada, y las voces de la nube",
-      "da": "{ agentes[{clave, nombre, para, input, proceso, output, hoy, voz{telefono, nube, velocidad, tono, idioma, citas}}], nube{id: nombre} }",
+      "da": "{ agentes[{clave, nombre, para, input, proceso, output, hoy, voz{telefono, nube, vivo, velocidad, tono, idioma, citas}}], nube{id: nombre}, vivo[{id, nombre, genero, tono, descripcion}] }",
       "desde": "2.23"
     },
     {
       "ruta": "voces",
       "metodo": "POST",
       "para": "Asignar (o cambiar) la voz de un agente; queda en la nube",
-      "pide": "{ clave, voz{telefono?, nube?, velocidad?, tono?, idioma?, citas?} }",
+      "pide": "{ clave, voz{telefono?, nube?, vivo?, velocidad?, tono?, idioma?, citas?} }",
       "da": "{ clave, voz } (422: agente o voz que no existe)",
       "desde": "2.23"
     },
@@ -666,16 +666,16 @@
       "ruta": "voces/probar",
       "metodo": "POST",
       "para": "Probar una voz de la nube antes de asignarla: el mp3 de una frase corta",
-      "pide": "{ nube, texto? }",
-      "da": "{ audio: base64 mp3 }",
+      "pide": "{ nube | vivo, texto? }",
+      "da": "{ audio: base64, tipo: mp3|wav }",
       "desde": "2.23"
     },
     {
       "ruta": "llamada",
       "metodo": "POST",
       "para": "Una llamada en vivo con un agente (Fragua #457): empezar (o retomar si cortó hace menos de 10 min) y terminar (queda en el Diario y, si habló, como pieza suya)",
-      "pide": "{ que: empezar|terminar, id?, agente? }",
-      "da": "{ id, agente, inicio, fin, cortes, piezaId, retomada? | minutos, turnos }",
+      "pide": "{ que: empezar|terminar|token, id?, agente?, vivo?: true (2.24: tiempo real), turnos?[{quien: el|agente, texto, en}], uso?{entrada, salida, ms, modelo} }",
+      "da": "{ id, agente, inicio, fin, cortes, piezaId, retomada?, vivo?{url, token, modelo, voz, idioma, silencioMs, instrucciones}, sinVivo? | minutos, turnos | token }",
       "desde": "2.23"
     },
     {
