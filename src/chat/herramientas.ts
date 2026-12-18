@@ -840,16 +840,19 @@ export const HERRAMIENTAS: Herramienta[] = [
   },
   {
     nombre: 'ficha_arquetipo', familia: 'accion',
-    descripcion: 'La ficha de un arquetipo del plantel (el nombre propio va con nombrar_arquetipo): su oficio (una profesión: Tesorero, Modista, Hipnotizador; nunca un concepto como «Benchmarking» o «Naturaleza y taxonomía»), su elemento del Gnosis (partícula, materia, campo, onda, tiempo-espacio, posición), su celda en la matriz 6×6 (fila y columna, 1 a 6), qué maneja en una línea y un ejemplo concreto, y su estado (en prueba, activo). Lo decide él: no inventes oficios ni elementos. Si una regla no se cumple, decíselo con el porqué.',
-    parametros: S({ celda: int('Número de arquetipo, 1 a 72'), oficio: str('La profesión'), elemento: str('El elemento', { enum: ['partícula', 'materia', 'campo', 'onda', 'tiempo-espacio', 'posición'] }), fila: int('Matriz 6×6: fila'), columna: int('Matriz 6×6: columna'), maneja: str('Qué maneja, en una línea'), ejemplo: str('Un ejemplo concreto'), estado: str('Estado', { enum: ['en prueba', 'activo', 'nombrado'] }) }, ['celda']),
+    descripcion: 'La ficha de un arquetipo del plantel (el nombre propio va con nombrar_arquetipo): su oficio (una profesión: Tesorero, Modista, Hipnotizador; nunca un concepto como «Benchmarking» o «Naturaleza y taxonomía»), su elemento del Gnosis (partícula, materia, campo, onda, tiempo-espacio, posición), su celda en la matriz 6×6 (fila y columna, 1 a 6), qué maneja en una línea y un ejemplo concreto, y su estado (en prueba, activo) y su dominio de la Academia (uno por arquetipo, sin repetir). Lo decide él: no inventes oficios, elementos ni dominios. Si una regla no se cumple, decíselo con el porqué.',
+    parametros: S({ celda: int('Número de arquetipo, 1 a 72'), oficio: str('La profesión'), elemento: str('El elemento', { enum: ['partícula', 'materia', 'campo', 'onda', 'tiempo-espacio', 'posición'] }), fila: int('Matriz 6×6: fila'), columna: int('Matriz 6×6: columna'), maneja: str('Qué maneja, en una línea'), ejemplo: str('Un ejemplo concreto'), estado: str('Estado', { enum: ['en prueba', 'activo', 'nombrado'] }), dominio: str('Su dominio de la Academia (id o nombre): 72 arquetipos = 72 dominios, uno a uno') }, ['celda']),
     ejecutar: async (a, { db }) => { const { celda, ...resto } = a; return (await import('../arquetipos.ts')).fijarFicha(db, Number(celda), resto) },
     resumen: (a) => `completó la ficha del arquetipo ${a.celda}`,
   },
   {
     nombre: 'ver_plantel', familia: 'lectura',
-    descripcion: 'El plantel de arquetipos: los que tienen nombre propio con su oficio, elemento, celda 6×6, qué manejan y su estado; cuántos hay en cada estado (vacío, nombrado, en prueba, activo); y lo que no cumple las reglas (un concepto como oficio, un nombre que es el oficio de otro). La Matriz 72 es el reparto; esto es el plantel.',
+    descripcion: 'El plantel de arquetipos: los que tienen nombre propio con su oficio, elemento, celda 6×6, qué manejan y su estado; cuántos hay en cada estado (vacío, nombrado, en prueba, activo); lo que no cumple las reglas (un concepto como oficio, un nombre que es el oficio de otro); y las parejas arquetipo–dominio de la Academia con los que quedan sin pareja de cada lado. La Matriz 72 es el reparto; esto es el plantel.',
     parametros: S({}),
-    ejecutar: async (_, { db }) => { const a = await import('../arquetipos.ts'); const p = a.plantel(db); return { plantel: p.plantel, porEstado: p.porEstado, problemas: a.revisarPlantel(db) } },
+    ejecutar: async (_, { db }) => {
+      const a = await import('../arquetipos.ts'); const p = a.plantel(db); const d = a.parejasDominios(db)
+      return { plantel: p.plantel, porEstado: p.porEstado, problemas: a.revisarPlantel(db), dominios: { academiaCargada: d.academiaCargada, parejas: d.parejas, arquetiposSinDominio: d.sinDominio, dominiosLibres: d.dominiosLibres.map((x) => `${x.id}: ${x.nombre}`), completo: d.completo } }
+    },
   },
   {
     nombre: 'ver_suministros', familia: 'lectura',
@@ -3256,7 +3259,7 @@ ${a.detalle ?? ''}`)
       if (guardada?.contenido?.trim()) return { titulo: guardada.titulo, pieza: guardada.id, ...tramo(guardada.contenido, a.desde ?? 0) }
       // Por explorar (plan v31): elige el canal por el sitio y, si uno falla, prueba el siguiente (Jina, Exa…).
       const ex = await import('../explorar/index.ts')
-      const { errorEnRespuesta, parametroRechazado } = await import('../fallos.ts')
+      const { errorEnRespuesta, parametroRechazado, consultaMalArmada } = await import('../fallos.ts')
       const leerUna = (url: string) => ex.leerLink(db, url).catch(async (e) => {
         if (e instanceof ex.ErrorExplorar && ['NO_ENCONTRADO', 'ENTRADA_MALA'].includes(e.codigo)) return { error: e.message }
         const v = await leer(url) // el lector propio, como antes, por si todo lo demás falló
@@ -3272,8 +3275,13 @@ ${a.detalle ?? ''}`)
         const otra = await leerUna(p.url)
         if (!('error' in otra) && !errorEnRespuesta(otra.markdown)) { l = otra; err = null; sinParam = p.parametro }
       }
-      if ('error' in l) return { error: `${l.error}${p ? ` (también sin el parámetro «${p.parametro}»)` : ''}` }
-      if (err) return { error: `El sitio respondió ${err.estado ?? 'con un error'}${err.codigo ? ` (${err.codigo})` : ''}: ${err.mensaje}${p ? ` (también sin el parámetro «${p.parametro}»)` : ''}`, salida: l.markdown.slice(0, 600) }
+      if ('error' in l) { const c = consultaMalArmada(String(l.error)); return { error: `${l.error}${p ? ` (también sin el parámetro «${p.parametro}»)` : ''}${c ? ` — ${c}` : ''}` } }
+      if (err) {
+        // El código va entre paréntesis solo si dice algo más que el mensaje (antes: «con un error (X): X»).
+        const codigo = err.codigo && err.codigo !== err.mensaje && !err.mensaje.includes(err.codigo) ? ` (${err.codigo})` : ''
+        const consulta = consultaMalArmada(err.mensaje)
+        return { error: `El sitio respondió ${err.estado ?? 'con un error'}${codigo}: ${err.mensaje}${p ? ` (también sin el parámetro «${p.parametro}»)` : ''}${consulta ? ` — ${consulta}` : ''}`, salida: l.markdown.slice(0, 600) }
+      }
       const aviso = [sinParam ? `El sitio rechazaba el parámetro «${sinParam}» del link: lo leí sin él.` : '', l.aviso ?? ''].filter(Boolean).join(' ') || undefined
       return { titulo: l.titulo, ...tramo(l.markdown, a.desde ?? 0), aviso, via: l.via }
     },
@@ -3606,6 +3614,16 @@ ${a.detalle ?? ''}`)
     resumen: (a, r) => (r?.requiere_confirmacion ? `pidió confirmación para retirar #${a.id}` : `retiró «${r?.titulo ?? a.id}» del corpus`),
   },
   {
+    nombre: 'piezas_repetidas', familia: 'accion',
+    descripcion: 'Cuántas piezas del corpus son únicas y cuántas repiten el mismo texto (Fragua #443). Con juntar=true las junta ya (cada noche se juntan solas): queda la más trabajada y las demás se retiran con «repetida de #N», sin borrarse.',
+    parametros: S({ juntar: bool('true para juntarlas ahora') }),
+    ejecutar: async (a, { db }) => {
+      const r = await import('../corpus-repetidas.ts')
+      return a.juntar ? await r.pasadaRepetidas(db) : r.conteoRepetidas(db)
+    },
+    resumen: (a, r) => a.juntar ? `juntó ${r?.retiradas ?? 0} piezas repetidas` : `vio ${r?.unicas ?? '?'} piezas únicas`,
+  },
+  {
     nombre: 'corregir_pieza', familia: 'accion',
     descripcion: 'Reemplaza el texto de una pieza del corpus por una versión corregida (por ejemplo, una historia que contradice lo que él corrigió). Se queda con su id, sus quántomos y sus entidades; la versión anterior queda guardada. Pasá el texto COMPLETO nuevo, no solo el cambio.',
     parametros: S({ id: int('id de la pieza'), contenido: str('El texto completo corregido'), motivo: str('Qué se corrigió') }, ['id', 'contenido', 'motivo']),
@@ -3658,7 +3676,7 @@ export const NUCLEO = [
 ]
 export const GRUPOS: Record<string, string[]> = {
   liga: ['ver_encargos_artefactos', 'ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],
-  corpus: ['ver_compuerta', 'decidir_compuerta', 'fijar_fuente_compuerta', 'ver_suenos_noche', 'anotar_de_nota', 'al_diario', 'ver_diario', 'crear_dominio', 'retirar_pieza', 'corregir_pieza', 'procesar_anotaciones', 'no_son_lo_mismo', 'listar_fuentes', 'listar_quantomos', 'listar_cargas', 'ver_duplicados', 'ingerir', 'crear_fuente', 'crear_quantomo', 'sellar_quantomo', 'pedir_mejora_quantomo', 'resolver_propuesta_quantomo', 'editar_entidad', 'fusionar_entidades', 'deshacer_carga', 'olvidar'],
+  corpus: ['ver_compuerta', 'decidir_compuerta', 'fijar_fuente_compuerta', 'ver_suenos_noche', 'anotar_de_nota', 'al_diario', 'ver_diario', 'crear_dominio', 'retirar_pieza', 'corregir_pieza', 'piezas_repetidas', 'procesar_anotaciones', 'no_son_lo_mismo', 'listar_fuentes', 'listar_quantomos', 'listar_cargas', 'ver_duplicados', 'ingerir', 'crear_fuente', 'crear_quantomo', 'sellar_quantomo', 'pedir_mejora_quantomo', 'resolver_propuesta_quantomo', 'editar_entidad', 'fusionar_entidades', 'deshacer_carga', 'olvidar'],
   misiones: ['exportar_misiones', 'ver_criterios', 'fijar_criterio', 'ver_reportes', 'ver_informe', 'sugerir_misiones', 'proponer_primarias', 'asignar_mision', 'rehacer_run', 'arrancar_run', 'cerrar_run', 'reporte_semanal', 'procesar_jugador', 'fijar_principal', 'sumar_ayudante', 'quitar_ayudante', 'pedir_aportes', 'ver_aportes', 'ver_personaje', 'escribir_historia', 'inventario_agregar', 'inventario_editar'],
   // Lo que era «vida» (93 herramientas, unos 15.500 tokens), en grupos chicos: cada mensaje trae solo lo suyo.
   salud: ['crear_meditacion', 'ver_meditacion', 'ver_salud', 'corregir_registro_salud', 'borrar_registro_salud', 'fijar_metas_salud', 'ver_actividad', 'ver_uso_telefono', 'estimar_sueno', 'marcar_distracciones'],
@@ -3750,6 +3768,45 @@ export function esquemas(hs: Herramienta[]) {
 const primeraDe = (t: string) => (t.split('\n').map((x) => x.replace(/^[#>\-*\d.\s]+/, '').trim()).find((x) => x.length > 2) ?? '').slice(0, 120)
 
 /**
+ * Fragua #446: los argumentos del modelo, acomodados al esquema de la herramienta. Un entero que llega como texto
+ * («53345», «#53345», «pieza 53345») o en una lista de uno pasa a número; un booleano «true»/«false» a booleano. Si falta
+ * un número obligatorio, o uno numérico trae algo que no es un número, vuelve un error que dice cuál y qué se esperaba (y, si
+ * vino un parámetro que la herramienta no tiene, cuál vino), en vez de dejar pasar undefined hasta la base.
+ */
+export function normalizarArgumentos(h: Pick<Herramienta, 'nombre' | 'parametros'>, a: unknown): { args: Record<string, any> } | { error: string } {
+  const props = ((h.parametros as any)?.properties ?? {}) as Record<string, { type?: string }>
+  const requeridos = (((h.parametros as any)?.required ?? []) as string[])
+  if (a === null || typeof a !== 'object' || Array.isArray(a)) return requeridos.length ? { error: `${h.nombre} espera sus parámetros con nombre (${requeridos.join(', ')})` } : { args: {} }
+  const args: Record<string, any> = { ...(a as Record<string, any>) }
+  for (const [k, p] of Object.entries(props)) {
+    let v = args[k]
+    if (v === null) { delete args[k]; continue }
+    if (v === undefined) continue
+    if (p?.type === 'integer' || p?.type === 'number') {
+      if (Array.isArray(v) && v.length === 1) v = v[0]
+      if (typeof v === 'string') {
+        const m = /^\s*(?:[a-záéíóúñ]+\s*)?#?\s*(-?\d+(?:[.,]\d+)?)\s*$/i.exec(v)
+        if (m) v = Number(m[1].replace(',', '.'))
+        else if (!v.trim()) { delete args[k]; continue }
+      }
+      if (typeof v !== 'number' || !Number.isFinite(v)) return { error: `«${k}» tiene que ser un número (llegó ${recorte(JSON.stringify(v), 60)})` }
+      args[k] = p.type === 'integer' ? Math.trunc(v) : v
+    } else if (p?.type === 'boolean' && typeof v === 'string' && /^(true|false|s[ií]|no)$/i.test(v.trim())) {
+      args[k] = /^(true|s[ií])$/i.test(v.trim())
+    }
+  }
+  // Solo los numéricos (ids, cantidades): son los que llegaban vacíos a la base. Los de texto los valida cada herramienta
+  // con su propio mensaje («Falta el parámetro «tema»…»).
+  const faltan = requeridos.filter((k) => (props[k]?.type === 'integer' || props[k]?.type === 'number') && (args[k] === undefined || args[k] === ''))
+  if (faltan.length) {
+    const otros = Object.keys(args).filter((k) => !(k in props))
+    const pista = h.nombre === 'leer_pieza' && 'url' in args ? ': para un link es leer_pagina' : ''
+    return { error: `A ${h.nombre} le falta ${faltan.map((k) => `«${k}»`).join(' y ')}${otros.length ? ` (llegó ${otros.map((k) => `«${k}»`).join(', ')}, que no es suyo)` : ''}${pista}` }
+  }
+  return { args }
+}
+
+/**
  * Fragua #441: lo que no existe no se vuelve a pedir. El registro mostró leer_pieza con el mismo id inexistente ocho
  * veces: el modelo lo repetía y cada vez se buscaba y se anotaba otro fallo. Ahora, si la misma herramienta con los
  * mismos argumentos ya contestó «no existe» en esta conversación (o en las últimas 6 horas, si no hay conversación),
@@ -3770,6 +3827,15 @@ export async function ejecutarHerramienta(hs: Herramienta[], nombre: string, arg
   } catch {
     return { resultado: { error: 'Argumentos que no son JSON válido' }, resumen: `${nombre}: argumentos inválidos`, ok: false }
   }
+  // Fragua #446: los argumentos se acomodan al esquema antes de ejecutar (un «#53345» o «"53345"» donde va un número) y
+  // si falta uno obligatorio o no tiene arreglo, se dice cuál: antes llegaba undefined a SQLite («cannot be bound»).
+  // El registro mostró leer_pieza con {url} (era para leer_pagina): un link se lee como link, si esta lista la tiene.
+  if (nombre === 'leer_pieza' && a && typeof a === 'object' && a.id == null && typeof a.url === 'string' && hs.some((x) => x.nombre === 'leer_pagina')) {
+    return ejecutarHerramienta(hs, 'leer_pagina', JSON.stringify({ url: a.url, ...(a.desde != null ? { desde: a.desde } : {}) }), ctx)
+  }
+  const norm = normalizarArgumentos(h, a)
+  if ('error' in norm) return { resultado: { error: norm.error }, resumen: `${nombre}: ${norm.error}`, ok: false }
+  a = norm.args
   const claveNE = claveNoExiste(ctx, nombre, a)
   const ya = NO_EXISTE.get(claveNE)
   if (ya && Date.now() - ya.en < NO_EXISTE_MS) {
@@ -3799,6 +3865,7 @@ export async function ejecutarHerramienta(hs: Herramienta[], nombre: string, arg
     let msg = e instanceof Error ? e.message : String(e)
     // Fragua #291: un error de integridad dice qué acción falló, en castellano (y su detalle, para explicarlo).
     const integridad = (e as { detalle?: unknown })?.detalle && /^No se pudo /.test(msg) ? (e as { detalle: unknown }).detalle : null
+    if (/cannot be bound to SQLite parameter/i.test(msg)) msg = `Al ${nombre.replace(/_/g, ' ')}: un dato del pedido vino vacío o con un tipo que la base no acepta (${msg})`
     if (integridad || /FOREIGN KEY constraint failed/i.test(msg)) msg = `Al ${nombre.replace(/_/g, ' ')}: ${/FOREIGN KEY/i.test(msg) ? 'una regla de integridad de la base frenó el cambio (una clave foránea).' : msg}`
     return { resultado: await conFallo({ error: msg, ...(integridad ? { integridad } : {}) }, msg), resumen: `${nombre} falló: ${recorte(msg, 80)}`, ok: false }
   }

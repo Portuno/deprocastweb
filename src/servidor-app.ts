@@ -1537,8 +1537,8 @@ const rutas: [string, RegExp, Ruta][] = [
   // Páginas propias: los 72 arquetipos y los dominios (cada una se construye sola y él la moldea con instrucciones).
   ['GET', /^\/api\/paginas\/arquetipos$/, async () => (await import('./paginas.ts')).listarArquetipos(db)],
   // El plantel (Fragua #260): las fichas con nombre, cuántos en cada estado y lo que no cumple las reglas; completar una.
-  ['GET', /^\/api\/arquetipos\/plantel$/, async () => { const a = await import('./arquetipos.ts'); const p = a.plantel(db); return { plantel: p.plantel, porEstado: p.porEstado, problemas: a.revisarPlantel(db), elementos: a.ELEMENTOS } }],
-  ['GET', /^\/api\/arquetipos\/(\d+)\/ficha$/, async (_, [n]) => (await import('./arquetipos.ts')).fichaDe(db, id(n))],
+  ['GET', /^\/api\/arquetipos\/plantel$/, async () => { const a = await import('./arquetipos.ts'); const p = a.plantel(db); return { plantel: p.plantel, porEstado: p.porEstado, problemas: a.revisarPlantel(db), elementos: a.ELEMENTOS, dominios: a.parejasDominios(db) } }],
+  ['GET', /^\/api\/arquetipos\/(\d+)\/ficha$/, async (_, [n]) => { const a = await import('./arquetipos.ts'); const f = a.fichaDe(db, id(n)); return { ...f, dominiosLibres: a.parejasDominios(db).dominiosLibres, dominioNombre: f.dominio ? a.dominiosAcademia()?.find((d) => d.id === f.dominio)?.nombre ?? f.dominio : null } }],
   ['POST', /^\/api\/arquetipos\/(\d+)\/ficha$/, async (b, [n]) => (await import('./arquetipos.ts')).fijarFicha(db, id(n), b)],
   // La run de un arquetipo (Fragua #330): canal, corte, bandas de 12 minutos y su bitácora.
   ['GET', /^\/api\/arquetipos\/(\d+)\/run$/, async (_, [n]) => (await import('./arquetipo-run.ts')).runDeArquetipo(db, id(n))],

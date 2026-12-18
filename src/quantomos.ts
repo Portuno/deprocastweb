@@ -125,14 +125,30 @@ export const UMBRAL_VARIACION = 0.8
 const vectoresQ = new WeakMap<Db, { hasta: number; ids: number[]; q: Int8Array[]; esc: number[] }>()
 const soltar = () => new Promise<void>((ok) => setImmediate(ok))
 
-async function vectoresDeQuantomos(db: Db) {
+const llenando = new WeakMap<Db, Promise<{ hasta: number; ids: number[]; q: Int8Array[]; esc: number[] }>>()
+
+/**
+ * Fragua #388: el vigía de la nube mostró esta función con el 83 % de una traba de 3,2 s al arrancar (el caché se llena
+ * entero la primera vez). Ahora lee de a 200 y suelta el turno cada 30 ms de trabajo; y si dos piden el caché mientras se
+ * llena, esperan el mismo llenado (antes cada una leía las mismas tandas y quedaban vectores repetidos).
+ */
+function vectoresDeQuantomos(db: Db) {
+  const ya = llenando.get(db)
+  if (ya) return ya
+  const p = llenarVectores(db).finally(() => llenando.delete(db))
+  llenando.set(db, p)
+  return p
+}
+
+async function llenarVectores(db: Db) {
   let c = vectoresQ.get(db)
   if (!c) { c = { hasta: 0, ids: [], q: [], esc: [] }; vectoresQ.set(db, c) }
-  // De a mil y soltando entre tanda y tanda: leer los 15.000 de un tirón trababa el servidor más de un segundo.
-  const tanda = db.prepare(`SELECT q.id, v.vec FROM quantomos q JOIN vec_items v ON v.tipo = 'quantomo' AND v.id = q.id WHERE q.id > ? AND q.etapa != 'descartado' ORDER BY q.id LIMIT 1000`)
+  const tanda = db.prepare(`SELECT q.id, v.vec FROM quantomos q JOIN vec_items v ON v.tipo = 'quantomo' AND v.id = q.id WHERE q.id > ? AND q.etapa != 'descartado' ORDER BY q.id LIMIT 200`)
+  let t0 = performance.now()
   for (;;) {
     const nuevos = tanda.all(c.hasta) as { id: number; vec: Uint8Array }[]
     for (const r of nuevos) {
+      if (performance.now() - t0 > 30) { await soltar(); t0 = performance.now() }
       const v = new Float32Array(r.vec.buffer.slice(r.vec.byteOffset, r.vec.byteOffset + r.vec.byteLength))
       let max = 0
       for (const x of v) max = Math.max(max, Math.abs(x))
@@ -141,8 +157,8 @@ async function vectoresDeQuantomos(db: Db) {
       for (let i = 0; i < v.length; i++) q[i] = Math.round(v[i] / esc)
       c.ids.push(r.id); c.q.push(q); c.esc.push(esc); c.hasta = r.id
     }
-    if (nuevos.length < 1000) break
-    await soltar()
+    if (nuevos.length < 200) break
+    await soltar(); t0 = performance.now()
   }
   return c
 }

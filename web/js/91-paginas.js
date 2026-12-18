@@ -193,13 +193,14 @@ async function pintarFichaArquetipo(n) {
       <div class="fila"><label class="chico tenue">Fila 6×6<input name="fila" type="number" min="1" max="6" value="${f.fila ?? ''}"></label><label class="chico tenue">Columna<input name="columna" type="number" min="1" max="6" value="${f.columna ?? ''}"></label></div>
       <label class="chico tenue">Qué maneja (una línea)<input name="maneja" value="${esc(f.maneja ?? '')}" maxlength="200"></label>
       <label class="chico tenue">Un ejemplo concreto<input name="ejemplo" value="${esc(f.ejemplo ?? '')}" maxlength="300"></label>
+      <label class="chico tenue">Dominio de la Academia<select name="dominio"><option value="">—</option>${f.dominio ? `<option value="${esc(f.dominio)}" selected>${esc(f.dominioNombre ?? f.dominio)}</option>` : ''}${(f.dominiosLibres ?? []).map((d) => `<option value="${esc(d.id)}">${esc(d.nombre)}</option>`).join('')}</select></label>
       <label class="chico tenue">Estado<select name="estado">${['nombrado', 'en prueba', 'activo'].map((e) => `<option ${f.estado === e ? 'selected' : ''}>${e}</option>`).join('')}</select></label>
       <button class="btn btn-chico btn-primario">Guardar la ficha</button>
     </form>`
   $('#f-arq-ficha').onsubmit = async (e) => {
     e.preventDefault()
     const x = Object.fromEntries(new FormData(e.currentTarget))
-    const cuerpo = { oficio: x.oficio || null, elemento: x.elemento || null, fila: x.fila ? Number(x.fila) : null, columna: x.columna ? Number(x.columna) : null, maneja: x.maneja || null, ejemplo: x.ejemplo || null, estado: f.nombre ? x.estado : undefined }
+    const cuerpo = { oficio: x.oficio || null, elemento: x.elemento || null, fila: x.fila ? Number(x.fila) : null, columna: x.columna ? Number(x.columna) : null, maneja: x.maneja || null, ejemplo: x.ejemplo || null, estado: f.nombre ? x.estado : undefined, dominio: x.dominio || null }
     try { await api(`/arquetipos/${n}/ficha`, cuerpo); toast('Ficha guardada', 'suave'); pintarFichaArquetipo(n) } catch (err) { error(err) }
   }
 }
@@ -212,6 +213,7 @@ async function pintarPlantel() {
   try { p = await api('/arquetipos/plantel') } catch (e) { return error(e) }
   cont.innerHTML = `<h2 class="sub">El plantel</h2>
     <p class="tenue">La Matriz de arriba es el reparto (dónde trabaja cada cosa); el plantel son los arquetipos con nombre propio, cada uno con su oficio, su elemento y su estado. ${Object.entries(p.porEstado).map(([e, k]) => `${k} ${esc(e)}`).join(' · ')}</p>
+    ${p.dominios?.academiaCargada ? `<p class="chico">Dominios: <b>${p.dominios.parejas}/72</b>${p.dominios.sinDominio.length ? ` · sin dominio: ${p.dominios.sinDominio.slice(0, 24).map((n) => `<a href="${rutaA('arquetipo', n)}">${String(n).padStart(2, '0')}</a>`).join(' ')}${p.dominios.sinDominio.length > 24 ? ' …' : ''}` : ''}${p.dominios.dominiosLibres.length ? `<br><span class="tenue">Libres: ${p.dominios.dominiosLibres.map((d) => esc(d.nombre)).join(' · ')}</span>` : ''}</p>` : ''}
     ${p.problemas.length ? `<div class="aviso"><b>Para corregir</b><ul>${p.problemas.map((x) => `<li><a href="${rutaA('arquetipo', x.n)}">#${String(x.n).padStart(2, '0')}</a>: ${esc(x.problema)}</li>`).join('')}</ul></div>` : ''}
     ${p.plantel.length ? `<table class="tabla-mercado"><thead><tr><th>Celda</th><th>Nombre</th><th>Oficio</th><th>Elemento</th><th>6×6</th><th>Qué maneja</th><th>Estado</th></tr></thead><tbody>${p.plantel.map((f) => `<tr><td><a href="${rutaA('arquetipo', f.n)}">${String(f.n).padStart(2, '0')}</a></td><td><b>${esc(f.nombre)}</b></td><td>${esc(f.oficio ?? '—')}</td><td>${esc(f.elemento ?? '—')}</td><td>${f.fila && f.columna ? `${f.fila}·${f.columna}` : '—'}</td><td>${esc(f.maneja ?? '')}${f.ejemplo ? `<br><small class="tenue">${esc(f.ejemplo)}</small>` : ''}</td><td><span class="estado-chip ${ESTADO_PLANTEL[f.estado] ?? ''}">${esc(f.estado)}</span></td></tr>`).join('')}</tbody></table>` : '<p class="tenue">Todavía ninguno con nombre: entrá a una celda y ponéselo.</p>'}`
 }

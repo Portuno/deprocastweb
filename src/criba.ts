@@ -151,5 +151,7 @@ export function marcador(db: Db, ahora = Date.now()) {
     cribadas: n('SELECT COUNT(*) AS n FROM corpus WHERE peso IS NOT NULL'),
     faltan: n(`SELECT COUNT(*) AS n FROM corpus WHERE ${ELEGIBLE_CRIBA}`),
     descartadas: n('SELECT COUNT(*) AS n FROM corpus WHERE peso = 0'),
+    // Fragua #443: las que repetían el texto de otra ya no esperan criba (quedan retiradas con «repetida de #N»).
+    repetidas: n(`SELECT COUNT(*) AS n FROM corpus WHERE json_extract(meta, '$.repetida_de') IS NOT NULL`),
   }
 }

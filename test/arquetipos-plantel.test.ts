@@ -17,7 +17,7 @@ test('Fragua #260 · la ficha del plantel: oficio, elemento, celda 6×6, estado;
   const db = abrir(':memory:')
   nombrarPagina(db, 'arquetipo', '12', 'Anacleto Prueba')
   const f = a.fijarFicha(db, 12, { oficio: 'Tesorero', elemento: 'Tiempo espacio', fila: 2, columna: 5, maneja: 'Las arcas de cada agente', ejemplo: 'Reparte un ingreso a reserva' })
-  assert.deepEqual({ ...f }, { n: 12, nombre: 'Anacleto Prueba', oficio: 'Tesorero', elemento: 'tiempo-espacio', fila: 2, columna: 5, maneja: 'Las arcas de cada agente', ejemplo: 'Reparte un ingreso a reserva', estado: 'nombrado' })
+  assert.deepEqual({ ...f }, { n: 12, nombre: 'Anacleto Prueba', oficio: 'Tesorero', elemento: 'tiempo-espacio', fila: 2, columna: 5, maneja: 'Las arcas de cada agente', ejemplo: 'Reparte un ingreso a reserva', estado: 'nombrado', dominio: null })
   assert.throws(() => a.fijarFicha(db, 12, { oficio: 'Benchmarking' }), /concepto/)
   assert.throws(() => a.fijarFicha(db, 12, { elemento: 'fuego' }), /Elemento inválido/)
   assert.throws(() => a.fijarFicha(db, 12, { fila: 7 }), /del 1 al 6/)

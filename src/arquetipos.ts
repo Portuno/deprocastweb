@@ -11,12 +11,13 @@
  * concepto no pasa como oficio. Nada de esto trae nombres: los pone él (sistema en blanco).
  */
 import type { Db } from './db.ts'
+import { corpusGnosis } from './edificios/academia.ts'
 
 export const ELEMENTOS = ['partícula', 'materia', 'campo', 'onda', 'tiempo-espacio', 'posición'] as const
 export type Elemento = (typeof ELEMENTOS)[number]
 export const ESTADOS_PLANTEL = ['vacío', 'nombrado', 'en prueba', 'activo'] as const
 export type EstadoPlantel = (typeof ESTADOS_PLANTEL)[number]
-export type Ficha = { n: number; nombre: string | null; oficio: string | null; elemento: Elemento | null; fila: number | null; columna: number | null; maneja: string | null; ejemplo: string | null; estado: EstadoPlantel }
+export type Ficha = { n: number; nombre: string | null; oficio: string | null; elemento: Elemento | null; fila: number | null; columna: number | null; maneja: string | null; ejemplo: string | null; estado: EstadoPlantel; dominio: string | null }
 
 const asegurados = new WeakSet<Db>()
 function asegurar(db: Db) {
@@ -27,6 +28,8 @@ function asegurar(db: Db) {
   const cols = new Set((db.prepare('PRAGMA table_info(arquetipo_fichas)').all() as { name: string }[]).map((c) => c.name))
   if (!cols.has('instruccion')) db.exec('ALTER TABLE arquetipo_fichas ADD COLUMN instruccion TEXT')
   if (!cols.has('titular')) db.exec('ALTER TABLE arquetipo_fichas ADD COLUMN titular TEXT')
+  // Fragua #453: el dominio de la Academia que le corresponde (72 arquetipos = 72 dominios, uno a uno).
+  if (!cols.has('dominio')) db.exec('ALTER TABLE arquetipo_fichas ADD COLUMN dominio TEXT')
   asegurados.add(db)
 }
 
@@ -65,7 +68,7 @@ export function fichaDe(db: Db, n: number): Ficha {
   if (!Number.isInteger(n) || n < 1 || n > 72) throw new Error(`No hay arquetipo ${n}: van del 1 al 72.`)
   const f = fila(db, n), nombre = nombreDe(db, n)
   const estado: EstadoPlantel = f?.estado === 'en prueba' || f?.estado === 'activo' ? f.estado : nombre ? 'nombrado' : 'vacío'
-  return { n, nombre, oficio: f?.oficio ?? null, elemento: f?.elemento ?? null, fila: f?.fila ?? null, columna: f?.columna ?? null, maneja: f?.maneja ?? null, ejemplo: f?.ejemplo ?? null, estado }
+  return { n, nombre, oficio: f?.oficio ?? null, elemento: f?.elemento ?? null, fila: f?.fila ?? null, columna: f?.columna ?? null, maneja: f?.maneja ?? null, ejemplo: f?.ejemplo ?? null, estado, dominio: f?.dominio ?? null }
 }
 
 /** ¿Este nombre propio es el oficio de algún arquetipo? (para que nombrar no lo permita). */
@@ -77,7 +80,7 @@ export function esOficioDeAlguno(db: Db, nombre: string): number | null {
 }
 
 /** Completa la ficha (solo lo que viene), con las reglas del plantel. */
-export function fijarFicha(db: Db, n: number, c: { oficio?: string | null; elemento?: string | null; fila?: number | null; columna?: number | null; maneja?: string | null; ejemplo?: string | null; estado?: string | null }, ahora = Date.now()): Ficha {
+export function fijarFicha(db: Db, n: number, c: { oficio?: string | null; elemento?: string | null; fila?: number | null; columna?: number | null; maneja?: string | null; ejemplo?: string | null; estado?: string | null; dominio?: string | null }, ahora = Date.now()): Ficha {
   const actual = fichaDe(db, n)
   const nueva = { ...actual }
   if (c.oficio !== undefined) {
@@ -104,6 +107,14 @@ export function fijarFicha(db: Db, n: number, c: { oficio?: string | null; eleme
     if (v != null && !(Number.isInteger(v) && v >= 1 && v <= 6)) throw new Error(`La ${k} de la matriz 6×6 va del 1 al 6`)
     nueva[k] = v
   }
+  if (c.dominio !== undefined) {
+    const d = c.dominio ? resolverDominio(String(c.dominio)) : null
+    if (d) {
+      const otro = db.prepare('SELECT n FROM arquetipo_fichas WHERE dominio = ? AND n != ?').get(d, n) as { n: number } | undefined
+      if (otro) throw new Error(`El dominio «${nombreDominio(d)}» ya es del arquetipo ${otro.n}: cada dominio va con un solo arquetipo.`)
+    }
+    nueva.dominio = d
+  }
   if (c.maneja !== undefined) nueva.maneja = c.maneja?.trim().slice(0, 200) || null
   if (c.ejemplo !== undefined) nueva.ejemplo = c.ejemplo?.trim().slice(0, 300) || null
   if (c.estado !== undefined && c.estado != null) {
@@ -111,10 +122,52 @@ export function fijarFicha(db: Db, n: number, c: { oficio?: string | null; eleme
     if ((c.estado === 'en prueba' || c.estado === 'activo') && !actual.nombre) throw new Error('Para estar en prueba o activo, primero necesita su nombre propio.')
   }
   const estadoGuardado = c.estado === 'en prueba' || c.estado === 'activo' ? c.estado : c.estado === 'nombrado' || c.estado === 'vacío' ? null : (fila(db, n)?.estado ?? null)
-  db.prepare(`INSERT INTO arquetipo_fichas (n, oficio, elemento, fila, columna, maneja, ejemplo, estado, actualizada_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (n) DO UPDATE SET oficio = excluded.oficio, elemento = excluded.elemento, fila = excluded.fila, columna = excluded.columna, maneja = excluded.maneja, ejemplo = excluded.ejemplo, estado = excluded.estado, actualizada_en = excluded.actualizada_en`)
-    .run(n, nueva.oficio, nueva.elemento, nueva.fila, nueva.columna, nueva.maneja, nueva.ejemplo, estadoGuardado, ahora)
+  db.prepare(`INSERT INTO arquetipo_fichas (n, oficio, elemento, fila, columna, maneja, ejemplo, estado, dominio, actualizada_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (n) DO UPDATE SET oficio = excluded.oficio, elemento = excluded.elemento, fila = excluded.fila, columna = excluded.columna, maneja = excluded.maneja, ejemplo = excluded.ejemplo, estado = excluded.estado, dominio = excluded.dominio, actualizada_en = excluded.actualizada_en`)
+    .run(n, nueva.oficio, nueva.elemento, nueva.fila, nueva.columna, nueva.maneja, nueva.ejemplo, estadoGuardado, nueva.dominio, ahora)
   return fichaDe(db, n)
+}
+
+/** Los 72 dominios de la Academia (del corpus Gnosis cargado), o null si todavía no se cargó. */
+let dominiosForzados: { id: string; nombre: string }[] | null | undefined
+export function _probarDominios(d: { id: string; nombre: string }[] | null | undefined) { dominiosForzados = d }
+export function dominiosAcademia(): { id: string; nombre: string }[] | null {
+  if (dominiosForzados !== undefined) return dominiosForzados
+  const g = corpusGnosis()
+  return g ? g.c.dominios.map((d) => ({ id: d.id, nombre: d.nombre })) : null
+}
+const nombreDominio = (id: string) => dominiosAcademia()?.find((d) => d.id === id)?.nombre ?? id
+/** Un dominio por su id o por su nombre (sin tildes ni mayúsculas). Sin la Academia cargada, se guarda lo que vino. */
+function resolverDominio(texto: string): string {
+  const t = texto.trim().slice(0, 80)
+  const ds = dominiosAcademia()
+  if (!ds) return t
+  const d = ds.find((x) => x.id === t) ?? ds.find((x) => sinTildes(x.nombre) === sinTildes(t) || sinTildes(x.id) === sinTildes(t))
+  if (!d) throw new Error(`«${t}» no es un dominio de la Academia (son ${ds.length}; con ver_plantel están los que quedan libres).`)
+  return d.id
+}
+
+/**
+ * Fragua #453: 72 arquetipos = 72 dominios de la Academia, uno a uno. Qué parejas hay, qué arquetipos no tienen dominio,
+ * qué dominios no tienen arquetipo y qué fichas apuntan a un dominio que la Academia no tiene. Nada se asigna solo.
+ */
+export function parejasDominios(db: Db) {
+  asegurar(db)
+  const ds = dominiosAcademia()
+  const filas = db.prepare('SELECT n, dominio FROM arquetipo_fichas WHERE dominio IS NOT NULL').all() as { n: number; dominio: string }[]
+  const conDominio = new Map(filas.map((f) => [f.n, f.dominio]))
+  const usados = new Set(filas.map((f) => f.dominio))
+  const ids = new Set(ds?.map((d) => d.id) ?? [])
+  const parejas = filas.filter((f) => !ds || ids.has(f.dominio)).map((f) => ({ n: f.n, dominio: f.dominio, nombre: nombreDominio(f.dominio) }))
+  return {
+    academiaCargada: !!ds,
+    parejas: parejas.length,
+    sinDominio: Array.from({ length: 72 }, (_, i) => i + 1).filter((n) => !conDominio.has(n)),
+    dominiosLibres: (ds ?? []).filter((d) => !usados.has(d.id)),
+    desconocidos: ds ? filas.filter((f) => !ids.has(f.dominio)) : [],
+    dominiosEnAcademia: ds?.length ?? null,
+    completo: !!ds && ds.length === 72 && parejas.length === 72,
+  }
 }
 
 /** Las 72 fichas, y el plantel (los que tienen nombre propio). */
@@ -135,5 +188,6 @@ export function revisarPlantel(db: Db): { n: number; problema: string }[] {
       if (o) out.push({ n: f.n, problema: `su nombre «${f.nombre}» es el oficio del arquetipo ${o.n}` })
     }
   }
+  for (const d of parejasDominios(db).desconocidos) out.push({ n: d.n, problema: `su dominio «${d.dominio}» no está en la Academia` })
   return out
 }

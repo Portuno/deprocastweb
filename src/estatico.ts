@@ -13,7 +13,7 @@ import type http from 'node:http'
 import path from 'node:path'
 import zlib from 'node:zlib'
 
-type Archivo = { mtime: number; tamano: number; crudo: Buffer; hash: string; br?: Buffer; gz?: Buffer }
+type Archivo = { mtime: number; tamano: number; crudo: Buffer; hash: string; br?: Buffer; gz?: Buffer; comprimiendo?: Map<string, Promise<Buffer>> }
 const cache = new Map<string, Archivo>()
 const COMPRIMIBLE = /\.(js|css|html|svg|json|webmanifest|txt|md)$/i
 
@@ -50,16 +50,44 @@ function cuerpoPara(req: http.IncomingMessage, a: Archivo | null, crudo: Buffer,
 }
 
 /**
+ * Fragua #388: comprimir un archivo de la pantalla en el pool de hilos de zlib, no en el hilo del servidor. El vigía de
+ * la nube vio una traba de 6,2 s al arrancar con cuerpoPara arriba: cada JS se comprimía con brotli 9 de forma síncrona
+ * en su primer pedido. Dos pedidos del mismo archivo esperan la misma compresión; queda guardada como antes.
+ */
+async function comprimidoDe(req: http.IncomingMessage, a: Archivo): Promise<{ cuerpo: Buffer; codificacion: string | null }> {
+  if (a.crudo.length < 1024) return { cuerpo: a.crudo, codificacion: null }
+  const ae = acepta(req)
+  const cod = /\bbr\b/.test(ae) ? 'br' : /\bgzip\b/.test(ae) ? 'gzip' : null
+  if (!cod) return { cuerpo: a.crudo, codificacion: null }
+  const listo = cod === 'br' ? a.br : a.gz
+  if (listo) return { cuerpo: listo, codificacion: cod }
+  a.comprimiendo ??= new Map()
+  let p = a.comprimiendo.get(cod)
+  if (!p) {
+    p = new Promise<Buffer>((ok, mal) => {
+      const fin = (e: Error | null, b: Buffer) => (e ? mal(e) : ok(b))
+      if (cod === 'br') zlib.brotliCompress(a.crudo, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: a.crudo.length } }, fin)
+      else zlib.gzip(a.crudo, { level: 9 }, fin)
+    }).then((b) => { if (cod === 'br') a.br = b; else a.gz = b; return b }).finally(() => a.comprimiendo?.delete(cod))
+    a.comprimiendo.set(cod, p)
+  }
+  return { cuerpo: await p, codificacion: cod }
+}
+
+/**
  * Un archivo de la pantalla. inmutable: el pedido trae «?v=» con su hash (cambia el contenido → cambia la URL).
  * contenido: para el index.html ya reescrito (se sirve igual, con ETag de su propio texto).
  */
-export function servirEstatico(req: http.IncomingMessage, res: http.ServerResponse, archivo: string, tipo: string, o: { inmutable?: boolean; contenido?: string } = {}) {
+export async function servirEstatico(req: http.IncomingMessage, res: http.ServerResponse, archivo: string, tipo: string, o: { inmutable?: boolean; contenido?: string } = {}): Promise<void> {
   const a = o.contenido == null ? leer(archivo) : null
   const crudo = a ? a.crudo : Buffer.from(o.contenido!, 'utf8')
   const etag = `"${a ? a.hash : crypto.createHash('sha1').update(crudo).digest('hex').slice(0, 12)}"`
   const comunes = { etag, vary: 'accept-encoding', 'cache-control': o.inmutable ? 'public, max-age=31536000, immutable' : 'no-cache' }
   if (req.headers['if-none-match'] === etag) return void res.writeHead(304, comunes).end()
-  const { cuerpo, codificacion } = cuerpoPara(req, a, crudo, COMPRIMIBLE.test(archivo))
+  const { cuerpo, codificacion } = a && COMPRIMIBLE.test(archivo)
+    ? await comprimidoDe(req, a).catch(() => ({ cuerpo: crudo, codificacion: null }))
+    : cuerpoPara(req, a, crudo, a ? false : COMPRIMIBLE.test(archivo))
+  if (res.headersSent || res.destroyed) return
   res.writeHead(200, { ...comunes, 'content-type': tipo, 'content-length': cuerpo.length, ...(codificacion ? { 'content-encoding': codificacion } : {}) })
   res.end(req.method === 'HEAD' ? undefined : cuerpo)
 }

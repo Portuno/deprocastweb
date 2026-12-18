@@ -66,7 +66,7 @@ let enItems = false
  */
 const colaPasajes = new WeakMap<Db, { ids: number[]; en: number }>()
 export async function sinPasajes(db: Db, n: number): Promise<number[]> {
-  const sinPasajesEn = (desde: number, hasta: number) => db.prepare(`SELECT c.id, c.nivel, COALESCE(c.peso, 0) AS peso FROM corpus c WHERE c.id > ? AND c.id <= ?
+  const sinPasajesEn = (desde: number, hasta: number) => db.prepare(`SELECT c.id, c.nivel, COALESCE(c.peso, 0) AS peso FROM corpus c WHERE c.id > ? AND c.id <= ? AND c.estado != 'retirada'
     AND NOT EXISTS (SELECT 1 FROM pasajes p WHERE p.pieza_id = c.id)
     AND NOT EXISTS (SELECT 1 FROM reproceso_fallos f WHERE f.pieza_id = c.id AND f.paso = 'pasajes' AND f.intentos >= 3)`).all(desde, hasta) as { id: number; nivel: string; peso: number }[]
   let c = colaPasajes.get(db)

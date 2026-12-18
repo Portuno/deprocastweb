@@ -39,6 +39,10 @@ export async function leerConLector(url: string): Promise<Leido> {
   const l = await leer(url)
   if (l.fuente === 'error' && /respondió (404|410)/.test(l.aviso ?? '')) throw new ErrorExplorar('NO_ENCONTRADO', 'La página no existe')
   if (l.fuente === 'error' && /respondió (401|403|429)/.test(l.aviso ?? '')) throw new ErrorExplorar(/429/.test(l.aviso!) ? 'LIMITE' : 'BLOQUEADO', l.aviso!)
+  // Fragua #447: un 400 o 422 con su motivo es la respuesta del sitio a ESTE link (una API que rechaza un parámetro o una
+  // consulta). No se pasa a Firecrawl/Jina/Exa: re-codifican el link y vuelven con otro error que tapa el verdadero (el
+  // registro mostró «a structure was opened but not closed» de archive.org donde el sitio decía que «outs» no valía).
+  if (l.fuente === 'error' && /respondió (400|422): \[/.test(l.aviso ?? '')) throw new ErrorExplorar('ENTRADA_MALA', l.aviso!)
   // Un JSON o un CSV son datos: cortos y sin prosa, pero completos (Fragua #438).
   if (!l.markdown || (palabras(l.markdown) < 40 && l.fuente !== 'json' && l.fuente !== 'csv')) throw new ErrorExplorar('ROTO', l.aviso ?? 'La página vino casi vacía')
   return { url: l.url, titulo: l.titulo, markdown: l.markdown, autor: l.meta.autor ? String(l.meta.autor) : undefined, fecha: l.meta.fecha ? String(l.meta.fecha) : undefined, ...(l.aviso ? { aviso: l.aviso } : {}) }

@@ -2542,6 +2542,7 @@ const COLUMNAS_NUEVAS: Record<string, [string, string][]> = {
     ['entidades', 'TEXT'], // JSON number[] → entidades.id
     ['meta', 'TEXT'],
     ['carga_id', 'INTEGER'],
+    ['huella', 'TEXT'], // Fragua #443: SHA-1 del texto normalizado ('' = muy corto para comparar); ver corpus-repetidas.ts
   ],
   conversaciones: [
     ['modo', "TEXT NOT NULL DEFAULT 'chat'"], // chat | hoy | diario
@@ -2695,6 +2696,7 @@ const RUTINAS_SISTEMA = [
   { id: 'extracciones', nombre: 'Los correos del día para tus clientes de extracción (en tus borradores, para que los mandes vos)', hora: '08:30', dias: '12345', accion: 'extracciones' },
   { id: 'mercados', nombre: 'Encuestas y cuotas: el informe del día de cada evento con mercados abiertos (consenso, movimiento, quién paga más, desvíos)', hora: '09:00', dias: '0123456', accion: 'mercados' },
   { id: 'sueno', nombre: 'El sueño de anoche, estimado sin reloj (pantalla, pasos, chat y escucha) en tu salud', hora: '13:30', dias: '0123456', accion: 'sueno' },
+  { id: 'repetidas', nombre: 'Junta las piezas repetidas del corpus (mismo texto, otro origen): queda una y las demás se retiran con rastro', hora: '04:30', dias: '0123456', accion: 'repetidas' },
   { id: 'escalas', nombre: 'El diario por escalas: el día de ayer, lo que lo contiene y un poco del pasado', hora: '04:10', dias: '0123456', accion: 'escalas' },
   { id: 'paginas', nombre: 'Las páginas propias (arquetipos y dominios) se construyen solas con lo que cambió', hora: '04:30', dias: '0123456', accion: 'paginas' },
   { id: 'destilar', nombre: 'Destilar unas piezas tuyas en espera', hora: '10:15', dias: '0123456', accion: 'destilar' },
@@ -2834,7 +2836,15 @@ export function migrar(db: Db) {
     db.exec('UPDATE cuentas SET clave = NULL')
     try { db.exec('ALTER TABLE cuentas DROP COLUMN clave') } catch { /* SQLite viejo: queda la columna, vacía */ }
   }
-  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS corpus_origen ON corpus(origen_id); CREATE INDEX IF NOT EXISTS corpus_fuente ON corpus(fuente, nivel);')
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS corpus_origen ON corpus(origen_id); CREATE INDEX IF NOT EXISTS corpus_fuente ON corpus(fuente, nivel); CREATE INDEX IF NOT EXISTS corpus_huella ON corpus(huella);')
+  // Fragua #443: si cambia el texto, la huella se recalcula en la próxima pasada; y una retirada por repetida cuyo texto
+  // cambió (llegó la transcripción que faltaba, se re-sincronizó otra versión) vuelve a como estaba: ya no es la misma.
+  db.exec(`CREATE TRIGGER IF NOT EXISTS corpus_huella_au AFTER UPDATE OF contenido ON corpus WHEN new.contenido IS NOT old.contenido BEGIN
+    UPDATE corpus SET huella = NULL,
+      estado = CASE WHEN json_extract(old.meta, '$.repetida_de') IS NOT NULL AND new.estado = 'retirada' THEN COALESCE(json_extract(old.meta, '$.retirada.estadoAntes'), 'crudo') ELSE new.estado END,
+      meta = CASE WHEN json_extract(old.meta, '$.repetida_de') IS NOT NULL THEN json_remove(new.meta, '$.repetida_de', '$.retirada') ELSE new.meta END
+    WHERE id = new.id;
+  END;`)
   const habiaFts = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'corpus_fts'`).get()
   db.exec(FTS)
   if (!habiaFts) db.exec(`INSERT INTO corpus_fts(corpus_fts) VALUES ('rebuild')`)

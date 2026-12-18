@@ -248,7 +248,7 @@ describe('Libroteca: conseguir lo que falta, solo de fuentes legítimas (Fragua 
     const bajados: string[] = []
     _probarDriveLibroteca(async (_db, id) => {
       bajados.push(id)
-      if (id === 'f1') return { bin: pdf(Array(15).fill('Las Meditaciones de Marco Aurelio sobre la calma y el deber.').join(' ')), tam: 60_000, mime: 'application/pdf' }
+      if (id === 'f1') return { bin: pdf(Array.from({ length: 15 }, (_, i) => `Las Meditaciones de Marco Aurelio sobre la calma y el deber, libro ${i + 1}.`).join(' ')), tam: 60_000, mime: 'application/pdf' }
       if (id === 'f5') return { bin: null, tam: 90 * 1048576, mime: 'application/pdf', motivo: 'pesa 90 MB: entró solo la ficha' }
       return { bin: pdf('x'), tam: 60_000, mime: 'application/pdf' } // un escaneo: casi sin texto
     })

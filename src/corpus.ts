@@ -3,6 +3,7 @@
  * de quién es la voz que habla en ella. Lo nuevo entra crudo y recorre la pipeline de ingesta
  * (extractor → clasificador → vectorizador) hasta quedar disponible; lo que llega ya estructurado puede saltearla.
  */
+import { huellaDeTexto, vivaConHuella } from './corpus-repetidas.ts'
 import { json, type Db } from './db.ts'
 import type { ClaseId } from './clases.ts'
 import { palabras } from './texto.ts'
@@ -128,18 +129,23 @@ export function insertar(db: Db, p: NuevaPieza, ahora = Date.now()): number | nu
   if (!fuente) throw new Error(`Fuente desconocida: ${p.fuente}`)
   const nivel = p.nivel || fuente.nivel
   if (!esNivel(nivel)) throw new Error(`Nivel desconocido: ${nivel}`)
+  // Fragua #443: el mismo texto con otro origen entra guardado pero retirado («repetida de #N»): conserva su origen (la
+  // carga no lo vuelve a meter) y no se busca, no se criba ni gasta tokens. Las fichas y listas se arman con texto propio.
+  const huella = huellaDeTexto(p.contenido)
+  const original = (p.tipo ?? 'materia') === 'materia' ? vivaConHuella(db, huella) : null
+  const meta = original ? { ...(p.meta ?? {}), repetida_de: original, retirada: { motivo: `repetida de #${original}`, por: 'sistema', en: ahora, estadoAntes: p.estado ?? 'crudo' } } : p.meta
   const r = db
     .prepare(
-      `INSERT OR IGNORE INTO corpus (fuente, nivel, tipo, titulo, contenido, estado, url, autor, fecha, peso, etiquetas, entidades, datos, meta, origen_id, carga_id, creado_en)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO corpus (fuente, nivel, tipo, titulo, contenido, estado, url, autor, fecha, peso, etiquetas, entidades, datos, meta, origen_id, carga_id, creado_en, huella)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
-      p.fuente, nivel, p.tipo ?? 'materia', p.titulo.trim().slice(0, 300) || '(sin título)', p.contenido, p.estado ?? 'crudo',
+      p.fuente, nivel, p.tipo ?? 'materia', p.titulo.trim().slice(0, 300) || '(sin título)', p.contenido, original ? 'retirada' : p.estado ?? 'crudo',
       p.url ?? null, p.autor ?? null, p.fecha ?? null, p.peso ?? null,
       p.etiquetas?.length ? JSON.stringify(p.etiquetas) : null,
       p.entidades?.length ? JSON.stringify(p.entidades) : null,
-      p.datos ? JSON.stringify(p.datos) : null, p.meta ? JSON.stringify(p.meta) : null,
-      p.origenId ?? null, p.cargaId ?? null, ahora,
+      p.datos ? JSON.stringify(p.datos) : null, meta ? JSON.stringify(meta) : null,
+      p.origenId ?? null, p.cargaId ?? null, ahora, huella ?? '',
     )
   return r.changes ? Number(r.lastInsertRowid) : null
 }

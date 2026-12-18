@@ -62,7 +62,7 @@ export function clasificar(texto: string, estado?: number | null): { codigo: Cod
   if (s === 409 || /\bconflict\b/.test(t)) return { codigo: 'conflicto', ajeno: true }
   if (s === 401 || s === 403 || /unauthorized|forbidden|sin permiso|no tiene acceso|invalid (api )?key/.test(t)) return { codigo: 'sin_permiso', ajeno: true }
   if (s === 404 || /not found|no existe|no encontr[eé]/.test(t)) return { codigo: 'no_encontrado', ajeno: s === 404 }
-  if (s === 400 || /argumentos|bad request|inv[aá]lid/.test(t)) return { codigo: 'entrada_mala', ajeno: s === 400 }
+  if (s === 400 || /argumentos|bad request|inv[aá]lid|inappropriate value|structure was opened but not closed|group open at position|unclosed group/.test(t)) return { codigo: 'entrada_mala', ajeno: s === 400 || /inappropriate value|structure was opened|group open|unclosed group/.test(t) }
   if (s >= 500 || /bad gateway|service unavailable|internal server error/.test(t)) return { codigo: 'servidor_ajeno', ajeno: true }
   return { codigo: 'desconocido', ajeno: false }
 }
@@ -166,6 +166,15 @@ export function parametroRechazado(mensaje: string, url: string): { parametro: s
   if (!parametro) return null
   u.searchParams.delete(parametro)
   return { parametro, url: u.toString() }
+}
+
+/**
+ * Fragua #447: el buscador del sitio no entendió la consulta (comillas o paréntesis sin cerrar, sintaxis de Lucene/Solr
+ * como la de archive.org). Devuelve qué hacer, en castellano, o null si el mensaje no es de eso.
+ */
+export function consultaMalArmada(mensaje: string): string | null {
+  if (!/structure was opened but not closed|group open at position|unclosed group|unterminated (group|string|phrase)|unbalanced (paren|quot)|missing (closing )?\)|cannot parse '|syntax error.*(query|consulta)|query ?parser/i.test(mensaje)) return null
+  return 'el buscador del sitio no entendió la consulta (comillas o paréntesis sin cerrar, o el link llegó re-codificado): armala más simple, sin comillas ni paréntesis, o buscá con buscar_en'
 }
 
 /** Los fallos de las últimas horas, agrupados por huella: los tres más repetidos con su acción, y la lista. */

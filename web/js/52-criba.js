@@ -45,7 +45,7 @@ function montarCriba() {
 }
 
 function pintarMarcador(m) {
-  $('#cr-marcador').innerHTML = `<span><b>${m.hoy}</b>hoy</span><span><b>${m.diasMes}</b>día${m.diasMes === 1 ? '' : 's'} este mes</span><span><b>${m.cribadas.toLocaleString('es-AR')}</b>pesadas</span><span><b>${m.faltan.toLocaleString('es-AR')}</b>faltan</span>`
+  $('#cr-marcador').innerHTML = `<span><b>${m.hoy}</b>hoy</span><span><b>${m.diasMes}</b>día${m.diasMes === 1 ? '' : 's'} este mes</span><span><b>${m.cribadas.toLocaleString('es-AR')}</b>pesadas</span><span><b>${m.faltan.toLocaleString('es-AR')}</b>faltan</span>${m.repetidas ? `<span title="Mismo texto que otra pieza: quedan retiradas, no esperan criba"><b>${m.repetidas.toLocaleString('es-AR')}</b>repetidas</span>` : ''}`
 }
 
 function pintarNotas(notas) {

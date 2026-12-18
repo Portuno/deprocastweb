@@ -22,7 +22,7 @@ test('criba: links y lo propio primero, nunca lo generado; peso, descarte, desha
   cribar(db, link, 0, dia(5))
   cribar(db, propia, 12, dia(6))
   let m = cribar(db, prim, 3, dia(7))
-  assert.deepEqual({ ...m, ultimo: undefined }, { hoy: 1, diasMes: 3, ultimo: undefined, cribadas: 3, faltan: 0, descartadas: 1 })
+  assert.deepEqual({ ...m, ultimo: undefined }, { hoy: 1, diasMes: 3, ultimo: undefined, cribadas: 3, faltan: 0, descartadas: 1, repetidas: 0 })
   assert.equal(siguiente(db), null, 'lo generado no se criba')
   assert.equal(marcador(db, dia(8)).diasMes, 3, 'hoy todavía no: los días del mes siguen ahí')
   assert.equal(marcador(db, dia(9)).diasMes, 3, 'un día sin cribar no resta nada')

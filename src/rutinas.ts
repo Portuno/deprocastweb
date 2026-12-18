@@ -271,6 +271,12 @@ export const ACCIONES: Acciones = {
     await (await import('./sueno-estimado.ts')).anotarSuenoEstimado(db, fecha, ahora)
     return null
   },
+  /** Cada noche (Fragua #443): huellas a lo nuevo y lo repetido junto en una pieza. Sin modelo, en silencio. */
+  async repetidas(db, _fecha, ahora) {
+    const r = await (await import('./corpus-repetidas.ts')).pasadaRepetidas(db, { ahora })
+    if (r.retiradas) console.log(`  repetidas: ${r.retiradas} piezas retiradas en ${r.grupos} grupos; quedan ${r.unicas} únicas`)
+    return null
+  },
   /** Cada noche (Fragua #286): el día de ayer y de hoy en su diario, hacia arriba hasta el lustro, y 14 días del pasado. */
   async escalas(db, _fecha, ahora) {
     // Primero, cada pieza suya con su lugar (por la hora, contra el recorrido: Fragua #259).
