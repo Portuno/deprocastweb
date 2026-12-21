@@ -207,17 +207,19 @@ export const ACCIONES: Acciones = {
     // La cola de destilado con su tope propio (Fragua #379): lo que ya se soltó hoy cuenta. Con la matriz andando
     // (#380), lo que pasó la compuerta va por valor esperado; sin matriz, lo suyo y lo más pesado, como antes.
     const c = await import('./compuerta.ts')
+    // Antes de soltar: lo retenido por hablar de algo sellado se mira con el modelo (#380); lo que choca, se le avisa.
+    const aviso = !topeAlcanzado(db, ahora) && (await import('./reproceso.ts')).enLaNube() ? c.textoChoques(await c.revisarChoques(db, ahora)) : null
     const n = c.topeDestilado(db) - c.liberadasHoy(db, ahora)
-    if (n <= 0 || !enEspera(db)) return null
+    if (n <= 0 || !enEspera(db)) return aviso
     const despiertas = reanudarIngesta(db, { limite: n, soloPropias: !c.matriz(db, ahora).activa }, ahora)
-    if (!despiertas) return null
+    if (!despiertas) return aviso
     let ticks = 0
     const quedan = () => (db.prepare(`SELECT COUNT(*) AS n FROM tareas WHERE pipeline = 'ingesta' AND estado IN ('pendiente', 'asignada')`).get() as { n: number }).n
     while (quedan() && ticks < 3 * 4 && !topeAlcanzado(db)) {
       try { await tickUnico(db) } catch { break } // otro tick en curso: que siga él
       ticks++
     }
-    return null // trabajo de fondo: no hace falta avisarle en Hoy (queda en la crónica de la liga)
+    return aviso // el destilado es trabajo de fondo (queda en la crónica de la liga); solo se avisa un choque
   },
   /** Cada mañana: el tridente del día (no una lista de tareas). */
   async brujula(db, _fecha, ahora) {
@@ -406,6 +408,16 @@ export const ACCIONES: Acciones = {
     const r = await sintesisSemanal(db, fecha, ahora)
     if (!r?.texto) return null
     return `🜂 **La semana destilada**\n\n${r.texto}${r.patrones ? `\n\nEncontré ${r.patrones} patrón${r.patrones > 1 ? 'es' : ''}: quedaron como quántomos para que los peses (Corpus → Quántomos).` : ''}${r.preguntas ? ` Y te dejé ${r.preguntas === 1 ? 'una pregunta' : `${r.preguntas} preguntas`}.` : ''}`
+  },
+  /** De noche, en la nube (Fragua #450): las horas de audio de su Drive, con presupuesto de minutos. El informe va a la mañana. */
+  async quema(db, fecha, ahora) {
+    if (topeAlcanzado(db, ahora) || !(await import('./reproceso.ts')).enLaNube()) return null
+    await (await import('./quema.ts')).quemar(db, fecha, ahora)
+    return null
+  },
+  /** A la mañana: lo que dejó la quema de anoche para hoy (una vez). */
+  async quema_informe(db) {
+    return (await import('./quema.ts')).informeDeLaNoche(db)
   },
   /** El domingo (Fragua #379): los tokens que se fueron en destilar contra las piezas que de verdad se citaron. Sin modelo. */
   async compuerta(db, _fecha, ahora) {

@@ -2711,6 +2711,8 @@ const RUTINAS_SISTEMA = [
   { id: 'benchmark', nombre: 'El Benchmarkeador: el banco de pruebas contra los motores', hora: '04:30', dias: '1', accion: 'benchmark' },
   { id: 'autoanalisis', nombre: 'El autoanálisis de la semana: los mismos números de siempre, contra la anterior y la línea base', hora: '22:00', dias: '0', accion: 'autoanalisis' },
   { id: 'redes', nombre: 'Tus cuentas de redes siguen conectadas (sin tokens del modelo; avisa si alguna se cayó)', hora: '08:10', dias: '0123456', accion: 'redes' },
+  { id: 'quema', nombre: 'La quema nocturna: transcribe, criba y cruza con tus arquetipos los audios de tu Drive (en la nube, con presupuesto de minutos)', hora: '01:30', dias: '0123456', accion: 'quema' },
+  { id: 'quema_informe', nombre: 'Lo que dejó la quema de anoche para hoy', hora: '07:40', dias: '0123456', accion: 'quema_informe' },
   { id: 'posicion', nombre: 'Tu posición en las IAs: tus preguntas a varios modelos, sin contexto (solo si cargaste preguntas)', hora: '09:30', dias: '1', accion: 'posicion' },
 ]
 /** La única plantilla de run de fábrica: genérica, sin nada del operador. */

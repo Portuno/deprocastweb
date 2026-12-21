@@ -126,6 +126,7 @@ export function reanudarIngesta(db: Db, o: { limite?: number; soloPropias?: bool
   const filas = db.prepare(
     `SELECT t.id, t.corpus_id AS c FROM tareas t LEFT JOIN corpus c ON c.id = t.corpus_id LEFT JOIN compuerta g ON g.corpus_id = t.corpus_id
      WHERE t.estado = 'en_espera' AND COALESCE(g.salida, 'pasa') = 'pasa' ${o.soloPropias ? `AND c.nivel = 'propia'` : ''}
+       AND NOT EXISTS (SELECT 1 FROM compuerta_choques k WHERE k.corpus_id = t.corpus_id AND k.estado = 'pendiente')
      ORDER BY (g.decidida_por IN ('operador', 'politica')) DESC, (c.nivel = 'propia') DESC, COALESCE(g.valor, 0) DESC, COALESCE(c.peso, 0) DESC, t.id LIMIT ?`,
   ).all(o.limite ?? 1_000_000) as { id: number; c: number | null }[]
   const upd = db.prepare(`UPDATE tareas SET estado = 'pendiente', actualizada_en = ? WHERE id = ?`)

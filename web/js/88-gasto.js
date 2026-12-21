@@ -130,7 +130,8 @@ async function pintarCompuerta() {
     ${c.matriz.activa ? `<div class="gs-cp-ejes">${c.matriz.ejes.map((e) => `<span class="chip" title="${esc(e.polos[0])} ↔ ${esc(e.polos[1])}">${esc(e.nombre)} <b>${e.peso}</b></span>`).join('')}</div>` : ''}
     ${c.frontera.length ? `<div class="gs-cab gs-sep"><b>Tu decisión</b><span class="tenue chico">${c.frontera.length}</span></div>
     <table class="rev-tabla gs-cp-frontera"><tbody>${c.frontera.map((f) => `<tr><td><b>${esc(f.titulo)}</b> <span class="tenue chico">#${f.id} · ${esc(f.fuente)}</span>
-      <div class="chico tenue">${f.disputa ? `En disputa: ${esc(f.disputa)}` : ''}${f.enfrente ? ` · enfrente: «${esc(f.enfrente.titulo ?? '')}» (${f.enfrente.lado})` : ''}</div></td>
+      <div class="chico tenue">${f.disputa ? `En disputa: ${esc(f.disputa)}` : ''}${f.enfrente ? ` · enfrente: «${esc(f.enfrente.titulo ?? '')}» (${f.enfrente.lado})` : ''}</div>
+      ${f.choque ? `<div class="chico gs-mal">Choca con «${esc(f.choque.texto)}»${f.choque.porQue ? `: ${esc(f.choque.porQue)}` : ''}</div>` : ''}</td>
       <td class="gs-cp-botones"><button class="btn btn-chico" data-cp-pieza="${f.id}" data-cp-salida="pasa">Pasa</button><button class="btn btn-chico" data-cp-pieza="${f.id}" data-cp-salida="no_pasa">No pasa</button></td></tr>`).join('')}</tbody></table>` : ''}
     ${c.fuentes.length ? `<div class="gs-cab gs-sep"><b>Fuentes</b></div>
     <table class="rev-tabla gs-cp-fuentes"><tbody>${c.fuentes.map((f) => `<tr><td>${esc(f.nombre)} <span class="tenue chico">${f.piezas.toLocaleString('es-AR')}</span></td>

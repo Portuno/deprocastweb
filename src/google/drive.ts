@@ -120,6 +120,22 @@ export function enDrive(db: Db, archivo: string): { colaId: number | null; fileI
 /** Para las pruebas: bajar de Drive. */
 let bajar = (db: Db, fileId: string) => llamarGoogleCrudo(db, `${API}/${encodeURIComponent(fileId)}?alt=media`)
 export function _probarBajarDrive(f: typeof bajar) { bajar = f }
+/** Los bytes de un archivo de su Drive (con drive.readonly se puede bajar cualquiera suyo). */
+export const bajarArchivo = (db: Db, fileId: string) => bajar(db, fileId)
+
+/** Los audios de su Drive (la quema nocturna, Fragua #450): lo más nuevo primero. */
+export async function listarAudios(db: Db, max = 2000): Promise<{ id: string; nombre: string; mime: string; tamano: number | null; modificado: string | null; link: string | null; carpeta: string | null }[]> {
+  if (!googleConectado(db)) return []
+  const out: { id: string; name: string; mimeType: string; size?: string; modifiedTime?: string; webViewLink?: string }[] = []
+  let pagina: string | undefined
+  do {
+    const q = new URLSearchParams({ q: `mimeType contains 'audio/' and trashed = false`, fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink)', pageSize: '500', orderBy: 'modifiedTime desc', ...(pagina ? { pageToken: pagina } : {}) })
+    const r = await llamarGoogle<{ files?: typeof out; nextPageToken?: string }>(db, `${API}?${q}`)
+    out.push(...(r.files ?? []))
+    pagina = r.nextPageToken
+  } while (pagina && out.length < max)
+  return out.slice(0, max).map((f) => ({ id: f.id, nombre: f.name, mime: f.mimeType, tamano: f.size ? Number(f.size) : null, modificado: f.modifiedTime ?? null, link: f.webViewLink ?? null, carpeta: null }))
+}
 /**
  * Los bytes de un adjunto que vive en Drive: de Drive si ya subió, o de la cola (todavía esperando subir). null si no
  * está en ningún lado.
