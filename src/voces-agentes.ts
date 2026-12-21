@@ -4,17 +4,19 @@
  * - en la nube, una de kokoro (VOCES_MASTROPIERO), la que usan los audios de WhatsApp y Telegram;
  * - en la llamada en tiempo real, una de Gemini Live (VOCES_VIVO);
  * - velocidad y tono (0,5 a 2), el idioma o acento para el que se elige («es-AR» para Mastropiero) y si lee las citas
- *   [#id] («pieza 123») o se las saltea.
+ *   [#id] («pieza 123») o se las saltea;
+ * - el timbre (Fragua #477): lo que se le hace encima a cualquiera de esas voces para que suene a máquina (src/timbres.ts),
+ *   con su intensidad (0 a 1). Va en los audios de la nube y en la llamada; la voz del motor del teléfono no lo lleva.
  * La asignación vive en la nube (un ajuste): el teléfono la trae y la usa en las llamadas y en lo que lee en voz alta.
  * Cada voz tiene su tarjeta: nombre · para qué · input · procesamiento · output · qué hizo hoy.
  */
 import { ajuste, fechaLocal, fijarAjuste, type Db } from './db.ts'
 
-export type VozAgente = { telefono: string | null; nube: string | null; vivo: string | null; velocidad: number; tono: number; idioma: string; citas: boolean }
+export type VozAgente = { telefono: string | null; nube: string | null; vivo: string | null; velocidad: number; tono: number; idioma: string; citas: boolean; timbre: string; intensidad: number }
 export type Tarjeta = { clave: string; nombre: string; para: string; input: string; proceso: string; output: string; hoy: string; voz: VozAgente }
 
 const CLAVE = 'voces_agentes'
-export const DEFECTO: VozAgente = { telefono: null, nube: null, vivo: null, velocidad: 1, tono: 1, idioma: 'es-AR', citas: false }
+export const DEFECTO: VozAgente = { telefono: null, nube: null, vivo: null, velocidad: 1, tono: 1, idioma: 'es-AR', citas: false, timbre: 'natural', intensidad: 1 }
 
 export function vocesAsignadas(db: Db): Record<string, VozAgente> {
   try {
@@ -33,6 +35,8 @@ export async function asignarVoz(db: Db, clave: string, v: Partial<Record<keyof 
   const antes = vozDe(db, clave)
   const { vozVivoValida } = await import('./llamadas-vivo.ts')
   if (v.vivo != null && v.vivo !== '' && !vozVivoValida(v.vivo)) throw new Error(`No hay una voz «${v.vivo}» para las llamadas`)
+  const { timbreValido, TIMBRES } = await import('./timbres.ts')
+  if (v.timbre != null && v.timbre !== '' && !timbreValido(v.timbre)) throw new Error(`No hay un timbre «${v.timbre}» (hay: ${TIMBRES.map((t) => t.id).join(', ')})`)
   if (v.nube != null && v.nube !== '' && !VOCES_MASTROPIERO[String(v.nube)]) throw new Error(`No hay una voz «${v.nube}» en la nube (hay: ${Object.keys(VOCES_MASTROPIERO).join(', ')})`)
   const nueva: VozAgente = {
     telefono: v.telefono === undefined ? antes.telefono : v.telefono ? String(v.telefono).slice(0, 200) : null,
@@ -42,6 +46,8 @@ export async function asignarVoz(db: Db, clave: string, v: Partial<Record<keyof 
     tono: v.tono === undefined ? antes.tono : entre(v.tono, antes.tono),
     idioma: v.idioma === undefined ? antes.idioma : /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(String(v.idioma)) ? String(v.idioma) : antes.idioma,
     citas: v.citas === undefined ? antes.citas : !!v.citas,
+    timbre: v.timbre === undefined ? antes.timbre : v.timbre ? String(v.timbre).toLowerCase() : 'natural',
+    intensidad: v.intensidad === undefined ? antes.intensidad : Number.isFinite(Number(v.intensidad)) ? Math.min(1, Math.max(0, Math.round(Number(v.intensidad) * 100) / 100)) : antes.intensidad,
   }
   fijarAjuste(db, CLAVE, JSON.stringify({ ...vocesAsignadas(db), [clave]: nueva }))
   return nueva

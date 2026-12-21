@@ -38,11 +38,11 @@ export function paraDecir(texto: string, citas = false): string {
     .trim()
 }
 
-/** Para probar una voz de la nube antes de asignarla (Fragua #458): el mp3 de una frase corta, sin guardarlo. */
-export async function audioDePrueba(texto: string, voz: string): Promise<Buffer> {
+/** Para probar una voz de la nube antes de asignarla (Fragua #458), con su timbre (#477): el mp3 de una frase corta, sin guardarlo. */
+export async function audioDePrueba(texto: string, voz: string, timbre = 'natural', intensidad = 1): Promise<Buffer> {
   if (!VOCES_MASTROPIERO[voz]) throw new Error(`No hay una voz «${voz}» en la nube`)
   const t = paraDecir(texto).slice(0, 240) || 'Hola. Así sueno.'
-  return sintetizar(t, voz)
+  return (await import('./timbre-audio.ts')).timbrarMp3(await sintetizar(t, voz), timbre, intensidad)
 }
 
 /** El audio de una frase con la voz de Mastropiero (guardado: la misma frase no se pide dos veces). */
@@ -51,11 +51,14 @@ export async function decir(db: Db, texto: string, dir: string, voz = vozDeMastr
   try { citas = !!JSON.parse(ajuste(db, 'voces_agentes') ?? '{}')?.mastropiero?.citas } catch { /* sin asignar */ }
   const t = paraDecir(texto, citas).slice(0, 600)
   if (!t) return null
-  const archivo = `tts-${crypto.createHash('sha1').update(`${voz}|${t}`).digest('hex').slice(0, 16)}.mp3`
+  const { timbreDeAgente, timbrarMp3 } = await import('./timbre-audio.ts')
+  const { timbre, intensidad } = await timbreDeAgente(db)
+  const conTimbre = timbre === 'natural' ? '' : `|${timbre}|${intensidad}`
+  const archivo = `tts-${crypto.createHash('sha1').update(`${voz}|${t}${conTimbre}`).digest('hex').slice(0, 16)}.mp3`
   const ruta = path.join(dir, archivo)
   if (!fs.existsSync(ruta)) {
     fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(ruta, await sintetizar(t, voz))
+    fs.writeFileSync(ruta, await timbrarMp3(await sintetizar(t, voz), timbre, intensidad))
   }
   return `/adjuntos/${archivo}`
 }

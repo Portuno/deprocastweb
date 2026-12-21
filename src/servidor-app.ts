@@ -601,6 +601,18 @@ const rutas: [string, RegExp, Ruta][] = [
   // La voz de Mastropiero: una frase en audio (con caché) y las voces que hay.
   ['POST', /^\/api\/voz\/decir$/, async (b) => ({ url: await (await import('./voz.ts')).decir(db, String(b.texto ?? ''), dirAdjuntos()) })],
   ['GET', /^\/api\/voz$/, async () => { const v = await import('./voz.ts'); return { voces: v.VOCES_MASTROPIERO, voz: v.vozDeMastropiero(db) } }],
+  // Fragua #477: las voces de los agentes desde la web, con su timbre (robótico, sci-fi): ver, asignar y probar.
+  ['GET', /^\/api\/voces$/, async () => {
+    const V = await import('./voces-agentes.ts')
+    return { agentes: await V.tarjetas(db), nube: (await import('./voz.ts')).VOCES_MASTROPIERO, vivo: await V.vocesVivo(), timbres: (await import('./timbres.ts')).TIMBRES.map(({ id, nombre, para }) => ({ id, nombre, para })) }
+  }],
+  ['POST', /^\/api\/voces$/, async (b) => ({ clave: String(b.clave ?? 'mastropiero'), voz: await (await import('./voces-agentes.ts')).asignarVoz(db, String(b.clave ?? 'mastropiero'), b.voz ?? {}) })],
+  ['POST', /^\/api\/voces\/probar$/, async (b) => {
+    const timbre = String(b.timbre ?? 'natural'), intensidad = b.intensidad == null ? 1 : Number(b.intensidad)
+    if (b.vivo) return { audio: (await (await import('./llamadas-vivo.ts')).probarVozVivo(String(b.vivo), String(b.texto ?? ''), 'es-AR', timbre, intensidad)).toString('base64'), tipo: 'wav' }
+    const v = await import('./voz.ts')
+    return { audio: (await v.audioDePrueba(String(b.texto ?? ''), String(b.nube || v.vozDeMastropiero(db)), timbre, intensidad)).toString('base64'), tipo: 'mp3' }
+  }],
   ['POST', /^\/api\/hoy\/evento$/, (b) => (registrarEvento(db, conversacionHoy(db).id, String(b.texto ?? '')), { ok: true })],
   ['POST', /^\/api\/zona$/, (b) => recibirZona(db, b.zona)],
   ['POST', /^\/api\/uso$/, (b) => (anotarUso(db, 'vista', String(b.vista ?? '')), { ok: true })],
@@ -1694,6 +1706,9 @@ const rutas: [string, RegExp, Ruta][] = [
   // Los cuadernos de la tableta (Huion): sus hojas como páginas
   ['GET', /^\/api\/hojas$/, async () => (await import('./tandas.ts')).cuadernosHuion(db)],
   ['GET', /^\/api\/hojas\/cuaderno$/, async (_, __, q) => (await import('./tandas.ts')).hojasDelCuaderno(db, q.get('nombre') ?? '')],
+  // Fragua #451: el formato de cada cuaderno físico (hojas y renglones por hoja), para leerlo renglón por renglón.
+  ['GET', /^\/api\/hojas\/formato$/, async (_, __, q) => (await import('./tandas.ts')).formatoCuaderno(db, q.get('nombre') ?? '')],
+  ['POST', /^\/api\/hojas\/formato$/, async (b) => (await import('./tandas.ts')).fijarFormato(db, String(b.nombre ?? ''), { paginas: b.paginas, lineas: b.lineas })],
 
   // El Menú general: todo Deprocast en una página (cuánto hay de cada cosa)
   ['GET', /^\/api\/menu$/, async () => (await import('./menu.ts')).menuGeneral(db)],
@@ -1706,9 +1721,6 @@ const rutas: [string, RegExp, Ruta][] = [
     if (!cu) throw new Error(`No existe el cuaderno ${c}`)
     return { ...cu, notas: notas(db, cu.id), haciendo: haciendo.get(cu.id) ?? null }
   }],
-  // Fragua #451: el formato de cada cuaderno físico (hojas y renglones por hoja), para leerlo renglón por renglón.
-  ['GET', /^\/api\/hojas\/formato$/, async (_, __, q) => (await import('./tandas.ts')).formatoCuaderno(db, q.get('nombre') ?? '')],
-  ['POST', /^\/api\/hojas\/formato$/, async (b) => (await import('./tandas.ts')).fijarFormato(db, String(b.nombre ?? ''), { paginas: b.paginas, lineas: b.lineas })],
   ['POST', /^\/api\/cuadernos\/(\d+)\/fuentes$/, async (b, [c]) => sumarFuentes(db, id(c), b)],
   ['POST', /^\/api\/cuadernos\/(\d+)\/quitar$/, (b, [c]) => (quitarFuente(db, id(c), Number(b.pieza)), { ok: true })],
   ['POST', /^\/api\/cuadernos\/(\d+)\/preguntar$/, async (b, [c]) => preguntar(db, id(c), String(b.pregunta ?? ''))],
@@ -2483,7 +2495,7 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
       try { const r = VP.ensenarVoz(db, [new Uint8Array(audio)], { sumar: url.searchParams.get('nueva') !== '1' }); return responder(200, { ...VP.estadoVozPropia(db), consistencia: r.consistencia }) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
     }
     // Fragua #458: las voces de los agentes.
-    if (ruta === 'voces' && req.method === 'GET') { const V = await import('./voces-agentes.ts'); return responder(200, { agentes: await V.tarjetas(db), nube: (await import('./voz.ts')).VOCES_MASTROPIERO, vivo: await V.vocesVivo() }) }
+    if (ruta === 'voces' && req.method === 'GET') { const V = await import('./voces-agentes.ts'); return responder(200, { agentes: await V.tarjetas(db), nube: (await import('./voz.ts')).VOCES_MASTROPIERO, vivo: await V.vocesVivo(), timbres: (await import('./timbres.ts')).TIMBRES.map(({ id, nombre, para }) => ({ id, nombre, para })) }) }
     if (ruta === 'voces' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
       try { const clave = String(b.clave ?? ''); return responder(200, { clave, voz: await (await import('./voces-agentes.ts')).asignarVoz(db, clave, b.voz ?? {}) }) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
@@ -2491,8 +2503,9 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
     if (ruta === 'voces/probar' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
       try {
-        if (b.vivo) return responder(200, { audio: (await (await import('./llamadas-vivo.ts')).probarVozVivo(String(b.vivo), String(b.texto ?? ''))).toString('base64'), tipo: 'wav' })
-        return responder(200, { audio: (await (await import('./voz.ts')).audioDePrueba(String(b.texto ?? ''), String(b.nube ?? ''))).toString('base64'), tipo: 'mp3' })
+        const timbre = String(b.timbre ?? 'natural'), intensidad = b.intensidad == null ? 1 : Number(b.intensidad)
+        if (b.vivo) return responder(200, { audio: (await (await import('./llamadas-vivo.ts')).probarVozVivo(String(b.vivo), String(b.texto ?? ''), 'es-AR', timbre, intensidad)).toString('base64'), tipo: 'wav' })
+        return responder(200, { audio: (await (await import('./voz.ts')).audioDePrueba(String(b.texto ?? ''), String(b.nube ?? ''), timbre, intensidad)).toString('base64'), tipo: 'mp3' })
       } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
     }
     // Fragua #457 y #460: las llamadas en vivo y las marcas de la grabadora.

@@ -352,7 +352,12 @@ export const ACCIONES: Acciones = {
     const guion = await guionMatinal(db, fecha, ahora)
     let enAudio = false
     if (telegramActivo()) {
-      try { enAudio = await mandarAudio(await sintetizar(guion), 'La mañana', '🎧 La mañana. Contestame con una nota de voz.') } catch { /* sin voz: va el texto */ }
+      try {
+        // La voz de Mastropiero, con su timbre (Fragua #477), si eligió una.
+        const vm = (await import('./voces-agentes.ts')).vozDe(db, 'mastropiero')
+        const mp3 = await (await import('./timbre-audio.ts')).timbrarMp3(await (vm.nube ? sintetizar(guion, vm.nube) : sintetizar(guion)), vm.timbre, vm.intensidad)
+        enAudio = await mandarAudio(mp3, 'La mañana', '🎧 La mañana. Contestame con una nota de voz.')
+      } catch { /* sin voz: va el texto */ }
     }
     // El guion es para escuchar; lo que se lee va por puntos, con la pregunta del audio al final (Fragua #329).
     const { parteDeLaManana } = await import('./parte-manana.ts')

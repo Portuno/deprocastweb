@@ -137,7 +137,7 @@ test('#458: cada agente con su voz, guardada en la nube; la nube y las citas la 
   await assert.rejects(V.asignarVoz(db, 'nadie', {}), /No conozco/)
   await assert.rejects(V.asignarVoz(db, 'mastropiero', { nube: 'robot' }), /No hay una voz/)
   const v = await V.asignarVoz(db, 'mastropiero', { telefono: 'es-us-x-esd-local', nube: 'em_alex', velocidad: 5, citas: true })
-  assert.deepEqual(v, { telefono: 'es-us-x-esd-local', nube: 'em_alex', vivo: null, velocidad: 2, tono: 1, idioma: 'es-AR', citas: true })
+  assert.deepEqual(v, { telefono: 'es-us-x-esd-local', nube: 'em_alex', vivo: null, velocidad: 2, tono: 1, idioma: 'es-AR', citas: true, timbre: 'natural', intensidad: 1 })
   assert.equal((await V.asignarVoz(db, 'mastropiero', { tono: 0.8 })).nube, 'em_alex', 'lo que no viene queda como estaba')
   assert.equal(voz_.vozDeMastropiero(db), 'em_alex')
   assert.equal(voz_.paraDecir('Mirá esto [#12].', true), 'Mirá esto (pieza 12).')
@@ -186,4 +186,42 @@ test('#457 en tiempo real: token efímero (la clave queda en la nube), instrucci
   assert.match(avisos[0].extra, /Hacé ahora lo que quedó acordado[\s\S]*llamar a Juan/)
   assert.equal(L.wavDePcm(Buffer.alloc(480), 24000).length, 524)
   if (guardada) process.env.GEMINI_API_KEY = guardada; else delete process.env.GEMINI_API_KEY
+})
+
+test('#477: el timbre robótico de cada agente: se elige (también desde el chat), va en la llamada con su actitud y en los audios', async () => {
+  const db = abrir(':memory:')
+  await assert.rejects(V.asignarVoz(db, 'mastropiero', { timbre: 'dalek' }), /No hay un timbre/)
+  const v = await V.asignarVoz(db, 'mastropiero', { timbre: 'Automata', intensidad: 3 })
+  assert.equal(v.timbre, 'automata')
+  assert.equal(v.intensidad, 1)
+  assert.equal((await V.asignarVoz(db, 'mastropiero', { intensidad: 0.4 })).timbre, 'automata', 'lo que no viene queda como estaba')
+
+  process.env.GEMINI_API_KEY = 'clave-de-prueba'
+  L._probarLlamadas({ pedirToken: async () => ({ name: 'auth_tokens/efimero' }) })
+  const cfg = (await L.configVivo(db, 'mastropiero', T))!
+  assert.equal(cfg.timbre, 'automata')
+  assert.equal(cfg.intensidad, 0.4)
+  assert.match(cfg.instrucciones, /Tu voz suena a máquina/)
+  assert.match(cfg.instrucciones, /monótono/)
+
+  // Las notas de voz: el mismo texto con otro timbre es otro archivo (la caché no devuelve la voz de antes).
+  voz_._probarVoz({ sintetizar: async () => Buffer.from('no-es-un-mp3') })
+  const conTimbre = await voz_.decir(db, 'Hola, soy yo.', process.env.MASTRO_ADJUNTOS!)
+  await V.asignarVoz(db, 'mastropiero', { timbre: 'natural' })
+  const sinTimbre = await voz_.decir(db, 'Hola, soy yo.', process.env.MASTRO_ADJUNTOS!)
+  assert.ok(conTimbre && sinTimbre && conTimbre !== sinTimbre)
+  // Si el efecto no se puede aplicar (acá el «mp3» es falso), el audio llega igual.
+  assert.equal(fs.readFileSync(path.join(process.env.MASTRO_ADJUNTOS!, path.basename(conTimbre!))).toString(), 'no-es-un-mp3')
+
+  // Desde el chat: «poné tu voz robótica».
+  const { HERRAMIENTAS, gruposDelMensaje } = await import('../src/chat/herramientas.ts')
+  assert.ok(gruposDelMensaje('quiero que tu voz sea robótica').includes('voz'))
+  const h = HERRAMIENTAS.find((x: any) => x.nombre === 'voz_de_mastropiero')!
+  const r: any = await h.ejecutar({ que: 'cambiar', timbre: 'centinela', intensidad: 0.8 }, { db } as any)
+  assert.equal(r.cambiado, true)
+  assert.equal(r.timbre.nombre, 'Centinela')
+  assert.equal(V.vozDe(db, 'mastropiero').timbre, 'centinela')
+  const visto: any = await h.ejecutar({ que: 'ver' }, { db } as any)
+  assert.equal(visto.cambiado, false)
+  assert.equal(visto.timbres.length, 7)
 })

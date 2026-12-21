@@ -1052,6 +1052,22 @@ export const HERRAMIENTAS: Herramienta[] = [
     resumen: (a) => (a.que === 'retranscribir' ? 'volvió a transcribir un audio' : a.que === 'elegir' ? 'eligió una transcripción' : 'miró las transcripciones de un audio'),
   },
   {
+    nombre: 'voz_de_mastropiero', familia: 'accion',
+    descripcion: 'Tu voz (la de Mastropiero) o la de un arquetipo («arquetipo:N»): ver cuál tiene y cambiarla cuando él lo pide. El timbre es lo que se le hace encima para que suene a máquina sin cambiar el idioma (sigue en castellano): natural, androide (casi humana), automata (una sola nota, de lata), centinela (metálica, amenazante), nave (computadora de a bordo, calma), transmision (por radio, de lejos), enjambre (muchas máquinas a la vez); con intensidad de 0 a 1. Va en las notas de voz de WhatsApp y Telegram, el audio de la mañana y la llamada en vivo (desde la próxima llamada; en la llamada también cambia tu actitud). La voz de base también se cambia: nube (kokoro: em_santa, em_alex, ef_dora) y vivo (la de Gemini en la llamada, p. ej. Charon). Se prueba de oído en la web (Ajustes → Directo y voz).',
+    parametros: S({ que: str('ver | cambiar', { enum: ['ver', 'cambiar'] }), agente: str('mastropiero (por defecto) o arquetipo:N'), timbre: str('El timbre', { enum: ['natural', 'androide', 'automata', 'centinela', 'nave', 'transmision', 'enjambre'] }), intensidad: num('0 a 1 (1 = el timbre entero)'), nube: str('Voz de base en la nube (kokoro)'), vivo: str('Voz de base en la llamada (Gemini)') }),
+    ejecutar: async (a, { db }) => {
+      const V = await import('../voces-agentes.ts')
+      const { TIMBRES, timbreDe } = await import('../timbres.ts')
+      const clave = String(a.agente || 'mastropiero')
+      const cambios: Record<string, unknown> = {}
+      for (const k of ['timbre', 'intensidad', 'nube', 'vivo']) if (a[k] != null && a[k] !== '') cambios[k] = a[k]
+      const voz = a.que === 'cambiar' && Object.keys(cambios).length ? await V.asignarVoz(db, clave, cambios) : V.vozDe(db, clave)
+      const t = timbreDe(voz.timbre)
+      return { agente: clave, timbre: { id: t.id, nombre: t.nombre, para: t.para }, intensidad: voz.intensidad, nube: voz.nube, vivo: voz.vivo, timbres: TIMBRES.map((x) => `${x.id} (${x.para})`), cambiado: a.que === 'cambiar' && Object.keys(cambios).length > 0 }
+    },
+    resumen: (a, r: any) => (r?.cambiado ? `cambió la voz${r.agente === 'mastropiero' ? '' : ` de ${r.agente}`} a ${r.timbre?.nombre ?? 'otra'}` : 'miró la voz'),
+  },
+  {
     nombre: 'extraccion_cliente', familia: 'accion',
     descripcion: 'Un cliente de extracción de datos (migrar sus datos de Microsoft, Azure Blob, Google Cloud o S3 a otro lado): crearlo o completar su ficha (origen, destino, qué se copia, herramienta, ventana, volumen, costo, quién ejecuta, quién decide, quién firma, qué sistema usa, qué le duele, contacto, email, cobro: estado, fecha comprometida y quién responde) o cambiar su estado (prospecto, plan, en_curso, hecha, pausa). Sin cliente: la lista con quién lleva días sin contestar.',
     parametros: S({ cliente: str('El cliente (nombre o id)'), estado: str('Nuevo estado', { enum: ['prospecto', 'plan', 'en_curso', 'hecha', 'pausa'] }), ficha: { type: 'object', description: 'Los campos de la ficha que dijo (origen, destino, que, herramienta, ventana, volumen, costo, ejecuta, decide, firma, sistema, dolor, contacto, email, cobroEstado, cobroFecha YYYY-MM-DD, cobroQuien, notas)' } }),
@@ -1502,7 +1518,7 @@ export const HERRAMIENTAS: Herramienta[] = [
   {
     nombre: 'pedir_herramientas', familia: 'lectura',
     descripcion: 'Suma herramientas para este turno. Tenés a mano lo de todos los días; para lo demás pedí el grupo: liga (agentes, encargos, ticks, propuestas, La Fragua), corpus (fuentes, cargas, quántomos, entidades, ingerir), misiones (primarias, runs, reportes, ayudantes, personajes, inventario), salud (comidas, sueño, actividad, meditación), plata (finanzas, monedero, compras, mercados), agenda (calendario, reservas, recorrido, lo que hiciste), gente (personas, contactos, empresas), aprender (Academia, dominios, idiomas), mente (bucles, evidencia, sueños, modelos, gemelo, brújula, preguntas, criba, páginas), clientes (encargos, discovery, extracciones); vida trae los siete juntos, programados (encargos que hacés solo cada tanto, con informe), correo (su Gmail: leer, buscar, borradores), drive (buscar y leer en su Drive, guardar documentos en su carpeta Mastropiero; leer, escribir y crear planillas), web (buscar en internet, leer y guardar links, radar), crear (cuadernos, librería, taller, cuentas, Directo). Y mcp: los servidores MCP de sus otras apps (ver_servidores_mcp, usar_mcp).',
-    parametros: S({ grupos: { type: 'array', items: { type: 'string', enum: ['liga', 'corpus', 'misiones', 'salud', 'plata', 'agenda', 'gente', 'aprender', 'mente', 'clientes', 'vida', 'correo', 'drive', 'programados', 'web', 'crear', 'grafo', 'observatorio', 'mcp'] }, description: 'Uno o varios grupos' } }, ['grupos']),
+    parametros: S({ grupos: { type: 'array', items: { type: 'string', enum: ['liga', 'corpus', 'misiones', 'salud', 'plata', 'agenda', 'gente', 'aprender', 'mente', 'clientes', 'vida', 'correo', 'drive', 'programados', 'web', 'crear', 'grafo', 'observatorio', 'mcp', 'voz'] }, description: 'Uno o varios grupos' } }, ['grupos']),
     ejecutar: (a, ctx) => ({ activadas: ctx.activar?.(Array.isArray(a.grupos) ? a.grupos.map(String) : []) ?? [] }),
     resumen: (a) => `sumó herramientas de ${Array.isArray(a.grupos) ? a.grupos.join(', ') : '…'}`,
   },
@@ -3775,6 +3791,8 @@ export const GRUPOS: Record<string, string[]> = {
   grafo: ['ver_grafo', 'conectar_conceptos', 'preguntar_al_corpus', 'ver_suenos_noche'],
   mapamundi: ['ver_mapamundi', 'disputar'],
   musica: ['gusto_musical', 'traer_musica_youtube'],
+  // Fragua #477: su voz (timbre robótico, voz de base) desde el chat.
+  voz: ['voz_de_mastropiero'],
   // La despensa de preparación (Fragua #382): privada, no va a informes.
   suministros: ['ver_suministros', 'guardar_suministro', 'fijar_personas_suministros'],
   // Sus proyectos, sin traer la liga entera (Fragua #339): «mi proyecto X» es de todos los días.
@@ -3813,6 +3831,7 @@ export function gruposDelMensaje(mensaje: string): string[] {
   if (/m[uú]sica|spotify|youtube music|youtube premium|escuch[eéoa] |canci[oó]n|artista|playlist|lista de reproducci|banda sonora|\bdisco\b|[aá]lbum/.test(t)) g.push('musica')
   if (/grafo|mis temas|de qu[eé] hablo|qu[eé] conecta|me repito|mis zonas|zonas de mi|bisagra|hueco/.test(t)) g.push('grafo')
   if (/\bmcp\b/.test(t)) g.push('mcp')
+  if (/timbre|rob[oó]tic|robot|tu voz|la voz de|tu tono de voz|son[aá]s|m[aá]quina|sci-?fi|androide|aut[oó]mata/.test(t)) g.push('voz')
   if (/observatorio|qu[eé] se dice|narrativa|hashtag|tendencia|segu[ií] (el|al|a la) tema|segu[ií]me|campa[ñn]a/.test(t)) g.push('observatorio')
   return g
 }

@@ -878,6 +878,11 @@ function modalAjustesHoy() {
       <label class="campo">El Directo escribe lo que vio cada (minutos, mínimo 10)<input id="aj-tramo" type="number" min="10" max="120" value="${esc(hoyDatos.ajustes.directo_tramo_min ?? 20)}"></label>
       <label class="campo">Lo que el Directo no mira (apps o sitios, separados por coma: queda «Privado», sin detalle)<input id="aj-privado" placeholder="banco, whatsapp" value="${esc(hoyDatos.ajustes.directo_privado ?? '')}"></label>
       <label class="campo">La voz de Mastropiero<select id="aj-voz"><option>…</option></select></label>
+      <div class="fila campo-ancho timbre-voz">
+        <label class="campo">Timbre<select id="aj-timbre"><option>…</option></select></label>
+        <label class="campo">Intensidad<input id="aj-intensidad" type="range" min="0" max="1" step="0.05" value="1"></label>
+        <button class="btn" id="aj-probar-voz" type="button">▶ Probar</button>
+      </div>
       <label class="campo">Tecla para hablarle desde cualquier pantalla (mantener)<select id="aj-tecla">${['Alt', 'Control', 'F8', 'F9', 'ninguna'].map((t) => `<option ${teclaVoz() === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     </div>
     <h3 class="sub">Rutinas</h3>
@@ -889,6 +894,25 @@ function modalAjustesHoy() {
   api('/voz').then((v) => {
     $('#aj-voz').innerHTML = Object.entries(v.voces).map(([k, n]) => `<option value="${esc(k)}" ${v.voz === k ? 'selected' : ''}>${esc(n)}</option>`).join('')
   }).catch(() => {})
+  // Fragua #477: el timbre (robótico, sci-fi) encima de la voz. Se guarda solo al cambiarlo; ▶ lo hace sonar.
+  api('/voces').then((v) => {
+    const m = (v.agentes || []).find((a) => a.clave === 'mastropiero')?.voz || {}
+    $('#aj-timbre').innerHTML = (v.timbres || []).map((t) => `<option value="${esc(t.id)}" title="${esc(t.para)}" ${m.timbre === t.id ? 'selected' : ''}>${esc(t.nombre)} · ${esc(t.para)}</option>`).join('')
+    $('#aj-intensidad').value = m.intensidad ?? 1
+  }).catch(() => {})
+  const guardarTimbre = async () => {
+    try { await api('/voces', { clave: 'mastropiero', voz: { timbre: $('#aj-timbre').value, intensidad: Number($('#aj-intensidad').value) } }); toast(`Voz: ${$('#aj-timbre').selectedOptions[0]?.textContent.split(' · ')[0] ?? ''}`, 'suave') } catch (e) { error(e) }
+  }
+  $('#aj-timbre').onchange = guardarTimbre
+  $('#aj-intensidad').onchange = guardarTimbre
+  $('#aj-probar-voz').onclick = async () => {
+    const b = $('#aj-probar-voz')
+    b.disabled = true
+    try {
+      const r = await api('/voces/probar', { timbre: $('#aj-timbre').value, intensidad: Number($('#aj-intensidad').value), texto: 'Hola. Soy Mastropiero. Así sueno ahora.' })
+      await new Audio(`data:audio/${r.tipo === 'wav' ? 'wav' : 'mpeg'};base64,${r.audio}`).play()
+    } catch (e) { error(e) } finally { b.disabled = false }
+  }
   $('#aj-apps').onclick = modalApps
   $('#aj-velocidad').onclick = modalVelocidad
   $$('[data-borrar-p]').forEach((b) => (b.onclick = async () => {

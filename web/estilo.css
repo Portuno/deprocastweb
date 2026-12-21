@@ -527,6 +527,10 @@ label.campo { display: block; margin: 12px 0 0; font-size: var(--t-2); color: va
 .form-ing, .form-fuente { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0 14px; align-items: end; }
 .form-ing[hidden] { display: none; }
 .form-ing .campo-ancho, .form-fuente .campo-ancho { grid-column: 1 / -1; }
+/* Fragua 477: el timbre de la voz, la intensidad y ▶ en una fila. */
+.timbre-voz { align-items: flex-end; }
+.timbre-voz .campo:first-child { flex: 1; min-width: 220px; }
+.timbre-voz .campo:nth-child(2) { width: 160px; }
 .form-fuente .btn { margin-top: 12px; }
 .aviso { font-size: var(--t-3); color: var(--aviso); border: 1px solid color-mix(in srgb, var(--aviso) 30%, transparent); border-radius: var(--r-m); padding: 6px 10px; margin: 6px 0; }
 .segmentos { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 6px; }

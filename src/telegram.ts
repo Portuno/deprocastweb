@@ -743,7 +743,9 @@ async function conversar(db: Db, texto: string, o: { porVoz?: boolean; pedido?: 
   if (marco) {
     try {
       // La voz que le asignó a Mastropiero en el gestor de voces (Fragua #458); si no eligió, la de siempre.
-      const mp3 = await hablar(marco, (await import('./voces-agentes.ts')).vozDe(db, 'mastropiero').nube ?? 'em_alex')
+      // Con su timbre (Fragua #477): la voz robótica, si eligió una.
+      const vm = (await import('./voces-agentes.ts')).vozDe(db, 'mastropiero')
+      const mp3 = await (await import('./timbre-audio.ts')).timbrarMp3(await hablar(marco, vm.nube ?? 'em_alex'), vm.timbre, vm.intensidad)
       if (otroCanal()) await otroCanal()!.audio?.(mp3, 'Mastropiero')
       else {
         await pedir('sendChatAction', { chat_id: suChat(), action: 'upload_voice' }).catch(() => {})

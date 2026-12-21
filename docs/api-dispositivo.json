@@ -1,5 +1,5 @@
 {
-  "version": 24,
+  "version": 25,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -651,14 +651,14 @@
       "ruta": "voces",
       "metodo": "GET",
       "para": "Las voces de los agentes (Fragua #458): una tarjeta por agente con su voz asignada, y las voces de la nube",
-      "da": "{ agentes[{clave, nombre, para, input, proceso, output, hoy, voz{telefono, nube, vivo, velocidad, tono, idioma, citas}}], nube{id: nombre}, vivo[{id, nombre, genero, tono, descripcion}] }",
+      "da": "{ agentes[{clave, nombre, para, input, proceso, output, hoy, voz{telefono, nube, vivo, velocidad, tono, idioma, citas, timbre, intensidad}}], nube{id: nombre}, vivo[{id, nombre, genero, tono, descripcion}], timbres[{id, nombre, para}] (2.27) }",
       "desde": "2.23"
     },
     {
       "ruta": "voces",
       "metodo": "POST",
       "para": "Asignar (o cambiar) la voz de un agente; queda en la nube",
-      "pide": "{ clave, voz{telefono?, nube?, vivo?, velocidad?, tono?, idioma?, citas?} }",
+      "pide": "{ clave, voz{telefono?, nube?, vivo?, velocidad?, tono?, idioma?, citas?, timbre?, intensidad? (2.27)} }",
       "da": "{ clave, voz } (422: agente o voz que no existe)",
       "desde": "2.23"
     },
@@ -666,7 +666,7 @@
       "ruta": "voces/probar",
       "metodo": "POST",
       "para": "Probar una voz de la nube antes de asignarla: el mp3 de una frase corta",
-      "pide": "{ nube | vivo, texto? }",
+      "pide": "{ nube | vivo, texto?, timbre?, intensidad? (2.27: con el timbre, Fragua #477) }",
       "da": "{ audio: base64, tipo: mp3|wav }",
       "desde": "2.23"
     },
@@ -675,7 +675,7 @@
       "metodo": "POST",
       "para": "Una llamada en vivo con un agente (Fragua #457): empezar (o retomar si cortó hace menos de 10 min) y terminar (queda en el Diario y, si habló, como pieza suya)",
       "pide": "{ que: empezar|terminar|token, id?, agente?, vivo?: true (2.24: tiempo real), turnos?[{quien: el|agente, texto, en}], uso?{entrada, salida, ms, modelo} }",
-      "da": "{ id, agente, inicio, fin, cortes, piezaId, retomada?, vivo?{url, token, modelo, voz, idioma, silencioMs, instrucciones}, sinVivo? | minutos, turnos | token }",
+      "da": "{ id, agente, inicio, fin, cortes, piezaId, retomada?, vivo?{url, token, modelo, voz, idioma, silencioMs, instrucciones, timbre?, intensidad? (2.27: el teléfono aplica el timbre con src/timbres.ts)}, sinVivo? | minutos, turnos | token }",
       "desde": "2.23"
     },
     {

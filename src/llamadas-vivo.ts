@@ -143,7 +143,7 @@ const REGLAS_LLAMADA = `ESTO ES UNA LLAMADA DE VOZ EN VIVO. Te escucha, no te le
 - En la llamada no tenés herramientas. Lo que haya que hacer (anotar, agendar, mandar), decí que queda anotado: al cortar, la transcripción vuelve al chat y ahí lo hacés.
 - Sé concreto y cálido; si no sabés algo, decilo.`
 
-/** Las instrucciones de la llamada: las del chat de Mastropiero, lo último de Hoy y las reglas de una llamada. */
+/** Las instrucciones de la llamada: las del chat de Mastropiero, lo último de Hoy, las reglas de una llamada y la actitud de su timbre. */
 export async function instruccionesVivo(db: Db): Promise<string> {
   const chat = await import('./chat/index.ts')
   const cid = chat.conversacionHoy(db).id
@@ -151,10 +151,13 @@ export async function instruccionesVivo(db: Db): Promise<string> {
   try { const p = chat.partesMastropiero(db, '', null, cid); base = `${p.fijo}\n\n${p.momento}` } catch { base = chat.promptBreve(db) }
   const ultimos = chat.ultimosMensajes(db, cid, 16).mensajes.filter((m) => (m.rol === 'operador' || m.rol === 'asistente') && m.texto)
     .map((m) => `${m.rol === 'operador' ? 'Él' : 'Vos'}: ${String(m.texto).replace(/\s+/g, ' ').slice(0, 600)}`).join('\n')
-  return `${REGLAS_LLAMADA}\n\n${base.slice(0, 60_000)}${ultimos ? `\n\nLO ÚLTIMO DEL CHAT DE HOY (para seguir el hilo):\n${ultimos}` : ''}`
+  const { vozDe } = await import('./voces-agentes.ts')
+  const { timbreDe } = await import('./timbres.ts')
+  const actitud = timbreDe(vozDe(db, 'mastropiero').timbre).actitud
+  return `${REGLAS_LLAMADA}${actitud ? `\n- Tu voz suena a máquina (lo eligió él): ${actitud}` : ''}\n\n${base.slice(0, 60_000)}${ultimos ? `\n\nLO ÚLTIMO DEL CHAT DE HOY (para seguir el hilo):\n${ultimos}` : ''}`
 }
 
-export type ConfigVivo = { url: string; token: string; modelo: string; voz: string; idioma: string; silencioMs: number; instrucciones: string }
+export type ConfigVivo = { url: string; token: string; modelo: string; voz: string; idioma: string; silencioMs: number; instrucciones: string; timbre: string; intensidad: number }
 /** Todo lo que el teléfono necesita para abrir la llamada en tiempo real (o null, si la nube no tiene Gemini). */
 export async function configVivo(db: Db, agente = 'mastropiero', ahora = Date.now(), o: { instrucciones?: boolean } = {}): Promise<ConfigVivo | null> {
   if (!hayVivo()) return null
@@ -170,13 +173,16 @@ export async function configVivo(db: Db, agente = 'mastropiero', ahora = Date.no
     idioma: v.idioma || 'es-AR',
     silencioMs: Number.isFinite(silencio) && silencio >= 300 && silencio <= 3000 ? silencio : 1000,
     instrucciones: o.instrucciones === false ? '' : await instruccionesVivo(db),
+    // Fragua #477: el teléfono le aplica el timbre a la voz de Gemini a medida que llega (src/timbres.ts, copiado allá).
+    timbre: (await import('./timbres.ts')).timbreDe(v.timbre).id,
+    intensidad: v.intensidad,
   }
 }
 
 /**
  * Probar una voz de Gemini Live (Fragua #458): una sesión corta que dice la frase; vuelve un WAV (PCM 16 bits, 24 kHz).
  */
-export async function probarVozVivo(voz: string, texto: string, idioma = 'es-AR'): Promise<Buffer> {
+export async function probarVozVivo(voz: string, texto: string, idioma = 'es-AR', timbre = 'natural', intensidad = 1): Promise<Buffer> {
   const v = vozVivoValida(voz)
   if (!v) throw new Error(`No hay una voz «${voz}» para las llamadas`)
   const clave = process.env.GEMINI_API_KEY?.trim()
@@ -196,7 +202,7 @@ export async function probarVozVivo(voz: string, texto: string, idioma = 'es-AR'
     ws.onclose = (e) => { clearTimeout(corte); if (!partes.length) falla(new Error(`Gemini cortó (${e.code}${e.reason ? `: ${e.reason}` : ''})`)); else listo() }
     ws.onerror = () => { /* lo dice onclose */ }
   })
-  return wavDePcm(Buffer.concat(partes), 24000)
+  return wavDePcm((await import('./timbre-audio.ts')).timbrarPcm(Buffer.concat(partes), 24000, timbre, intensidad), 24000)
 }
 
 /** PCM 16 bits mono → WAV. */
