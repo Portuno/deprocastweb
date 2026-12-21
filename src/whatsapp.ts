@@ -196,14 +196,52 @@ async function subirMedio(db: Db, datos: Buffer, mime: string, nombre: string): 
   return j.id
 }
 
-async function bajarMedio(db: Db, id: string): Promise<{ datos: Buffer; nombre: string }> {
-  const m = await graph(db, encodeURIComponent(id))
-  const r = await red(m.url, { headers: { authorization: `Bearer ${cfg(db).token}` }, signal: AbortSignal.timeout(120_000) })
-  if (!r.ok) throw new Error(`No pude bajar el archivo de WhatsApp (${r.status})`)
+/**
+ * ¿Llegó entero? (Fragua #462: una foto llegó a medias y la visión la rechazó por «truncated».) Contra el tamaño y el
+ * sha256 que da WhatsApp; si no los da, una imagen al menos tiene que tener su cierre (JPEG FFD9, PNG IEND).
+ * Devuelve el motivo, o null si está bien.
+ */
+export function medioCortado(datos: Buffer, m: { file_size?: number | string; sha256?: string; mime_type?: string }): string | null {
+  const esperado = Number(m.file_size) || 0
+  const kb = (n: number) => `${Math.max(1, Math.round(n / 1024))} KB`
+  if (esperado && datos.length < esperado) return `llegaron ${kb(datos.length)} de ${kb(esperado)}`
+  if (m.sha256) {
+    const h = crypto.createHash('sha256').update(datos)
+    const hex = h.digest('hex')
+    const b64 = Buffer.from(hex, 'hex').toString('base64')
+    const dado = String(m.sha256).trim()
+    if (dado.toLowerCase() !== hex && dado !== b64) return 'no coincide con la huella que da WhatsApp'
+    return null
+  }
+  if (esperado) return null
   const mime = String(m.mime_type ?? '')
-  const ext = /ogg|opus/.test(mime) ? 'ogg' : /mpeg|mp3/.test(mime) ? 'mp3' : /mp4|m4a|aac/.test(mime) ? 'm4a' : /jpeg|jpg/.test(mime) ? 'jpg' : /png/.test(mime) ? 'png' : /webp/.test(mime) ? 'webp' : /pdf/.test(mime) ? 'pdf' : /csv/.test(mime) ? 'csv' : 'bin'
-  return { datos: Buffer.from(await r.arrayBuffer()), nombre: `whatsapp.${ext}` }
+  const cola = datos.subarray(Math.max(0, datos.length - 2048))
+  if (/jpe?g/.test(mime) && !cola.includes(Buffer.from([0xff, 0xd9]))) return 'la imagen no tiene su final'
+  if (/png/.test(mime) && !cola.includes(Buffer.from('IEND'))) return 'la imagen no tiene su final'
+  return null
 }
+
+async function bajarMedio(db: Db, id: string): Promise<{ datos: Buffer; nombre: string }> {
+  let m: any = null
+  let r: Response | null = null
+  let datos = Buffer.alloc(0)
+  let motivo: string | null = null
+  // Si llega cortado, una vez más (con la dirección de nuevo: la de WhatsApp vence); si igual, se dice y se pide de nuevo.
+  for (let intento = 0; intento < 2; intento++) {
+    m = await graph(db, encodeURIComponent(id))
+    r = await red(m.url, { headers: { authorization: `Bearer ${cfg(db).token}` }, signal: AbortSignal.timeout(120_000) })
+    if (!r.ok) throw new Error(`No pude bajar el archivo de WhatsApp (${r.status})`)
+    datos = Buffer.from(await r.arrayBuffer())
+    motivo = medioCortado(datos, m)
+    if (!motivo) break
+  }
+  const mime = String(m.mime_type ?? '')
+  if (motivo) throw new Error(`${/^image\//.test(mime) ? 'La foto llegó cortada' : 'El archivo llegó cortado'} desde WhatsApp dos veces (${motivo}): mandámelo de nuevo, así no te contesto sobre algo a medias.`)
+  const ext = /ogg|opus/.test(mime) ? 'ogg' : /mpeg|mp3/.test(mime) ? 'mp3' : /mp4|m4a|aac/.test(mime) ? 'm4a' : /jpeg|jpg/.test(mime) ? 'jpg' : /png/.test(mime) ? 'png' : /webp/.test(mime) ? 'webp' : /pdf/.test(mime) ? 'pdf' : /csv/.test(mime) ? 'csv' : 'bin'
+  return { datos, nombre: `whatsapp.${ext}` }
+}
+
+export const _bajarMedio = (db: Db, id: string) => bajarMedio(db, id)
 
 /** El canal de WhatsApp para el cerebro de Telegram: todo lo que diga mientras atiende este mensaje, va acá. */
 // El largo de la respuesta ya no va acá: es un ajuste por canal (Fragua #350, largo-canal.ts) que se suma al turno.

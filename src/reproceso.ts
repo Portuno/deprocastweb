@@ -154,11 +154,14 @@ function importadoEsperando(db: Db, ahora = Date.now()): boolean {
 
 /**
  * Fragua #401: un paso de destilado tardaba 30 a 224 s (piezas largas: varios tramos de 80 mil caracteres seguidos, con el
- * catálogo entero en cada uno). Ahora: tramos de 30 mil, el catálogo de lo que el tramo nombra, y pasados 40 s no se
- * empieza otro tramo (lo hecho queda guardado; el resto, en la vuelta siguiente, sin gastar un intento).
+ * catálogo entero en cada uno). Ahora: tramos cortos, el catálogo de lo que el tramo nombra, y un presupuesto por vuelta
+ * (lo hecho queda guardado; el resto, en la vuelta siguiente, sin gastar un intento).
+ * Fragua #474: el destilado ya era incremental (una pieza por paso, cada tramo guardado con su huella: lo que no cambió
+ * no se vuelve a pedir); lo que tardaba 30 a 43 s era la espera al modelo, con 40 s de presupuesto más el último tramo.
+ * Ahora: tramos de 20 mil y 25 s, sin empezar uno que terminaría pasado el presupuesto: cada vuelta, por debajo de 30 s.
  */
-const PRESUPUESTO_DESTILADO = 40_000
-const TRAMO_DESTILADO = 30_000
+export const PRESUPUESTO_DESTILADO = 25_000
+export const TRAMO_DESTILADO = 20_000
 export async function hacerDestilado(db: Db): Promise<boolean> {
   const fila = siguienteDestilado(db)
   if (!fila) return false

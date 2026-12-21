@@ -48,7 +48,7 @@ import { enEspera, leerTarea, pausarIngesta, publicar, reanudarIngesta, tareas }
 import { asegurarFuente, buscar, corregirPieza, esNivel, fuentes, leerPieza, listarPiezas, NIVELES, retirarPieza, type Nivel, type Pieza } from '../corpus.ts'
 import { buscarHibrido } from '../semantica.ts'
 import { compartidas } from '../bitacora.ts'
-import { crearCuaderno, leerCuaderno, listarCuadernos, preguntar, sumarFuentes } from '../cuadernos.ts'
+import { borrarCuaderno, crearCuaderno, cuadernoPorTitulo, juntarCuadernos, leerCuaderno, listarCuadernos, preguntar, quitarFuente, sumarFuentes } from '../cuadernos.ts'
 import { tabla as tablaEconomia } from '../economia.ts'
 import { agregarObra, listarObras, SUBTIPOS_PAPER, TIPOS_OBRA } from '../libreria.ts'
 import { brujulaDelDia, leerBrujula } from '../brujula.ts'
@@ -3067,19 +3067,65 @@ ${a.detalle ?? ''}`)
     nombre: 'ver_cuadernos', familia: 'lectura',
     descripcion: 'Sus cuadernos (colecciones de fuentes para estudiar un tema) con sus fuentes y cuántas notas tienen.',
     parametros: S({}),
-    ejecutar: (_, { db }) => listarCuadernos(db).map((c) => ({ id: c.id, titulo: c.titulo, fuentes: c.fuentes.map((f) => f.titulo), notas: c.notas })),
+    ejecutar: (_, { db }) => listarCuadernos(db).map((c) => ({ id: c.id, titulo: c.titulo, fuentes: c.fuentes.map((f) => `${f.titulo} [#${f.id}]`), notas: c.notas })),
   },
   {
     nombre: 'crear_cuaderno', familia: 'accion',
-    descripcion: 'Crea un cuaderno para estudiar un tema con fuentes elegidas: ids de piezas del corpus (buscalas antes con buscar_corpus) y/o URLs. Después se le pregunta con preguntar_cuaderno.',
+    descripcion: 'Crea un cuaderno para estudiar un tema con fuentes elegidas: ids de piezas del corpus (buscalas antes con buscar_corpus) y/o URLs. Después se le pregunta con preguntar_cuaderno. Para sumar a uno que ya existe, editar_cuaderno (si ya hay uno con el mismo nombre, suma ahí en vez de duplicarlo).',
     parametros: S({ titulo: str('Nombre del cuaderno'), piezas: { type: 'array', items: { type: 'integer' }, description: 'ids de piezas' }, urls: { type: 'array', items: { type: 'string' }, description: 'Páginas web para sumar' } }, ['titulo']),
     ejecutar: async (a, { db }) => {
-      const c = crearCuaderno(db, a.titulo)
+      // Fragua #471: con el mismo nombre no se abre otro (así quedaron 113 y 114 repetidos): se suma al que ya está.
+      const ya = cuadernoPorTitulo(db, a.titulo)
+      const c = ya ?? crearCuaderno(db, a.titulo)
       await sumarFuentes(db, c.id, { piezas: a.piezas ?? [] })
       for (const u of a.urls ?? []) await sumarFuentes(db, c.id, { url: u }).catch(() => {})
-      return leerCuaderno(db, c.id)
+      return { ...leerCuaderno(db, c.id), ...(ya ? { ya_existia: `Ya tenía un cuaderno «${ya.titulo}» (id ${ya.id}): sumé las fuentes ahí, sin abrir otro.` } : {}) }
     },
-    resumen: (a) => `creó el cuaderno «${recorte(a.titulo, 40)}»`,
+    resumen: (a, r: any) => (r?.ya_existia ? `sumó fuentes al cuaderno «${recorte(a.titulo, 40)}»` : `creó el cuaderno «${recorte(a.titulo, 40)}»`),
+  },
+  {
+    nombre: 'editar_cuaderno', familia: 'accion',
+    descripcion: 'Cambia un cuaderno que ya existe (por id, de ver_cuadernos): suma piezas o URLs, quita piezas o le cambia el nombre. No abre uno nuevo.',
+    parametros: S({
+      cuaderno: int('id del cuaderno'),
+      sumar: { type: 'array', items: { type: 'integer' }, description: 'ids de piezas para sumar' },
+      urls: { type: 'array', items: { type: 'string' }, description: 'Páginas web para sumar' },
+      quitar: { type: 'array', items: { type: 'integer' }, description: 'ids de piezas para sacar (siguen en el corpus)' },
+      titulo: str('Nombre nuevo, si lo cambia'),
+    }, ['cuaderno']),
+    ejecutar: async (a, { db }) => {
+      const id = Number(a.cuaderno)
+      const antes = leerCuaderno(db, id)
+      if (!antes) return { error: `No existe el cuaderno ${a.cuaderno}. Mirá los ids con ver_cuadernos.` }
+      if (a.titulo?.trim()) db.prepare('UPDATE cuadernos SET titulo = ? WHERE id = ?').run(String(a.titulo).trim().slice(0, 120), id)
+      if (a.sumar?.length) await sumarFuentes(db, id, { piezas: a.sumar })
+      const fallidas: string[] = []
+      for (const u of a.urls ?? []) await sumarFuentes(db, id, { url: u }).catch(() => fallidas.push(u))
+      for (const p of a.quitar ?? []) quitarFuente(db, id, Number(p))
+      const c = leerCuaderno(db, id)!
+      return { id, titulo: c.titulo, fuentes: c.fuentes.map((f) => ({ id: f.id, titulo: f.titulo })), antes: antes.fuentes.length, ahora: c.fuentes.length, ...(fallidas.length ? { no_pude_leer: fallidas } : {}) }
+    },
+    resumen: (_, r: any) => (r?.error ? 'no encontró el cuaderno' : `editó el cuaderno «${recorte(r?.titulo ?? '', 40)}» (${r?.antes} → ${r?.ahora} fuentes)`),
+  },
+  {
+    nombre: 'borrar_cuaderno', familia: 'destructiva',
+    descripcion: 'Borra un cuaderno (sus fuentes siguen en el corpus). Si es un repetido de otro, con juntar_en sus fuentes y notas pasan a ese antes de borrarlo. Primero mostrale cuál (id, nombre, cuántas fuentes) y pedile confirmación.',
+    parametros: S({ cuaderno: int('id del cuaderno a borrar'), juntar_en: int('id del cuaderno que queda (si es un duplicado)'), confirmado: bool('true solo si el operador confirmó') }, ['cuaderno']),
+    ejecutar: (a, { db }) => {
+      const c = leerCuaderno(db, Number(a.cuaderno))
+      if (!c) return { error: `No existe el cuaderno ${a.cuaderno}. Mirá los ids con ver_cuadernos.` }
+      const destino = a.juntar_en ? leerCuaderno(db, Number(a.juntar_en)) : null
+      if (a.juntar_en && !destino) return { error: `No existe el cuaderno ${a.juntar_en} para juntar ahí.` }
+      const conf = exigirConfirmacion(a, destino ? `junta «${c.titulo}» (${c.fuentes.length} fuentes) en «${destino.titulo}» y lo borra` : `borra el cuaderno «${c.titulo}» (${c.fuentes.length} fuentes; las piezas siguen en el corpus)`)
+      if (conf) return conf
+      if (destino) {
+        const queda = juntarCuadernos(db, c.id, destino.id)
+        return { borrado: { id: c.id, titulo: c.titulo }, quedo: { id: queda.id, titulo: queda.titulo, fuentes: queda.fuentes.length } }
+      }
+      borrarCuaderno(db, c.id)
+      return { borrado: { id: c.id, titulo: c.titulo } }
+    },
+    resumen: (_, r: any) => (r?.requiere_confirmacion ? 'pidió confirmación para borrar un cuaderno' : r?.borrado ? `borró el cuaderno «${recorte(r.borrado.titulo, 40)}»${r.quedo ? ` (juntado en «${recorte(r.quedo.titulo, 30)}»)` : ''}` : 'no borró nada'),
   },
   {
     nombre: 'preguntar_cuaderno', familia: 'lectura',
@@ -3718,7 +3764,7 @@ export const GRUPOS: Record<string, string[]> = {
   observatorio: ['seguir_tema', 'ver_observatorio', 'crear_campana', 'armar_campana', 'ver_posicion_ias', 'pregunta_posicion_ias', 'medir_posicion_ias'],
   // Los servidores MCP de afuera (Fragua #357): cada uno con su tope por turno; se usan con el nombre del servidor.
   mcp: ['ver_servidores_mcp', 'usar_mcp'],
-  crear: ['armar_pdf', 'armar_presentacion', 'buscar_generados', 'reenviar_generado', 'difundir_idea', 'ver_cuadernos', 'crear_cuaderno', 'preguntar_cuaderno', 'ver_libreria', 'agregar_obra', 'recomendar_lectura', 'proponer_puentes', 'crear_en_taller', 'iterar_en_taller', 'editar_en_estudio', 'ver_taller', 'ver_cuentas', 'cuenta_de_agente', 'registro_de_publicaciones', 'verificar_cuentas', 'redactar_publicaciones', 'ver_directo'],
+  crear: ['armar_pdf', 'armar_presentacion', 'buscar_generados', 'reenviar_generado', 'difundir_idea', 'ver_cuadernos', 'crear_cuaderno', 'editar_cuaderno', 'borrar_cuaderno', 'preguntar_cuaderno', 'ver_libreria', 'agregar_obra', 'recomendar_lectura', 'proponer_puentes', 'crear_en_taller', 'iterar_en_taller', 'editar_en_estudio', 'ver_taller', 'ver_cuentas', 'cuenta_de_agente', 'registro_de_publicaciones', 'verificar_cuentas', 'redactar_publicaciones', 'ver_directo'],
 }
 
 /** Los grupos que el mensaje ya anuncia (para no gastar una vuelta pidiéndolos). */

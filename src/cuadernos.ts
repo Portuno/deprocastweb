@@ -41,7 +41,31 @@ export function listarCuadernos(db: Db): (Cuaderno & { notas: number })[] {
 export function borrarCuaderno(db: Db, id: number) {
   db.prepare('DELETE FROM cuaderno_notas WHERE cuaderno_id = ?').run(id)
   db.prepare('DELETE FROM cuaderno_fuentes WHERE cuaderno_id = ?').run(id)
+  try { db.prepare('DELETE FROM cuadernos_notebooklm WHERE cuaderno_id = ?').run(id) } catch { /* sin la tabla de NotebookLM */ }
   db.prepare('DELETE FROM cuadernos WHERE id = ?').run(id)
+}
+
+const tituloNormal = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
+/** El cuaderno que ya se llama así (sin mirar mayúsculas, tildes ni signos): para no abrir un duplicado (Fragua #471). */
+export function cuadernoPorTitulo(db: Db, titulo: string): Cuaderno | null {
+  const k = tituloNormal(titulo)
+  if (!k) return null
+  const r = (db.prepare('SELECT id, titulo FROM cuadernos ORDER BY id').all() as { id: number; titulo: string }[]).find((c) => tituloNormal(c.titulo) === k)
+  return r ? leerCuaderno(db, r.id) : null
+}
+
+/**
+ * Un cuaderno repetido se junta en otro y se borra (Fragua #471): sus fuentes y sus notas pasan al que queda (las fuentes
+ * sin duplicar), y después se borra. Devuelve el que quedó.
+ */
+export function juntarCuadernos(db: Db, de: number, en: number): Cuaderno {
+  if (de === en) throw new Error('Es el mismo cuaderno')
+  if (!leerCuaderno(db, de)) throw new Error(`No existe el cuaderno ${de}`)
+  if (!leerCuaderno(db, en)) throw new Error(`No existe el cuaderno ${en}`)
+  db.prepare('INSERT OR IGNORE INTO cuaderno_fuentes (cuaderno_id, pieza_id) SELECT ?, pieza_id FROM cuaderno_fuentes WHERE cuaderno_id = ? ORDER BY rowid').run(en, de)
+  db.prepare('UPDATE cuaderno_notas SET cuaderno_id = ? WHERE cuaderno_id = ?').run(en, de)
+  borrarCuaderno(db, de)
+  return leerCuaderno(db, en)!
 }
 
 const TOPE_QUANTOMOS = 80

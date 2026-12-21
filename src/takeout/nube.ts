@@ -656,8 +656,11 @@ export async function destilarUnidad(db: Db, fila: { pieza_id: number; lote: str
     const donde = `tramo ${i + 1} de ${tramos.length}${tramos.length > 1 ? ` («${t.replace(/\s+/g, ' ').trim().slice(0, 50)}…»)` : ''}`
     if (mismo && ya.estado === 'no_entendido') { noEntendidos.push(`${donde}: ${ya.error}`); continue }
     const intentos = mismo ? ya.intentos : 0
-    // Al menos un tramo por vuelta (si no, una pieza lenta de armar no avanzaría nunca).
-    if (o.presupuestoMs != null && pedidosAhora > 0 && Date.now() - t0 > o.presupuestoMs) throw new SigueDespues(salidas.length, tramos.length)
+    // Al menos un tramo por vuelta (si no, una pieza lenta de armar no avanzaría nunca). Fragua #474: no se empieza otro
+    // si, al ritmo de los que ya se hicieron en esta vuelta, terminaría pasado el presupuesto (antes se miraba solo si ya
+    // se había pasado, y la vuelta terminaba en el presupuesto más un tramo entero: 30 a 43 s).
+    const usado = Date.now() - t0
+    if (o.presupuestoMs != null && pedidosAhora > 0 && usado + usado / pedidosAhora > o.presupuestoMs) throw new SigueDespues(salidas.length, tramos.length)
     pedidosAhora++
     const previo = mismo && ya.error ? `\n\nLa vez anterior este tramo falló así: ${ya.error}. Devolvé SOLO el objeto JSON con la forma pedida, completo.` : ''
     try {
