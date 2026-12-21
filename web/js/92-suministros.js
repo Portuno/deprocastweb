@@ -44,6 +44,12 @@ async function pintarSuministros() {
       ${e.huecos.length ? `<small>Falta: ${e.huecos.map(esc).join(', ')}</small>` : ''}
     </article>`).join('')}</section>
     ${avisos.length ? `<ul class="sum-avisos">${avisos.join('')}</ul>` : ''}
+    ${d.gasto?.meses?.length || d.gasto?.subas?.length ? `<section class="sum-gasto">
+      ${d.gasto.meses.length ? `<h3 class="sub">Gasto por mes</h3><table class="sum-tabla"><tbody>${d.gasto.meses.map((m) => `<tr>
+        <td><b>${esc(m.mes)}</b></td><td class="sum-num">${m.total.toLocaleString('es-AR')}</td>
+        <td class="tenue chico">${m.categorias.map((c) => `${esc(c.nombre)} ${c.total.toLocaleString('es-AR')}`).join(' · ')}</td></tr>`).join('')}</tbody></table>` : ''}
+      ${d.gasto.subas.length ? `<h3 class="sub">Subieron</h3><ul class="sum-avisos">${d.gasto.subas.slice(0, 12).map((x) => `<li><b>${esc(x.nombre)}</b> ${x.antes.toLocaleString('es-AR')} → ${x.ahora.toLocaleString('es-AR')} <small>+${x.pct} % · ${esc(x.en)}</small></li>`).join('')}</ul>` : ''}
+    </section>` : ''}
     <form id="sum-nuevo" class="fila sum-nuevo">
       <input name="nombre" placeholder="Qué" required maxlength="120" class="sum-nombre">
       <select name="categoria">${opciones(d.categorias, 'comida')}</select>

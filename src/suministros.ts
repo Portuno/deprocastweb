@@ -52,8 +52,19 @@ const ESQUEMA = `CREATE TABLE IF NOT EXISTS suministros (
   editado_en INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS suministros_estrato ON suministros(estrato, categoria);`
+// Fragua #381: cada vez que sube la cantidad queda una entrada con el costo de ese momento: de ahí salen el gasto por mes
+// (por categoría) y lo que subió de precio entre una compra y la siguiente.
+const ENTRADAS = `CREATE TABLE IF NOT EXISTS suministros_entradas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  suministro_id INTEGER NOT NULL,
+  cantidad REAL NOT NULL,
+  costo REAL,
+  en INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS suministros_entradas_en ON suministros_entradas(en);
+CREATE INDEX IF NOT EXISTS suministros_entradas_item ON suministros_entradas(suministro_id, id);`
 const listos = new WeakSet<Db>()
-function asegurar(db: Db) { if (!listos.has(db)) { db.exec(ESQUEMA); listos.add(db) } }
+function asegurar(db: Db) { if (!listos.has(db)) { db.exec(ESQUEMA); db.exec(ENTRADAS); listos.add(db) } }
 
 export type Suministro = {
   id: number; nombre: string; categoria: CategoriaSuministro; estrato: Estrato; cantidad: number; unidad: string | null; minimo: number | null
@@ -110,6 +121,8 @@ export function guardarSuministro(db: Db, c: CambioSuministro & { id?: number | 
     id = Number(r.lastInsertRowid)
   }
   const s = buscarSuministro(db, id)!
+  const entro = s.cantidad - (ya?.cantidad ?? 0)
+  if (entro > 0) db.prepare('INSERT INTO suministros_entradas (suministro_id, cantidad, costo, en) VALUES (?, ?, ?, ?)').run(s.id, entro, s.costo, ahora)
   return { suministro: s, nuevo: !ya, aCompras: reponer(db, s, ahora) }
 }
 
@@ -120,7 +133,41 @@ export function ajustarCantidad(db: Db, x: number | string, delta: number, ahora
   return guardarSuministro(db, { id: s.id, cantidad: Math.max(0, s.cantidad + delta) }, ahora)
 }
 
-export function borrarSuministro(db: Db, id: number) { asegurar(db); db.prepare('DELETE FROM suministros WHERE id = ?').run(id) }
+export function borrarSuministro(db: Db, id: number) { asegurar(db); db.prepare('DELETE FROM suministros WHERE id = ?').run(id); db.prepare('DELETE FROM suministros_entradas WHERE suministro_id = ?').run(id) }
+
+export type Gasto = {
+  meses: { mes: string; total: number; categorias: { categoria: string; nombre: string; total: number }[] }[]
+  subas: { id: number; nombre: string; antes: number; ahora: number; pct: number; en: string }[]
+}
+const mesDe = (ms: number) => fechaLocal(ms).slice(0, 7)
+const r2 = (n: number) => Math.round(n * 100) / 100
+
+/** Lo que se fue en suministros los últimos meses (por categoría) y lo que subió de precio de una compra a la siguiente. */
+export function gastoSuministros(db: Db, ahora = Date.now(), meses = 6): Gasto {
+  asegurar(db)
+  const d = new Date(ahora)
+  const desde = new Date(d.getFullYear(), d.getMonth() - (meses - 1), 1).getTime()
+  const filas = db.prepare(`SELECT e.cantidad, e.costo, e.en, s.categoria FROM suministros_entradas e JOIN suministros s ON s.id = e.suministro_id WHERE e.en >= ? AND e.costo IS NOT NULL`).all(desde) as { cantidad: number; costo: number; en: number; categoria: CategoriaSuministro }[]
+  const porMes = new Map<string, Map<string, number>>()
+  for (const f of filas) {
+    const m = porMes.get(mesDe(f.en)) ?? new Map<string, number>()
+    m.set(f.categoria, (m.get(f.categoria) ?? 0) + f.cantidad * f.costo)
+    porMes.set(mesDe(f.en), m)
+  }
+  const lista = [...porMes.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([mes, m]) => ({
+    mes, total: r2([...m.values()].reduce((t, x) => t + x, 0)),
+    categorias: [...m.entries()].sort(([, a], [, b]) => b - a).map(([c, t]) => ({ categoria: c, nombre: NOMBRE_CATEGORIA[c as CategoriaSuministro] ?? c, total: r2(t) })),
+  }))
+  // Las dos últimas compras con precio de cada ítem: si la última salió más cara, sube.
+  const ultimas = db.prepare(`SELECT e.suministro_id AS id, s.nombre, e.costo, e.en FROM suministros_entradas e JOIN suministros s ON s.id = e.suministro_id WHERE e.costo IS NOT NULL ORDER BY e.suministro_id, e.id DESC`).all() as { id: number; nombre: string; costo: number; en: number }[]
+  const subas: Gasto['subas'] = []
+  for (let i = 0; i < ultimas.length; i++) {
+    const a = ultimas[i], b = ultimas[i + 1]
+    if (i > 0 && ultimas[i - 1].id === a.id) continue // solo la última de cada ítem
+    if (b && b.id === a.id && b.costo > 0 && a.costo > b.costo) subas.push({ id: a.id, nombre: a.nombre, antes: b.costo, ahora: a.costo, pct: Math.round((a.costo / b.costo - 1) * 100), en: fechaLocal(a.en) })
+  }
+  return { meses: lista, subas: subas.sort((x, y) => y.pct - x.pct) }
+}
 
 /** Lo que bajó del mínimo va a la lista de compras (una sola lista: Suministros la alimenta; si ya estaba, no se duplica). */
 function reponer(db: Db, s: Suministro, ahora: number): boolean {

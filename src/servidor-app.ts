@@ -1677,7 +1677,7 @@ const rutas: [string, RegExp, Ruta][] = [
   ['GET', /^\/api\/compuerta$/, async () => { const c = await import('./compuerta.ts'); const { fuentes } = await import('./corpus.ts'); const r = c.informeCompuerta(db); return { ...r, texto: c.textoInforme(r), frontera: c.frontera(db, 12), fuentes: fuentes(db).filter((f) => f.piezas > 0).map((f) => ({ id: f.id, nombre: f.nombre, piezas: f.piezas, politica: r.politicas[f.id] ?? 'criba' })) } }],
   ['POST', /^\/api\/compuerta\/decidir$/, async (b) => (await import('./compuerta.ts')).decidirPieza(db, Number(b.corpusId), b.salida)],
   ['POST', /^\/api\/compuerta\/fuente$/, async (b) => (await import('./compuerta.ts')).fijarPolitica(db, String(b.fuente ?? ''), b.politica)],
-  ['GET', /^\/api\/suministros$/, async () => { const m = await import('./suministros.ts'); return { panorama: m.panoramaSuministros(db), items: m.listarSuministros(db), estratos: m.NOMBRE_ESTRATO, categorias: m.NOMBRE_CATEGORIA } }],
+  ['GET', /^\/api\/suministros$/, async () => { const m = await import('./suministros.ts'); return { panorama: m.panoramaSuministros(db), items: m.listarSuministros(db), estratos: m.NOMBRE_ESTRATO, categorias: m.NOMBRE_CATEGORIA, gasto: m.gastoSuministros(db) } }],
   ['POST', /^\/api\/suministros$/, async (b) => (await import('./suministros.ts')).guardarSuministro(db, b)],
   ['POST', /^\/api\/suministros\/(\d+)\/borrar$/, async (_, [n]) => { (await import('./suministros.ts')).borrarSuministro(db, id(n)); return { ok: true } }],
   ['POST', /^\/api\/suministros\/personas$/, async (b) => { const m = await import('./suministros.ts'); m.fijarPersonas(db, Number(b.personas) || 1); return m.panoramaSuministros(db) }],
@@ -1706,6 +1706,9 @@ const rutas: [string, RegExp, Ruta][] = [
     if (!cu) throw new Error(`No existe el cuaderno ${c}`)
     return { ...cu, notas: notas(db, cu.id), haciendo: haciendo.get(cu.id) ?? null }
   }],
+  // Fragua #451: el formato de cada cuaderno físico (hojas y renglones por hoja), para leerlo renglón por renglón.
+  ['GET', /^\/api\/hojas\/formato$/, async (_, __, q) => (await import('./tandas.ts')).formatoCuaderno(db, q.get('nombre') ?? '')],
+  ['POST', /^\/api\/hojas\/formato$/, async (b) => (await import('./tandas.ts')).fijarFormato(db, String(b.nombre ?? ''), { paginas: b.paginas, lineas: b.lineas })],
   ['POST', /^\/api\/cuadernos\/(\d+)\/fuentes$/, async (b, [c]) => sumarFuentes(db, id(c), b)],
   ['POST', /^\/api\/cuadernos\/(\d+)\/quitar$/, (b, [c]) => (quitarFuente(db, id(c), Number(b.pieza)), { ok: true })],
   ['POST', /^\/api\/cuadernos\/(\d+)\/preguntar$/, async (b, [c]) => preguntar(db, id(c), String(b.pregunta ?? ''))],

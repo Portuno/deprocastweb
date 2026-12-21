@@ -396,8 +396,17 @@ async function montarHojas(cuaderno) {
     return
   }
   $('#principal').innerHTML = `<div class="titulo"><small class="tenue"><a href="${rutaA('hojas')}">A mano</a></small><h1>${esc(cuaderno)}</h1></div><div id="hojas"><p class="tenue">Trayendo las hojas…</p></div>`
-  let hs
-  try { hs = await api(`/hojas/cuaderno?nombre=${encodeURIComponent(cuaderno)}`) } catch (e) { return error(e) }
+  let hs, fmt
+  try { [hs, fmt] = await Promise.all([api(`/hojas/cuaderno?nombre=${encodeURIComponent(cuaderno)}`), api(`/hojas/formato?nombre=${encodeURIComponent(cuaderno)}`)]) } catch (e) { return error(e) }
+  // Fragua #451: su formato (hojas y renglones): con renglones, cada hoja se lee numerada y se cita hoja y línea.
+  $('#hojas').insertAdjacentHTML('beforebegin', `<form class="fila hojas-formato" id="hojas-formato">
+      <label class="chico">Hojas <input name="paginas" type="number" min="1" max="2000" value="${fmt.paginas ?? ''}" class="sum-w5"></label>
+      <label class="chico">Renglones por hoja <input name="lineas" type="number" min="1" max="120" value="${fmt.lineas ?? ''}" class="sum-w45"></label>
+      <button class="btn btn-chico">Guardar</button></form>`)
+  $('#hojas-formato').onsubmit = async (e) => {
+    e.preventDefault()
+    try { await api('/hojas/formato', { nombre: cuaderno, paginas: e.target.paginas.value, lineas: e.target.lineas.value }); toast('Formato guardado', 'suave') } catch (x) { error(x) }
+  }
   $('#hojas').innerHTML = hs.length ? hs.map((h) => `<article class="hoja-a-mano">
       <a class="hoja-img" href="/api/hojas/${h.id}/imagen" target="_blank" rel="noopener"><img loading="lazy" src="/api/hojas/${h.id}/imagen" alt="Hoja ${h.hoja ?? ''}" onerror="this.closest('.hoja-img').classList.add('sin-imagen'); this.remove()"><span class="tenue">sin imagen guardada</span></a>
       <div class="hoja-texto"><div class="tarjeta-cab">Hoja ${h.hoja ?? '—'}${h.fecha ? ` · ${esc(String(h.fecha))}` : ''}${h.estado !== 'hecha' ? ` · ${esc(h.estado)}` : ''}</div>

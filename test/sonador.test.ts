@@ -101,7 +101,7 @@ test('El Soñador · puentes: con una cita real de cada lado, o se descarta solo
 test('El Soñador · la noche: corre como rutina y es un órgano de la Matriz (Memoria · Procesa · Mente)', async () => {
   const { db } = escenario()
   _probarSonador(async () => 'SIN PUENTE')
-  assert.deepEqual(await sonar(db, AHORA), { poda: 0, fusiones: 0, puentes: 0, descartadosSolos: 0 })
+  assert.deepEqual(await sonar(db, AHORA), { poda: 0, fusiones: 0, puentes: 0, descartadosSolos: 0, links: 0 })
   assert.equal(await ACCIONES.sonador(db, '2026-11-17', AHORA), null, 'sin nada que proponer no deja mensaje')
   assert.ok(db.prepare(`SELECT 1 FROM rutinas WHERE id = 'sonador'`).get())
   const o = ORGANOS.find((x) => x.id === 'sonador')!

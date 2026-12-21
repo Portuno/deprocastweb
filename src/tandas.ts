@@ -277,11 +277,62 @@ export function aJpeg(ruta: string, bytes: number): { datos: Buffer; mime: strin
   return { datos, mime: 'image/jpeg' }
 }
 
+// ─── el formato de cada cuaderno (Fragua #451) ──────────────────────────
+
+/**
+ * Cada cuaderno físico tiene el suyo: cuántas hojas y cuántos renglones por hoja (uno de 22 no es uno de 31). Con los
+ * renglones, la hoja se lee renglón por renglón y queda numerada («L7 …»): así se cita hoja y línea.
+ */
+export type FormatoCuaderno = { nombre: string; paginas: number | null; lineas: number | null }
+function asegurarFormato(db: Db) {
+  db.exec('CREATE TABLE IF NOT EXISTS cuadernos_formato (nombre TEXT PRIMARY KEY, paginas INTEGER, lineas INTEGER, actualizado_en INTEGER NOT NULL)')
+}
+const claveCuaderno = (n: string) => n.trim().toLowerCase()
+export function formatoCuaderno(db: Db, nombre: string): FormatoCuaderno {
+  asegurarFormato(db)
+  const r = db.prepare('SELECT paginas, lineas FROM cuadernos_formato WHERE nombre = ?').get(claveCuaderno(nombre)) as { paginas: number | null; lineas: number | null } | undefined
+  return { nombre, paginas: r?.paginas ?? null, lineas: r?.lineas ?? null }
+}
+export function fijarFormato(db: Db, nombre: string, f: { paginas?: unknown; lineas?: unknown }, ahora = Date.now()): FormatoCuaderno {
+  if (!nombre?.trim()) throw new Error('¿De qué cuaderno?')
+  const entero = (v: unknown, max: number) => (v == null || v === '' ? null : Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= max ? Number(v) : NaN)
+  const paginas = entero(f.paginas, 2000), lineas = entero(f.lineas, 120)
+  if (Number.isNaN(paginas) || Number.isNaN(lineas)) throw new Error('Hojas entre 1 y 2000; renglones por hoja entre 1 y 120.')
+  asegurarFormato(db)
+  const ya = formatoCuaderno(db, nombre)
+  db.prepare('INSERT OR REPLACE INTO cuadernos_formato (nombre, paginas, lineas, actualizado_en) VALUES (?, ?, ?, ?)')
+    .run(claveCuaderno(nombre), f.paginas === undefined ? ya.paginas : paginas, f.lineas === undefined ? ya.lineas : lineas, ahora)
+  return formatoCuaderno(db, nombre)
+}
+
+const conRenglones = (n: number) => `
+- Este cuaderno tiene ${n} renglones por hoja. Agregá "renglones": un array de EXACTAMENTE ${n} strings, uno por renglón impreso de arriba abajo, con lo escrito en ese renglón ("" si está vacío). Lo que ocupa dos renglones va en los dos; lo escrito fuera de los renglones (márgenes, encabezado) va solo en «transcripcion».`
+
+/** El texto de la hoja con sus renglones numerados («L7 …»; los vacíos no se escriben pero cuentan). */
+export function textoConRenglones(renglones: string[]): string {
+  return renglones.map((r, i) => (String(r ?? '').trim() ? `L${i + 1} ${String(r).trim()}` : '')).filter(Boolean).join('\n')
+}
+
+/** Un renglón de una hoja, para citarlo: «Rojo, hoja 12, línea 7». */
+export function citarRenglon(db: Db, cuaderno: string, hoja: number, linea: number): { texto: string; piezaId: number; cita: string } | null {
+  const r = db.prepare(`SELECT t.pieza_id, c.datos FROM tandas t JOIN corpus c ON c.id = t.pieza_id WHERE t.tipo = 'pagina' AND lower(TRIM(t.cuaderno)) = ? AND t.hoja = ? ORDER BY t.id DESC LIMIT 1`)
+    .get(claveCuaderno(cuaderno), hoja) as { pieza_id: number; datos: string | null } | undefined
+  if (!r) return null
+  const renglones: string[] = (() => { try { return JSON.parse(r.datos ?? '{}').renglones ?? [] } catch { return [] } })()
+  const texto = String(renglones[linea - 1] ?? '').trim()
+  return texto ? { texto, piezaId: r.pieza_id, cita: `${cuaderno}, hoja ${hoja}, línea ${linea}` } : null
+}
+
 async function procesarPagina(db: Db, t: Tanda, ruta: string): Promise<number> {
   const { datos, mime } = aJpeg(ruta, t.bytes)
-  const crudo = await leerPagina(db, datos, mime, SISTEMA_PAGINA, `Página ${t.hoja ?? ''} del cuaderno «${t.cuaderno}». Devolvé solo el JSON.`)
+  const formato = formatoCuaderno(db, t.cuaderno ?? '')
+  const crudo = await leerPagina(db, datos, mime, SISTEMA_PAGINA + (formato.lineas ? conRenglones(formato.lineas) : ''), `Página ${t.hoja ?? ''} del cuaderno «${t.cuaderno}». Devolvé solo el JSON.`)
   const p = leerJson<any>(crudo) ?? { transcripcion: crudo, titulo: null }
-  const texto = String(p.transcripcion ?? '').trim()
+  // Con renglones: exactamente los del formato (si el modelo trae de más o de menos, se recorta o se completa vacío).
+  const renglones: string[] | null = formato.lineas && Array.isArray(p.renglones) ? Array.from({ length: formato.lineas }, (_, i) => String(p.renglones[i] ?? '').trim()) : null
+  const numerado = renglones ? textoConRenglones(renglones) : ''
+  const fuera = renglones && p.renglones.length > formato.lineas! ? p.renglones.slice(formato.lineas!).map(String).filter((x: string) => x.trim()).join('\n') : ''
+  const texto = (numerado ? [numerado, fuera ? `[Fuera de los renglones] ${fuera}` : ''].filter(Boolean).join('\n\n') : String(p.transcripcion ?? '')).trim()
   if (!texto && !p.dibujos) throw new Error('La página parece en blanco o no se pudo leer')
   asegurarFuente(db, { id: 'manuscritos', nombre: 'Manuscritos', nivel: 'propia', descripcion: 'Páginas de tus cuadernos, escaneadas o fotografiadas.' })
   const pieza = insertar(db, {
@@ -290,7 +341,7 @@ async function procesarPagina(db: Db, t: Tanda, ruta: string): Promise<number> {
     contenido: [texto, p.dibujos ? `[Dibujos y esquemas] ${p.dibujos}` : ''].filter(Boolean).join('\n\n'),
     fecha: /^\d{4}-\d{2}-\d{2}/.test(String(p.fecha_en_pagina ?? '')) ? String(p.fecha_en_pagina).slice(0, 10) : (t.fecha?.slice(0, 10) || null),
     etiquetas: ['cuaderno', 'manuscrito'], origenId: `tanda:${t.id}`,
-    datos: { archivo: t.archivo, cuaderno: t.cuaderno, hoja: t.hoja, legible: p.legible ?? null, fechaEnPagina: p.fecha_en_pagina ?? null },
+    datos: { archivo: t.archivo, cuaderno: t.cuaderno, hoja: t.hoja, legible: p.legible ?? null, fechaEnPagina: p.fecha_en_pagina ?? null, ...(renglones ? { lineas: formato.lineas, renglones } : {}), ...(formato.paginas && t.hoja && t.hoja > formato.paginas ? { fueraDelCuaderno: true } : {}) },
   })!
   if (texto.length > 80) await escriba(db, texto, pieza).catch(() => [])
   return pieza
@@ -357,7 +408,7 @@ export function cuadernosHuion(db: Db) {
   return (db.prepare(`SELECT COALESCE(NULLIF(TRIM(cuaderno), ''), ?) AS nombre, COUNT(*) AS hojas, SUM(estado = 'hecha') AS leidas, SUM(estado = 'fallo') AS fallas,
       MIN(fecha) AS desde, MAX(fecha) AS hasta, MAX(creada_en) AS ultima
     FROM tandas WHERE tipo = 'pagina' GROUP BY 1 ORDER BY ultima DESC`).all(SIN_CUADERNO) as any[])
-    .map((r) => ({ nombre: r.nombre, hojas: r.hojas, leidas: r.leidas ?? 0, fallas: r.fallas ?? 0, desde: r.desde, hasta: r.hasta, ultima: r.ultima }))
+    .map((r) => ({ nombre: r.nombre, hojas: r.hojas, leidas: r.leidas ?? 0, fallas: r.fallas ?? 0, desde: r.desde, hasta: r.hasta, ultima: r.ultima, formato: formatoCuaderno(db, r.nombre) }))
 }
 
 /** Las hojas de un cuaderno, en orden, con lo que se leyó de cada una (la pieza del corpus). */

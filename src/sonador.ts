@@ -4,7 +4,10 @@
  * - poda: marca los quántomos proto que ya no tienen una pieza viva detrás (la pieza se retiró o no existe), viejos y
  *   sin peso;
  * - consolida: junta los proto que dicen lo mismo («repetida de #…», por sentido) en uno solo con todas sus evidencias;
- * - puentea: por cada hueco abierto entre dos zonas de tu voz, escribe una frase puente con una pieza de cada lado.
+ * - puentea: por cada hueco abierto entre dos zonas de tu voz, escribe una frase puente con una pieza de cada lado;
+ * - revisa los links del día (Fragua #470): los repos y links de redes que entraron, de qué va cada uno, a qué proyecto
+ *   suyo le sirve y si conviene probarlo, guardarlo o dejarlo. Aceptar lo vincula a ese proyecto (y si es para probar,
+ *   queda en Tareas humanas); no escribe contenido nuevo en el corpus.
  *
  * Reglas (del arquetipo): nunca sella (el peso lo pone él), nunca borra (lo que se poda queda descartado, con su rastro)
  * y nunca escribe en el corpus. Todo lo que produce es una propuesta en «Para validar», con aceptar o descartar.
@@ -14,7 +17,7 @@
 import crypto from 'node:crypto'
 import type { Db } from './db.ts'
 
-export type TipoSueno = 'poda' | 'fusion' | 'puente'
+export type TipoSueno = 'poda' | 'fusion' | 'puente' | 'link'
 export type Evidencia = { piezaId: number; titulo: string; lado?: 'A' | 'B' }
 export type Sueno = {
   id: number; tipo: TipoSueno; estado: 'pendiente' | 'aceptada' | 'descartada'; quantomos: number[]; texto: string | null
@@ -177,6 +180,53 @@ export async function proponerPuentes(db: Db, ahora = Date.now(), max = 3): Prom
   return { propuestos, descartadosSolos }
 }
 
+// ─── 4. los links del día (Fragua #470) ─────────────────────────────────
+
+/** Repos y redes: lo que manda desde el teléfono (reels, posts, repos) para ver si le sirve. */
+export const HOSTS_LINKS = /(^|\.)(github\.com|gitlab\.com|codeberg\.org|huggingface\.co|instagram\.com|tiktok\.com|x\.com|twitter\.com|youtube\.com|youtu\.be|reddit\.com|linkedin\.com|threads\.net|bsky\.app)$/i
+const REPO_EN_TEXTO = /https?:\/\/(?:www\.)?(?:github\.com|gitlab\.com)\/[\w.-]+\/[\w.-]+/i
+const hostDe = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, '') } catch { return '' } }
+export const RECOMENDACIONES = { probar: 'Probar', guardar: 'Guardar como referencia', no: 'No' } as const
+type Recomendacion = keyof typeof RECOMENDACIONES
+
+const SISTEMA_LINK = `Sos El Soñador: de noche revisás los links que el operador mandó en el día (reels, posts, repos, herramientas). Te paso uno, con lo que se leyó de él, y la lista de sus proyectos. Devolvé SOLO un JSON:
+{"de_que_va": "una oración", "proyecto": "el nombre exacto de uno de la lista, o null", "recomendacion": "probar" | "guardar" | "no", "por_que": "una oración"}
+- probar: un repo o una herramienta que vale instalar o usar en ese proyecto. guardar: sirve de referencia. no: no le aporta a ninguno.
+- Solo lo que dice el texto. Si no alcanza para saber de qué va, recomendacion "guardar" y decilo en por_que.`
+
+/** Los links de redes y repos que entraron en el día: una propuesta por link, con de qué va, para qué proyecto y qué hacer. */
+export async function proponerLinks(db: Db, ahora = Date.now(), max = 8): Promise<number[]> {
+  asegurar(db)
+  // Por id desde el final (no hay índice por fecha y el corpus de la nube es grande): lo del último día y medio.
+  const tope = (db.prepare('SELECT MAX(id) AS m FROM corpus').get() as { m: number | null }).m ?? 0
+  const filas = db.prepare(`SELECT id, titulo, url, SUBSTR(contenido, 1, 1800) AS extracto FROM corpus WHERE id > ? AND creado_en >= ? AND url IS NOT NULL AND COALESCE(estado, '') != 'retirada' ORDER BY id DESC`)
+    .all(tope - 3000, ahora - 36 * 3_600_000) as { id: number; titulo: string; url: string; extracto: string }[]
+  const links = filas.filter((f) => HOSTS_LINKS.test(hostDe(f.url)) || REPO_EN_TEXTO.test(f.extracto ?? ''))
+  if (!links.length) return []
+  const proyectos = db.prepare(`SELECT id, nombre FROM entidades WHERE tipo = 'proyecto' ORDER BY id LIMIT 40`).all() as { id: number; nombre: string }[]
+  const hechas: number[] = []
+  for (const f of links) {
+    if (hechas.length >= max) break
+    const firma = firmaDe(['link', f.id])
+    if (db.prepare('SELECT 1 FROM suenos_noche WHERE firma = ?').get(firma)) continue
+    const usuario = [`Link: ${f.url}`, `Título: ${f.titulo}`, `Lo que se leyó:\n${(f.extracto ?? '').replace(/\s+/g, ' ').slice(0, 1500)}`,
+      `Sus proyectos: ${proyectos.length ? proyectos.map((p) => p.nombre).join(', ') : '(no tiene proyectos cargados: proyecto null)'}`].join('\n\n')
+    const crudo = await escribir(db, SISTEMA_LINK, usuario).catch(() => '')
+    let r: { de_que_va?: string; proyecto?: string | null; recomendacion?: string; por_que?: string }
+    try { r = JSON.parse(crudo.match(/\{[\s\S]*\}/)?.[0] ?? '') } catch { continue }
+    if (!r.de_que_va?.trim()) continue
+    const rec: Recomendacion = r.recomendacion === 'probar' || r.recomendacion === 'no' ? r.recomendacion : 'guardar'
+    const proyecto = proyectos.find((p) => p.nombre.toLowerCase() === String(r.proyecto ?? '').trim().toLowerCase()) ?? null
+    const id = proponer(db, {
+      tipo: 'link', quantomos: [], texto: r.de_que_va.trim().slice(0, 400), evidencias: [{ piezaId: f.id, titulo: f.titulo }], huecoId: null,
+      terminos: [rec, ...(proyecto ? [`proyecto:${proyecto.id}`] : [])],
+      motivo: `${RECOMENDACIONES[rec]}${proyecto ? ` · para ${proyecto.nombre}` : ''}${r.por_que ? `: ${String(r.por_que).trim().slice(0, 300)}` : ''}`,
+    }, firma, ahora)
+    if (id) hechas.push(id)
+  }
+  return hechas
+}
+
 // ─── la noche y la bandeja ───────────────────────────────────────────────
 
 /** La pasada de la noche: poda, consolidación y puentes. */
@@ -185,7 +235,8 @@ export async function sonar(db: Db, ahora = Date.now()) {
   const poda = proponerPoda(db, ahora)
   const fusiones = await proponerFusiones(db, ahora)
   const puentes = await proponerPuentes(db, ahora)
-  return { poda: poda.length, fusiones: fusiones.length, puentes: puentes.propuestos.length, descartadosSolos: puentes.descartadosSolos }
+  const links = await proponerLinks(db, ahora)
+  return { poda: poda.length, fusiones: fusiones.length, puentes: puentes.propuestos.length, descartadosSolos: puentes.descartadosSolos, links: links.length }
 }
 
 /**
@@ -202,7 +253,20 @@ export async function resolverSueno(db: Db, id: number, accion: string, ahora = 
   }
   const q = await import('./quantomos.ts')
   const citas = s.evidencias.map((e) => `#${e.piezaId}`).join(', ')
-  if (s.tipo === 'poda') q.descartarLote(db, s.quantomos, 'poda del Soñador (sin pieza viva detrás)', ahora)
+  if (s.tipo === 'link') {
+    // Fragua #470: aceptar vincula la pieza al proyecto; si era para probar, queda en Tareas humanas.
+    const proyectoId = Number(s.terminos.find((t) => t.startsWith('proyecto:'))?.slice(9)) || null
+    const pieza = s.evidencias[0]?.piezaId
+    if (proyectoId && pieza) {
+      const ya = json<number[]>((db.prepare('SELECT entidades FROM corpus WHERE id = ?').get(pieza) as { entidades?: string } | undefined)?.entidades, [])
+      if (!ya.includes(proyectoId)) db.prepare('UPDATE corpus SET entidades = ? WHERE id = ?').run(JSON.stringify([...ya, proyectoId]), pieza)
+    }
+    if (s.terminos[0] === 'probar') {
+      const nombre = proyectoId ? (db.prepare('SELECT nombre FROM entidades WHERE id = ?').get(proyectoId) as { nombre: string } | undefined)?.nombre ?? null : null
+      const url = pieza ? (db.prepare('SELECT url FROM corpus WHERE id = ?').get(pieza) as { url: string | null } | undefined)?.url : null
+      ;(await import('./fragua-destinos.ts')).anotarEnTablero(db, { destino: 'humanas', titulo: `Probar: ${s.evidencias[0]?.titulo ?? s.texto ?? ''}`.slice(0, 200), detalle: [url, s.texto, s.motivo, pieza ? `Pieza #${pieza}` : ''].filter(Boolean).join('\n'), sobre: nombre, prioridad: 'media', origen: 'sonador', superficie: 'para-validar' }, ahora)
+    }
+  } else if (s.tipo === 'poda') q.descartarLote(db, s.quantomos, 'poda del Soñador (sin pieza viva detrás)', ahora)
   else if (s.tipo === 'fusion') {
     const nuevo = q.crearQuantomo(db, { texto: s.texto ?? '', piezaId: s.evidencias[0]?.piezaId ?? null, procedencia: `El Soñador: fusión de ${s.quantomos.map((x) => `#${x}`).join(', ')}${citas ? ` · evidencias ${citas}` : ''}`, origenId: `sonador:${id}` }, ahora)
     if (nuevo) db.prepare(`UPDATE quantomos SET etapa = 'superado', padre_id = ?, actualizado_en = ? WHERE id IN (${s.quantomos.map(() => '?').join(',')}) AND etapa = 'proto'`).run(nuevo, ahora, ...s.quantomos)
@@ -217,13 +281,13 @@ export async function resolverSueno(db: Db, id: number, accion: string, ahora = 
 export function suenosParaBandeja(db: Db) {
   asegurar(db)
   const n = (db.prepare(`SELECT COUNT(*) AS n FROM suenos_noche WHERE estado = 'pendiente'`).get() as { n: number }).n
-  const nombre = { poda: '✂ Podar', fusion: '⊕ Juntar', puente: '⌒ Puente' }
+  const nombre = { poda: '✂ Podar', fusion: '⊕ Juntar', puente: '⌒ Puente', link: '🔗 Link' }
   return {
     n,
     items: listarSuenos(db, 'pendiente', 12).map((s) => ({
       id: s.id,
       texto: `${nombre[s.tipo]}: ${s.texto ?? s.motivo ?? ''}`,
-      sub: s.tipo === 'poda' ? s.motivo : `${s.motivo ?? ''}${s.evidencias.length ? ` · ${s.evidencias.map((e) => `${e.lado ? `${e.lado}: ` : ''}«${e.titulo}» [#${e.piezaId}]`).join(' · ')}` : ''}`,
+      sub: s.tipo === 'poda' ? s.motivo : s.tipo === 'link' ? `${s.motivo ?? ''} · «${s.evidencias[0]?.titulo ?? ''}» [#${s.evidencias[0]?.piezaId ?? ''}]` : `${s.motivo ?? ''}${s.evidencias.length ? ` · ${s.evidencias.map((e) => `${e.lado ? `${e.lado}: ` : ''}«${e.titulo}» [#${e.piezaId}]`).join(' · ')}` : ''}`,
     })),
   }
 }

@@ -252,8 +252,8 @@ export const ACCIONES: Acciones = {
   /** De madrugada (Fragua #275 y #276): El Soñador poda, consolida y tiende puentes; todo queda en Para validar. */
   async sonador(db, _fecha, ahora) {
     const r = await (await import('./sonador.ts')).sonar(db, ahora)
-    const total = r.poda + r.fusiones + r.puentes
-    return total ? `🌙 El Soñador dejó ${total} propuesta${total === 1 ? '' : 's'} en Para validar: ${[r.poda ? `${r.poda} poda${r.poda === 1 ? '' : 's'}` : '', r.fusiones ? `${r.fusiones} para juntar` : '', r.puentes ? `${r.puentes} puente${r.puentes === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}.` : null
+    const total = r.poda + r.fusiones + r.puentes + r.links
+    return total ? `🌙 El Soñador dejó ${total} propuesta${total === 1 ? '' : 's'} en Para validar: ${[r.poda ? `${r.poda} poda${r.poda === 1 ? '' : 's'}` : '', r.fusiones ? `${r.fusiones} para juntar` : '', r.puentes ? `${r.puentes} puente${r.puentes === 1 ? '' : 's'}` : '', r.links ? `${r.links} link${r.links === 1 ? '' : 's'} del día revisado${r.links === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}.` : null
   },
   /** A las 8:30 de lunes a viernes (Fragua #264): los correos del día para los clientes de extracción. */
   async extracciones(db, _fecha, ahora) {

@@ -3554,6 +3554,7 @@ a.arq-celda { color: var(--texto); text-decoration: none; }
 .pag-lista { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--e-2); }
 .pag-lista li { display: flex; flex-direction: column; gap: 2px; }
 .pag-lista small { font-size: var(--t-2); color: var(--tenue); line-height: 1.35; }
+.hojas-formato { gap: var(--e-3); align-items: end; margin-bottom: var(--e-3); }
 .hoja-a-mano { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--e-4); padding: var(--e-4) 0; border-bottom: 1px solid var(--linea); }
 .hoja-img { display: flex; align-items: center; justify-content: center; background: var(--panel); border: 1px solid var(--linea); border-radius: var(--r-m); min-height: 120px; overflow: hidden; }
 .hoja-img img { width: 100%; height: auto; display: block; }
@@ -4081,6 +4082,8 @@ i.ms-destructiva { background: var(--mal); }
 .sum-avisos li.mal b { color: var(--mal); }
 .sum-nuevo { flex-wrap: wrap; gap: 6px; margin-bottom: var(--e-3); }
 .sum-tabla { width: 100%; border-collapse: collapse; margin-bottom: var(--e-3); }
+.sum-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sum-gasto td:first-child, .sum-gasto .sum-num { width: 1%; white-space: nowrap; }
 .sum-tabla td { padding: 6px 8px; border-bottom: 1px solid var(--linea); vertical-align: middle; }
 .sum-cant { white-space: nowrap; }
 .sum-nombre { flex: 2; min-width: 10em; }
