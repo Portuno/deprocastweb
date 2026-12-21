@@ -46,6 +46,29 @@ export function sellar(datos: Record<string, string>): string {
   return `s1:${Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64')}`
 }
 
+/**
+ * Una clave por contexto (Fragua #383: una por agente), derivada de la del servidor con HKDF: sellar con la de un agente
+ * no abre lo de otro, y la clave sigue fuera de la base (variable de entorno o el archivo junto a ella).
+ */
+const claveDe = (contexto: string) => Buffer.from(crypto.hkdfSync('sha256', clave(), Buffer.alloc(0), `mastro:${contexto}`, 32))
+export function sellarTexto(contexto: string, texto: string): string {
+  const iv = crypto.randomBytes(12)
+  const c = crypto.createCipheriv('aes-256-gcm', claveDe(contexto), iv)
+  const ct = Buffer.concat([c.update(texto, 'utf8'), c.final()])
+  return `t1:${Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64')}`
+}
+export function abrirTexto(contexto: string, sobre: string | null | undefined): string | null {
+  if (!sobre?.startsWith('t1:')) return null
+  try {
+    const b = Buffer.from(sobre.slice(3), 'base64')
+    const d = crypto.createDecipheriv('aes-256-gcm', claveDe(contexto), b.subarray(0, 12))
+    d.setAuthTag(b.subarray(12, 28))
+    return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8')
+  } catch { return null }
+}
+/** Una huella con clave (HMAC): el mismo valor da la misma huella sin que la huella diga el valor. */
+export const huellaSecreta = (contexto: string, texto: string) => crypto.createHmac('sha256', claveDe(contexto)).update(texto).digest('hex').slice(0, 32)
+
 /** Abre lo sellado. null si no se puede (otra clave: vino de otra compu, o la clave se borró). */
 export function abrirSello(sobre: string | null | undefined): Record<string, string> | null {
   if (!sobre?.startsWith('s1:')) return null

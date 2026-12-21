@@ -4,6 +4,7 @@
  * (extractor → clasificador → vectorizador) hasta quedar disponible; lo que llega ya estructurado puede saltearla.
  */
 import { huellaDeTexto, vivaConHuella } from './corpus-repetidas.ts'
+import { agenteProtector, protegerTexto } from './boveda.ts'
 import { json, type Db } from './db.ts'
 import type { ClaseId } from './clases.ts'
 import { palabras } from './texto.ts'
@@ -129,6 +130,13 @@ export function insertar(db: Db, p: NuevaPieza, ahora = Date.now()): number | nu
   if (!fuente) throw new Error(`Fuente desconocida: ${p.fuente}`)
   const nivel = p.nivel || fuente.nivel
   if (!esNivel(nivel)) throw new Error(`Nivel desconocido: ${nivel}`)
+  // Fragua #383: lo que entra a las fuentes del Logos Laboral se guarda con nombres y montos cifrados (nunca en claro).
+  const protector = agenteProtector(db, p.fuente, p.etiquetas)
+  if (protector) {
+    const c = protegerTexto(db, protector, p.contenido, { entidades: p.entidades, ahora }) // el texto primero: los nombres que encuentra valen para el título
+    const t = protegerTexto(db, protector, p.titulo, { entidades: p.entidades, ahora })
+    p = { ...p, titulo: t.texto, contenido: c.texto, meta: { ...(p.meta ?? {}), protegida: { agente: protector, datos: t.datos + c.datos, en: ahora } } }
+  }
   // Fragua #443: el mismo texto con otro origen entra guardado pero retirado («repetida de #N»): conserva su origen (la
   // carga no lo vuelve a meter) y no se busca, no se criba ni gasta tokens. Las fichas y listas se arman con texto propio.
   const huella = huellaDeTexto(p.contenido)

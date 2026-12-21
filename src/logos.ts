@@ -12,6 +12,10 @@
  */
 import { json, type Db } from './db.ts'
 import { alias, forjar, leer, nivel, type Ficha } from './roster.ts'
+import { olvidarProtegidas, protegerExistentes } from './boveda.ts'
+
+/** Cambió qué fuentes tiene un Logos: lo de un rubro protegido (Laboral) que esté en claro se cifra ya (Fragua #383). */
+function alCambiarFuentes(db: Db) { olvidarProtegidas(db); protegerExistentes(db) }
 
 export const FAMILIA_LOGOS = { id: 'logos', nombre: 'Los Logos', regla: 'Los Logos · {rubro}', descripcion: 'Profesionales por rubro: cada uno contesta desde sus fuentes y deriva lo que no es suyo.' }
 
@@ -118,6 +122,7 @@ export function forjarLogos(db: Db, p: { rubro: string; sabe?: string | null; no
   db.prepare('UPDATE agentes SET nombre = ? WHERE id = ?').run(nombre, ag.id)
   db.prepare('INSERT INTO agente_rubros (agente_id, familia, rubro, sabe, no_sabe, fuentes, deriva, nombre_propio, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(ag.id, 'logos', rubro, ficha.sabe, ficha.noSabe, JSON.stringify(fuentes), JSON.stringify(ficha.deriva), p.nombre?.trim() ? 1 : 0, p.ahora ?? Date.now())
+  alCambiarFuentes(db)
   return leerLogos(db, ag.id)!
 }
 
@@ -132,6 +137,7 @@ export function sumarALogos(db: Db, agente: string, p: { rubro: string; sabe?: s
   if (!ag.nombre) db.prepare('UPDATE agentes SET nombre = ? WHERE id = ?').run(nombreDeLogos(rubro), ag.id)
   db.prepare('INSERT INTO agente_rubros (agente_id, familia, rubro, sabe, no_sabe, fuentes, deriva, nombre_propio, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(ag.id, 'logos', rubro, p.sabe?.trim() || null, p.noSabe?.trim() || null, JSON.stringify(limpiarFuentes(db, p.fuentes)), JSON.stringify((p.deriva ?? []).slice(0, 8)), ag.nombre ? 1 : 0, p.ahora ?? Date.now())
+  alCambiarFuentes(db)
   return leerLogos(db, ag.id)!
 }
 
@@ -143,6 +149,7 @@ export function editarLogos(db: Db, ref: string, c: { sabe?: string | null; noSa
   const fuentes = c.fuentes !== undefined ? limpiarFuentes(db, c.fuentes) : l.fuentes
   db.prepare('UPDATE agente_rubros SET sabe = ?, no_sabe = ?, fuentes = ?, deriva = ? WHERE agente_id = ?').run(f.sabe, f.noSabe, JSON.stringify(fuentes), JSON.stringify(f.deriva), l.agenteId)
   if (!l.nombrePropio) db.prepare('UPDATE agentes SET instrucciones = ? WHERE id = ?').run(instruccionesDe(f), l.agenteId)
+  alCambiarFuentes(db)
   return leerLogos(db, l.agenteId)!
 }
 
@@ -190,6 +197,7 @@ ${l.sabe ? `Lo tuyo: ${l.sabe}\n` : ''}${l.noSabe ? `No es tuyo: ${l.noSabe}\n` 
 ${sinFuente
     ? 'No tenés fuente cargada: contestá breve, con conocimiento general, marcando lo que hay que verificar. No cites nada.'
     : 'Contestá SOLO con los pasajes de sus fuentes que vienen abajo. Cada afirmación lleva su cita [#id] (el id del pasaje). Si los pasajes no alcanzan para contestar, decí qué falta en vez de completarlo de memoria.'}
+Los pasajes pueden traer marcas como ⟦persona 3⟧ o ⟦salario 7⟧: son nombres y montos protegidos. Copialas tal cual donde corresponda; no las expliques ni inventes el dato.
 No es un dictamen: si el caso tiene consecuencias serias (un despido, una inspección, un juicio), recomendá confirmarlo con un profesional colegiado.
 Castellano rioplatense, directo.
 Forma: {"respuesta": string, "fuera_de_rubro": boolean, "deriva_a": string | null}`

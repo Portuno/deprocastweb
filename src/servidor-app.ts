@@ -3,6 +3,7 @@
  * `npm run jugar` → http://127.0.0.1:7272
  * Todo vive en la base (data/mastro.db): cerrar el servidor no pierde nada.
  */
+import { accesos as accesosBoveda, descifrar, protegerExistentes } from './boveda.ts'
 import http from 'node:http'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -530,6 +531,8 @@ const rutas: [string, RegExp, Ruta][] = [
     // Con «desde»: solo lo nuevo (mientras piensa). Sin «desde»: los últimos 200 (o los anteriores a «antes»), con hayMas.
     const desde = num(q.get('desde'))
     const pagina = desde != null ? { mensajes: mensajes(db, conversacion.id, desde), hayMas: undefined } : ultimosMensajes(db, conversacion.id, Math.min(500, num(q.get('ultimos')) ?? 200), num(q.get('antes')))
+    // Fragua #383: lo del Logos Laboral viaja con marcas («⟦persona 3⟧»); se abren acá, al mostrarlo (queda registrado).
+    pagina.mensajes = pagina.mensajes.map((m) => (m.texto?.includes('⟦') ? { ...m, texto: descifrar(db, m.texto, 'pantalla', `conversación ${conversacion.id}`) } : m))
     return { conversacion, ...pagina, pensando: estaPensando(conversacion.id), vivo: estadoEnVivo(conversacion.id) }
   }],
   ['POST', /^\/api\/chat\/(\d+)\/mensajes$/, (b, [c]) => {
@@ -1653,7 +1656,11 @@ const rutas: [string, RegExp, Ruta][] = [
   }],
   ['POST', /^\/api\/logos$/, async (b) => { const l = await import('./logos.ts'); return b.agente ? l.sumarALogos(db, String(b.agente), b) : l.forjarLogos(db, b) }],
   ['POST', /^\/api\/logos\/([\w%-]+)$/, async (b, [a]) => (await import('./logos.ts')).editarLogos(db, decodeURIComponent(a), b)],
-  ['POST', /^\/api\/logos\/([\w%-]+)\/preguntar$/, async (b, [a]) => (await import('./logos.ts')).preguntarALogos(db, decodeURIComponent(a), String(b.pregunta ?? ''))],
+  ['POST', /^\/api\/logos\/([\w%-]+)\/preguntar$/, async (b, [a]) => {
+    const r = await (await import('./logos.ts')).preguntarALogos(db, decodeURIComponent(a), String(b.pregunta ?? ''))
+    return { ...r, respuesta: descifrar(db, r.respuesta, 'pantalla', `consulta a ${r.logos}`) }
+  }],
+  ['GET', /^\/api\/boveda\/accesos$/, () => accesosBoveda(db)],
   // La posición en las IAs (Fragua #293): la portada, el tablero de un proyecto, sus preguntas y medir ya.
   ['GET', /^\/api\/posicion$/, async () => { const p = await import('./posicion.ts'); return { tableros: p.tableros(db), modelos: p.modelosPosicion(db) } }],
   ['GET', /^\/api\/posicion\/(\d+)$/, async (_, [n]) => (await import('./posicion.ts')).tablero(db, id(n))],
@@ -1920,8 +1927,10 @@ const rutas: [string, RegExp, Ruta][] = [
     estado: q.get('estado') || undefined, q: q.get('q') || undefined, cargaId: num(q.get('carga')), desde: num(q.get('desde')), limite: num(q.get('limite')),
   })],
   ['GET', /^\/api\/corpus\/(\d+)$/, (_, [p]) => {
-    const pieza = leerPieza(db, id(p))
-    if (!pieza) throw new Error(`No existe la pieza ${p}`)
+    const leida = leerPieza(db, id(p))
+    if (!leida) throw new Error(`No existe la pieza ${p}`)
+    const abrir = (t: string) => descifrar(db, t, 'pantalla', `pieza #${leida.id}`)
+    const pieza = leida.contenido?.includes('⟦') || leida.titulo.includes('⟦') ? { ...leida, titulo: abrir(leida.titulo), contenido: abrir(leida.contenido ?? '') } : leida
     return { pieza, quantomos: quantomosDePieza(db, pieza.id), entidades: entidadesPorId(db, pieza.entidades) }
   }],
   ['POST', /^\/api\/ingerir$/, (b) => ingerir(db, {
@@ -3377,6 +3386,8 @@ if (!enVercel()) {
 deFondo(() => {
   if (!enVercel()) {
     retomarTandas(db)
+    // Fragua #383: lo del Logos Laboral que haya quedado en claro (cargado antes de la bóveda) se cifra al arrancar.
+    try { protegerExistentes(db) } catch (e) { registrarError(db, 'boveda', (e as Error).message) }
     // Fragua #423: una forja cortada por el reinicio no queda colgada: se le avisa, con por dónde iba.
     for (const f of retomarFragua(db)) void import('./fragua-chat.ts').then((fc) => mensajeDeMastropiero(db, conversacionHoy(db).id, fc.avisoDeForja(f).texto)).catch(() => {})
     void procesarTandas(db).catch(() => {})
