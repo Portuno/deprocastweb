@@ -1006,6 +1006,12 @@ export const HERRAMIENTAS: Herramienta[] = [
     ejecutar: async (a, { db }) => { const u = await import('../uso-telefono.ts'); return a.dias ? u.usoDeDias(db, Number(a.dias)) : u.usoDelDia(db, a.fecha || undefined) },
   },
   {
+    nombre: 'ver_telemetria', familia: 'lectura',
+    descripcion: '«¿Cómo vengo?», «mirá mis telemetrías», «mis datos de hoy»: todo junto en una lectura —pantalla y apps del teléfono, pasos, sueño estimado y lo que anotó de salud— con cuándo mandó datos el teléfono por última vez. Usala primero cuando pregunta por sus telemetrías o por cómo viene el día; si una parte dice sinDatos, decí eso (no inventes ceros). Para el detalle de una sola, las específicas.',
+    parametros: S({ fecha: str('YYYY-MM-DD (vacío: hoy)') }),
+    ejecutar: async (a, { db }) => (await import('../telemetria.ts')).telemetriaDelDia(db, a.fecha || undefined),
+  },
+  {
     nombre: 'dejar_orden_para_audio', familia: 'accion',
     descripcion: 'Cuando pide algo sobre un audio que mandó y todavía no está transcripto («mandá eso a la Fragua», «pasalo por los agentes»): la orden queda esperando y se hace sola cuando llega la transcripción. Sin audio, el último que está esperando. No digas que el audio no llegó: decí en qué estado está.',
     parametros: S({ orden: str('Lo que pidió, con sus palabras'), audio: int('id del audio (del contexto), si hay más de uno') }, ['orden']),
@@ -3691,7 +3697,7 @@ export const GRUPOS: Record<string, string[]> = {
   corpus: ['ver_compuerta', 'decidir_compuerta', 'fijar_fuente_compuerta', 'ver_suenos_noche', 'anotar_de_nota', 'al_diario', 'ver_diario', 'crear_dominio', 'retirar_pieza', 'corregir_pieza', 'piezas_repetidas', 'procesar_anotaciones', 'no_son_lo_mismo', 'listar_fuentes', 'listar_quantomos', 'listar_cargas', 'ver_duplicados', 'ingerir', 'crear_fuente', 'crear_quantomo', 'sellar_quantomo', 'pedir_mejora_quantomo', 'resolver_propuesta_quantomo', 'editar_entidad', 'fusionar_entidades', 'deshacer_carga', 'olvidar'],
   misiones: ['exportar_misiones', 'ver_criterios', 'fijar_criterio', 'ver_reportes', 'ver_informe', 'sugerir_misiones', 'proponer_primarias', 'asignar_mision', 'rehacer_run', 'arrancar_run', 'cerrar_run', 'reporte_semanal', 'procesar_jugador', 'fijar_principal', 'sumar_ayudante', 'quitar_ayudante', 'pedir_aportes', 'ver_aportes', 'ver_personaje', 'escribir_historia', 'inventario_agregar', 'inventario_editar'],
   // Lo que era «vida» (93 herramientas, unos 15.500 tokens), en grupos chicos: cada mensaje trae solo lo suyo.
-  salud: ['crear_meditacion', 'ver_meditacion', 'ver_salud', 'corregir_registro_salud', 'borrar_registro_salud', 'fijar_metas_salud', 'ver_actividad', 'ver_uso_telefono', 'estimar_sueno', 'marcar_distracciones'],
+  salud: ['ver_telemetria', 'crear_meditacion', 'ver_meditacion', 'ver_salud', 'corregir_registro_salud', 'borrar_registro_salud', 'fijar_metas_salud', 'ver_actividad', 'ver_uso_telefono', 'estimar_sueno', 'marcar_distracciones'],
   plata: ['anular_movimiento', 'corregir_movimiento', 'ver_finanzas', 'fijar_meta_mes', 'ver_compras', 'marcar_compras', 'ver_monedero', 'asentar_en_monedero', 'atribuir_ingreso', 'ajustar_monedero', 'ver_mercados', 'anotar_cuotas', 'anotar_encuestas'],
   agenda: ['ver_errores_telefono', 'ver_calendario', 'crear_evento_calendario', 'editar_evento_calendario', 'borrar_evento_calendario', 'agendar_en_calendario', 'reservar', 'ver_reservas', 'actualizar_reserva', 'recordar_en_telefono', 'ver_diario_dia', 'ver_recorrido', 'buscar_por_lugar', 'guardar_lugar', 'privacidad_recorrido', 'recorrido_rango', 'ver_escala'],
   gente: ['ver_comunicaciones', 'buscar_contacto', 'ver_relaciones', 'editar_persona', 'nueva_persona', 'ver_persona', 'editar_yo', 'ver_personas', 'ficha_empresa', 'ver_ficha', 'editar_ficha', 'investigar_ficha'],
@@ -3727,7 +3733,7 @@ export function gruposDelMensaje(mensaje: string): string[] {
   if (/agente|liga|forj|encargo|tick|gerente|fragua|propuesta|misi[oó]n(es)? (de|del|para) (los |un |el )?agentes?|misiones de la liga|pista|me respondi|reuni[oó]n con|claude code|bit[aá]cora de desarrollo|benchmark|banco de pruebas|comparar motores|qu[eé] motor|qu[eé] modelo conviene/.test(t)) g.push('liga')
   if (/compuerta|destil|fuente|carga|quántomo|quantomo|entidad|duplicad|ingeri|corpus|takeout|anotacion|retir[aá]|pieza|historia de|mal generad|est[aá] mal|correg[ií] (la|esa|esta) (pieza|historia)|\[confirmado\]|\[inferido\]|prensa|peri[oó]dico|noticias? de|el diario de hoy/.test(t)) g.push('corpus')
   if (/primaria|reporte|informe|ayudante|principal|north star|inventario|personaje|run |criterio|la urgente|el ambicioso|la medidora|el entusiasta|la curiosa|el deudor/.test(t)) g.push('misiones')
-  if (/medit|respir|binaural|relajar|ansiedad|salud|comí|comi |com[ií] |almorc|cen[eé]|desayun|kcal|calor[ií]a|prote[ií]na|dorm|peso|entren|so[ñn][eé]|sueño|pasos|camin[eé]|corr[ií]|actividad f[ií]sica|foco|distra|pantalla|uso del tel[eé]fono/.test(t)) g.push('salud')
+  if (/medit|respir|binaural|relajar|ansiedad|salud|comí|comi |com[ií] |almorc|cen[eé]|desayun|kcal|calor[ií]a|prote[ií]na|dorm|peso|entren|so[ñn][eé]|sueño|pasos|camin[eé]|corr[ií]|actividad f[ií]sica|foco|distra|pantalla|uso del tel[eé]fono|telemetr|m[eé]tricas|estad[ií]sticas|mis datos|c[oó]mo vengo|c[oó]mo ven[ií]a|celu|desbloque|tiempo en el tel/.test(t)) g.push('salud')
   if (/plata|gast|ingres|€|compra|s[uú]per\b|mercadona|monedero|patrimonio|tesorero|arcas|reparto|gener[oó] (el|la)|atribu|cuota|encuesta|apuesta|mercado|presupuesto|cobr|pag[oué]/.test(t)) g.push('plata')
   if (/calendario|agenda|reuni[oó]n|turno|cita|agend|reserva|recorrido|d[oó]nde estuve|por d[oó]nde|ubicaci[oó]n|lugar|en (la|el) (oficina|casa|gimnasio)|habl[eé] en|no registres|privacidad|exportar el recorrido|borrar el recorrido|qu[eé] hice|la semana pasada|el mes pasado|c[oó]mo fue (mi |el |la )?(d[ií]a|semana|mes|a[ñn]o)|trimestre|semestre|lustro|recordame|avisame/.test(t)) g.push('agenda')
   if (/persona|amig|famil|contacto|empresa|compa[ñn][ií]a|cif\b|raz[oó]n social|mi vieja|mi viejo|mi novi|mi pareja|mi herman/.test(t)) g.push('gente')

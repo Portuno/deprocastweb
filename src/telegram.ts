@@ -14,7 +14,7 @@ import { asegurarFuente, corregirPieza, insertar } from './corpus.ts'
 import { escribaDeMemoria } from './memoria.ts'
 import fs from 'node:fs'
 import { ajuste, fechaLocal, fijarAjuste, type Db } from './db.ts'
-import { conversacionHoy, enviar, estaPensando, mensajeDeMastropiero, mensajes } from './chat/index.ts'
+import { conversacionHoy, enviar, esperarFinDeTurno, estaPensando, mensajeDeMastropiero, mensajes } from './chat/index.ts'
 import { HERRAMIENTAS as herramientasLista } from './chat/herramientas.ts'
 import { nanTranscribir } from './nan.ts'
 import { arrancarRun, arranqueDeRun, conAvance, descartarRun, enCurso, listarMisiones, listarRuns, marcarSecundaria, misionesDeRun, runActual, semanaDe } from './misiones.ts'
@@ -48,8 +48,13 @@ import path from 'node:path'
 
 const api = (metodo: string) => `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/${metodo}`
 
+/**
+ * Cuánto esperar a Telegram (Fragua #466): el long polling, lo que pidió más 15 s; un envío, 20 s. Antes todo esperaba
+ * 65 s, y un envío colgado con sus reintentos frenaba el turno casi cinco minutos.
+ */
+export const plazoTelegram = (metodo: string, cuerpo: Record<string, unknown>) => (metodo === 'getUpdates' ? (Number(cuerpo.timeout) || 0) * 1000 + 15_000 : 20_000)
 let pedir = async (metodo: string, cuerpo: Record<string, unknown>): Promise<any> => {
-  const r = await fetch(api(metodo), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo), signal: AbortSignal.timeout(65_000) })
+  const r = await fetch(api(metodo), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo), signal: AbortSignal.timeout(plazoTelegram(metodo, cuerpo)) })
   const t = await r.text()
   try { return JSON.parse(t) } catch { return { ok: false, error_code: r.status, description: `HTTP ${r.status}` } }
 }
@@ -75,12 +80,13 @@ let separarNota = async (db: Db, texto: string) => (await import('./tandas.ts'))
 let ver = async (db: Db, imagen: Buffer, mime = 'image/jpeg'): Promise<LecturaImagen | string> => leerImagen(db, { datos: imagen, mime })
 let hablar = (texto: string, voz = 'em_alex') => sintetizar(texto, voz)
 /**
- * Un envío (mensaje, edición, audio, archivo) que se corta por timeout, sin red o un 5xx de Telegram se reintenta dos
- * veces (a los 1,5 y a los 4 s) antes de darlo por perdido. Un 4xx no: el problema es el mensaje, no la red.
+ * Un envío (mensaje, edición, audio, archivo) que se corta por timeout, sin red o un 5xx de Telegram se reintenta tres
+ * veces, con espera creciente (1,5, 4 y 10 s), antes de darlo por perdido. Un 4xx no: el problema es el mensaje, no la red.
  */
 let esperar = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms))
+export const ESPERAS_REINTENTO = [1500, 4000, 10_000]
 async function conReintento<T extends { ok?: boolean; error_code?: number; parameters?: { retry_after?: number } } | undefined>(metodo: string, f: () => Promise<T>): Promise<T> {
-  const esperas = [1500, 4000]
+  const esperas = ESPERAS_REINTENTO
   for (let i = 0; ; i++) {
     try {
       const r = await f()
@@ -91,7 +97,7 @@ async function conReintento<T extends { ok?: boolean; error_code?: number; param
       }
       if (!(r && r.ok === false && (r.error_code ?? 0) >= 500) || i === esperas.length) return r
     } catch (e) {
-      if (i === esperas.length) { console.error(`  telegram: ${metodo} no salió: ${e instanceof Error ? e.message : e}`); throw e }
+      if (i === esperas.length) { console.error(`  telegram: ${metodo} no salió tras ${i + 1} intentos: ${e instanceof Error ? e.message : e}`); throw e }
     }
     await esperar(esperas[i])
   }
@@ -213,11 +219,53 @@ export async function decir(texto: string, botones?: Botones): Promise<number | 
   let id: number | null = null
   for (const [i, p] of partes.entries()) {
     const extra = i === partes.length - 1 ? teclado(botones) : {}
-    let r = await enviar_('sendMessage', { chat_id: chat, text: aHtml(p), parse_mode: 'HTML', disable_web_page_preview: true, ...extra })
-    if (r && r.ok === false) r = await enviar_('sendMessage', { chat_id: chat, text: sinMarcas(p), ...extra }) // HTML que no le gustó: va plano
-    id = r?.result?.message_id ?? id
+    try {
+      let r = await enviar_('sendMessage', { chat_id: chat, text: aHtml(p), parse_mode: 'HTML', disable_web_page_preview: true, ...extra })
+      if (r && r.ok === false) r = await enviar_('sendMessage', { chat_id: chat, text: sinMarcas(p), ...extra }) // HTML que no le gustó: va plano
+      id = r?.result?.message_id ?? id
+    } catch {
+      // Telegram no contestó ni con los reintentos (Fragua #466): el turno sigue, y lo que no salió queda guardado para
+      // mandarlo cuando Telegram vuelva, con un aviso. (El detalle ya quedó en el registro de errores.)
+      guardarSinEntregar(partes.slice(i))
+      return id
+    }
   }
+  if (sinEntregar.length) void entregarPendientes()
   return id
+}
+
+/** Lo que no salió por un corte de Telegram (hasta 20 pedazos, de las últimas 12 horas): sale cuando vuelve. */
+const sinEntregar: { texto: string; en: number }[] = []
+let entregando = false
+function guardarSinEntregar(partes: string[], ahora = Date.now()) {
+  sinEntregar.push(...partes.map((texto) => ({ texto, en: ahora })))
+  sinEntregar.splice(0, Math.max(0, sinEntregar.length - 20))
+}
+export const pendientesTelegram = () => sinEntregar.length
+/** Manda lo que quedó sin entregar, con un aviso al principio. Si vuelve a fallar, queda para la próxima. */
+export async function entregarPendientes(ahora = Date.now()): Promise<number> {
+  if (entregando || otroCanal()) return 0
+  const vigentes = sinEntregar.filter((x) => ahora - x.en < 12 * 3_600_000)
+  sinEntregar.length = 0
+  if (!vigentes.length) return 0
+  entregando = true
+  try {
+    const chat = suChat()
+    if (!chat) return 0
+    const aviso = `⚠ ${vigentes.length === 1 ? 'Esto no te llegó' : `Estos ${vigentes.length} mensajes no te llegaron`} por un corte de Telegram:`
+    for (const [i, x] of [{ texto: aviso, en: ahora }, ...vigentes].entries()) {
+      try {
+        let r = await enviar_('sendMessage', { chat_id: chat, text: aHtml(x.texto), parse_mode: 'HTML', disable_web_page_preview: true })
+        if (r && r.ok === false) r = await enviar_('sendMessage', { chat_id: chat, text: sinMarcas(x.texto) })
+      } catch {
+        guardarSinEntregar(vigentes.slice(Math.max(0, i - 1)).map((v) => v.texto), ahora)
+        return 0
+      }
+    }
+    return vigentes.length
+  } finally {
+    entregando = false
+  }
 }
 
 /** Manda un audio (mp3) a su chat, con un texto corto debajo. */
@@ -632,10 +680,21 @@ const HERRAMIENTAS_ACCION = () => herramientasLista.map((h) => [h.nombre, h.fami
 
 /** Los mensajes de Mastropiero que ya salieron por un canal (para no mandar dos veces el mismo texto). */
 const yaDichos = new Set<number>()
-async function conversar(db: Db, texto: string, o: { porVoz?: boolean } = {}) {
+/** Qué canal empezó el turno en curso de cada conversación (el que va a mandar la respuesta de todo junto). */
+const duenoDelTurno = new Map<number, string>()
+/** Un mensaje que entró a un turno ajeno: cuando ese turno termina, lo que contestó sale por este canal. */
+async function entregarAlTerminar(db: Db, cid: number, desde: number) {
+  await esperarFinDeTurno(cid)
+  const ms = mensajes(db, cid, desde)
+  const respuesta = ms.filter((m) => m.rol === 'asistente' && m.texto && m.via !== ('rapida' as any)).map((m) => m.texto).join('\n\n')
+  const error = ms.find((m) => m.rol === 'error')
+  await decir(respuesta || (error ? `No pude: ${error.texto}` : 'Listo.'))
+}
+async function conversar(db: Db, texto: string, o: { porVoz?: boolean; pedido?: boolean } = {}) {
   // Registro pegado de su sesión de Claude Code (Fragua #207): a la bitácora, sin armar un turno.
   const b = await import('./bitacora-dev.ts')
-  if (!o.porVoz && !texto.includes(b.NOTA_MEZCLA) && b.esRegistro(texto)) {
+  // (Un pedido armado acá, como el de un link con orden, no es registro aunque la página hable de código.)
+  if (!o.porVoz && !o.pedido && !texto.includes(b.NOTA_MEZCLA) && b.esRegistro(texto)) {
     await b.anotarRegistro(db, b.separar([texto]).registro, otroCanal() ? 'WhatsApp' : 'Telegram')
     return void (await decir(b.AVISO_ANOTADO))
   }
@@ -650,17 +709,23 @@ async function conversar(db: Db, texto: string, o: { porVoz?: boolean } = {}) {
   const enviarAca = () => (otroCanal() ? enviar(db, c.id, texto, opc) : turnoTelegram.run(true, () => enviar(db, c.id, texto, opc)))
   if (estaPensando(c.id)) {
     await escribiendo()?.catch(() => {})
+    const antes = mensajes(db, c.id).at(-1)?.id ?? 0
     const p = enviarAca()
     canal?.entregado?.()
     const r = await p
-    if (r?.rapida) await decir(r.rapida)
+    if (r?.rapida) return void (await decir(r.rapida))
+    // Si el turno en curso lo empezó este mismo canal, su respuesta de todo junto sale por acá. Si lo empezó otra
+    // superficie (la app, un encargo, el otro canal), nadie la mandaría por acá y el pedido quedaba sin respuesta
+    // (Fragua #467): se espera a que ese turno termine, de fondo, y se manda lo que contestó.
+    if (duenoDelTurno.get(c.id) !== nombreCanal()) void entregarAlTerminar(db, c.id, antes).catch((e) => console.error(`  ${nombreCanal().toLowerCase()}: no pude entregar la respuesta: ${e instanceof Error ? e.message : e}`))
     return
   }
   const desde = mensajes(db, c.id).at(-1)?.id ?? 0
   await escribiendo()?.catch(() => {})
+  duenoDelTurno.set(c.id, nombreCanal())
   const p = enviarAca()
   canal?.entregado?.()
-  const r = await p
+  const r = await p.finally(() => { if (duenoDelTurno.get(c.id) === nombreCanal()) duenoDelTurno.delete(c.id) })
   if (r?.rapida) return void (await decir(r.rapida))
   // Solo lo que todavía no se dijo: si otro mensaje suyo armó un turno aparte que ya contestó, eso no se repite.
   const nuevos = mensajes(db, c.id, desde).filter((m) => m.rol === 'asistente' && m.texto && m.via !== ('rapida' as any) && !yaDichos.has(m.id))
@@ -1254,8 +1319,35 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
     // dónde estaba en lo que dictó en esos minutos (Fragua #218).
     const { ES_MAPA } = await import('./lector/index.ts')
     const lugar = g && ES_MAPA.test(link) ? String((db.prepare('SELECT contenido FROM corpus WHERE id = ?').get(g.piezaId) as { contenido?: string } | undefined)?.contenido ?? '').replace(/^# /, '').replace(/\[Abrir en Google Maps\]\([^)]*\)/, '').replace(/\s*\n+\s*/g, ' · ').trim() : ''
+    // Un link con un pedido («tirame 6 ideas para hacer», Fragua #467) es una orden sobre esa página, no algo para
+    // archivar: el modelo recibe el pedido y el texto de la página para hacerlo en este turno.
+    const nota = texto.replace(link, '').trim()
+    if (!lugar && pideAlgo(nota)) {
+      const pagina = g ? String((db.prepare('SELECT contenido FROM corpus WHERE id = ?').get(g.piezaId) as { contenido?: string } | undefined)?.contenido ?? '') : ''
+      return conversar(db, pedidoConLink(nombreCanal(), link, nota, g, pagina), { pedido: true })
+    }
     return conversar(db, `Te comparto esto por ${nombreCanal()}:\n${texto}${lugar ? `\n(📍 Es un lugar de Google Maps: ${lugar}. Si en estos minutos dictó algo, es de ahí.)` : g ? `\n(Ya quedó guardado en el corpus como pieza #${g.piezaId}: «${g.titulo}».)` : ''}`)
   }
+}
+
+/** ¿Lo que acompaña a un link es un pedido (y no una etiqueta o nada)? Una pregunta, un imperativo o una frase de 3 palabras. */
+export function pideAlgo(nota: string): boolean {
+  const t = nota.trim()
+  if (!t) return false
+  if (t.includes('?')) return true
+  if (/(?<!\p{L})(tir[aá]me|d[aá]me|hac[eé](me|lo)?|arm[aá](me|lo)?|resum[ií](me|lo)?|explic[aá](me|lo)?|dec[ií]me|cont[aá]me|pas[aá]me|busc[aá]|compar[aá]|propon[eé]|sac[aá](me)?|escrib[ií](me)?|list[aá](me)?|analiz[aá](lo)?|traduc[ií](lo|me)?|revis[aá](lo)?|opin[aá]|gener[aá]|cre[aá]|ideas?)(?!\p{L})/iu.test(t)) return true
+  return t.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length >= 3
+}
+
+/** El turno de un link con pedido: el pedido primero, después la página (recortada) para hacerlo sin ir a buscarla. */
+export function pedidoConLink(canal: string, link: string, nota: string, g: { piezaId: number; titulo: string } | null, pagina: string): string {
+  const cuerpo = pagina.trim().slice(0, 12_000)
+  return [
+    `Por ${canal} me pasó un link y me pidió: «${nota}».`,
+    `Hacé eso ahora, en esta respuesta, con lo que dice la página; no alcanza con avisar que se guardó.`,
+    g ? `(El link ya quedó guardado en su corpus como pieza #${g.piezaId}: «${g.titulo}».)` : `(No pude leer la página: ${link}. Hacé lo que puedas con el link y decile qué faltó.)`,
+    cuerpo ? `\nLo que dice la página${pagina.trim().length > cuerpo.length ? ' (el principio)' : ''}:\n${cuerpo}` : '',
+  ].filter(Boolean).join('\n')
 }
 
 let offset = 0
@@ -1268,7 +1360,7 @@ export function esperaTelegram(conflicto: boolean, seguidas: number): number {
   return conflicto ? Math.min(600_000, 60_000 * 2 ** Math.max(0, seguidas - 1)) : Math.min(120_000, 5_000 * 2 ** Math.max(0, seguidas - 1))
 }
 export const AVISO_OTRA_INSTANCIA = 'Otra instancia está escuchando este bot (¿la compu y la nube a la vez?). Dejá Telegram prendido en una sola.'
-const racha = { conflictos: 0, fallas: 0 }
+const racha = { conflictos: 0, fallas: 0, desde: 0 }
 /** Cortes de red que se resuelven solos: no cuentan como error hasta que se repiten. */
 export const esPasajero = (m: string) => /aborted due to timeout|timed? ?out|fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|other side closed|5dd|Bad Gateway|Gateway Timeout/i.test(m)
 export const TELEGRAM_FALLAS_ERROR = 3
@@ -1278,7 +1370,8 @@ export async function vueltaTelegram(db: Db): Promise<number> {
   // lo que ya contestó el anterior.
   if (!offset) offset = Number(ajuste(db, 'telegram_offset')) || 0
   try {
-    const r = await pedir('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'edited_message', 'callback_query'] })
+    // 25 s de long polling (antes 50): una conexión que la red corta en silencio se detecta en 40 s y no en 65 (Fragua #466).
+    const r = await pedir('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'edited_message', 'callback_query'] })
     if (r?.ok === false && (r.error_code === 409 || /conflict/i.test(r.description ?? ''))) {
       // Otra instancia escucha el mismo bot: las dos contestarían lo mismo. Se avisa UNA vez por racha y se espera cada vez más.
       racha.conflictos++
@@ -1289,10 +1382,13 @@ export async function vueltaTelegram(db: Db): Promise<number> {
     // 429 (Fragua #202): Telegram dice cuánto esperar; se espera eso y se sigue, sin contarlo como falla ni loguearlo.
     if (r?.ok === false && r.error_code === 429) return Math.min(60, Math.max(1, Number(r.parameters?.retry_after) || 5)) * 1000
     if (r?.ok === false) throw new Error(r.description ?? 'Telegram dijo que no')
-    if (racha.conflictos || racha.fallas) console.log('  telegram: volvió a andar')
+    if (racha.conflictos || racha.fallas) console.log(`  telegram: volvió a andar${racha.desde ? ` (${Math.round((Date.now() - racha.desde) / 60_000)} min sin respuesta)` : ''}`)
+    const habiaCorte = racha.fallas > 0
     racha.conflictos = 0
     racha.fallas = 0
+    racha.desde = 0
     estado.ultimoError = null
+    if (habiaCorte && sinEntregar.length) void entregarPendientes()
     for (const u of r.result ?? []) {
       offset = u.update_id + 1
       fijarAjuste(db, 'telegram_offset', String(offset))
@@ -1302,11 +1398,12 @@ export async function vueltaTelegram(db: Db): Promise<number> {
   } catch (e) {
     // Un corte (timeout, sin red, 5xx) no es otra instancia: se reintenta con espera creciente y se loguea solo la primera.
     racha.fallas++
+    if (racha.fallas === 1) racha.desde = Date.now()
     estado.ultimoError = e instanceof Error ? e.message : String(e)
     // Un corte pasajero (timeout, sin red, 5xx) que la vuelta siguiente resuelve no es un error (Fragua #265): va al log y
     // recién cuenta como error si se repite TELEGRAM_FALLAS_ERROR veces seguidas. Lo demás, a la primera.
     if (!esPasajero(estado.ultimoError)) { if (racha.fallas === 1) console.error('  telegram:', estado.ultimoError) }
-    else if (racha.fallas === TELEGRAM_FALLAS_ERROR) console.error(`  telegram: ${estado.ultimoError} (${racha.fallas} veces seguidas)`)
+    else if (racha.fallas === TELEGRAM_FALLAS_ERROR) console.error(`  telegram: escuchar (getUpdates): ${estado.ultimoError} (${racha.fallas} veces seguidas, ${Math.max(1, Math.round((Date.now() - racha.desde) / 60_000))} min sin respuesta; sigo reintentando${sinEntregar.length ? ` y guardo ${sinEntregar.length} mensaje${sinEntregar.length === 1 ? '' : 's'} para cuando vuelva` : ''})`)
     else if (racha.fallas === 1) console.log('  telegram (pasajero, reintento):', estado.ultimoError)
     return esperaTelegram(false, racha.fallas)
   }

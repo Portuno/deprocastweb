@@ -628,6 +628,17 @@ export async function hablarConAgente(db: Db, agenteId: string, mensaje: string)
 
 const pensando = new Set<number>()
 export const estaPensando = (id: number) => pensando.has(id)
+/** Quién espera que termine el turno en curso de cada conversación (un canal que sumó un mensaje a un turno ajeno). */
+const alTerminarTurno = new Map<number, (() => void)[]>()
+/** Se cumple cuando la conversación deja de estar pensando (o al tope, para que nadie espere para siempre). */
+export function esperarFinDeTurno(id: number, tope = 30 * 60_000): Promise<void> {
+  if (!pensando.has(id)) return Promise.resolve()
+  return new Promise<void>((ok) => {
+    const t = setTimeout(ok, tope)
+    t.unref?.()
+    alTerminarTurno.set(id, [...(alTerminarTurno.get(id) ?? []), () => { clearTimeout(t); ok() }])
+  })
+}
 /** Hasta qué mensaje suyo ya vio el turno en curso (lo de después le llega en la próxima vuelta o en otro turno). */
 const visto = new Map<number, number>()
 /** Las opciones de lo que escribió mientras contestaba (el panel que miraba, si fue por voz, un pedido de consejo). */
@@ -723,6 +734,9 @@ export async function enviar(db: Db, cid: number, texto: string, o: OpcionesEnvi
     enVivo.delete(cid)
     visto.delete(cid)
     opcionesEnCola.delete(cid)
+    const esperan = alTerminarTurno.get(cid) ?? []
+    alTerminarTurno.delete(cid)
+    for (const f of esperan) f()
   }
 }
 
