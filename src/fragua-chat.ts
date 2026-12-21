@@ -115,13 +115,21 @@ export function forjarYAvisar(db: Db, p: { propuestaId?: number | null; pedido?:
 export const avisoDeCola = (r: { enCola: boolean; delante: number }) =>
   r.enCola ? `Hay ${r.delante === 1 ? 'otra forja' : `${r.delante} forjas`} delante: esta quedó en cola y arranca sola cuando le toque; el aviso llega igual con ✓ Aplicar / ✕ Descartar.` : null
 
+/**
+ * Si la propuesta vive en otro repo (el móvil, el desktop, un artefacto): por qué no se forja acá y a quién va, o null.
+ * No es un error (Fragua #465): queda abierta y se cierra sola con el commit de ese repo que diga «Fragua #N».
+ */
+export async function deOtroRepo(db: Db, propuestaId: number | null): Promise<string | null> {
+  const { noSeForjaPropuesta } = await import('./fragua-destinos.ts')
+  return noSeForjaPropuesta(db, propuestaId) ?? (await import('./fragua-modulos.ts')).noSeForjaPorModulo(db, propuestaId)
+}
+
 /** Por qué no se puede forjar ahora mismo desde el chat (sin git ni token, o es del móvil), o null. */
 export async function porQueNoDesdeElChat(db: Db, propuestaId: number | null): Promise<string | null> {
+  const otroRepo = await deOtroRepo(db, propuestaId)
+  if (otroRepo) return otroRepo
   const motivo = porQueNoSePuedeForjar()
   if (motivo) return motivo
-  const { noSeForjaPropuesta } = await import('./fragua-destinos.ts')
-  const otroRepo = noSeForjaPropuesta(db, propuestaId) ?? (await import('./fragua-modulos.ts')).noSeForjaPorModulo(db, propuestaId)
-  if (otroRepo) return otroRepo
   const { estadoToken } = await import('./fragua-token.ts')
   const tk = estadoToken(db)
   return tk.vencido ? tk.aviso ?? 'El token de La Fragua venció.' : null

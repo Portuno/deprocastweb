@@ -96,3 +96,15 @@ test('La página de Mastropiero: el documento de personalidad, en secciones con 
   assert.deepEqual(s[0].parrafos, ['Usted es alguien.'])
   assert.deepEqual(s[1].vinetas, ['Serio.', 'Orgulloso: · de todo;'])
 })
+
+test('Fragua #465: forjar algo del móvil no es un error: queda abierta para su repo y se dice a quién va', async () => {
+  const db = abrir(':memory:')
+  const p = await proponerAMano(db, { titulo: 'Llamada en vivo del teléfono', detalle: 'Que se vea el nivel del micrófono', destino: 'movil' })
+  const h = HERRAMIENTAS.find((x) => x.nombre === 'forjar_mejora')!
+  const r: any = await h.ejecutar({ propuesta: p.id }, { db } as any)
+  assert.equal(r.error, undefined, 'no cuenta como fallo de la herramienta')
+  assert.equal(r.otro_repo, true)
+  assert.equal(r.estado, 'abierta')
+  assert.match(r.aviso, /no se forja/)
+  assert.match(h.resumen!({ propuesta: p.id }, r), /para su repo/)
+})

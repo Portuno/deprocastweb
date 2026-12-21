@@ -2989,17 +2989,20 @@ ${a.detalle ?? ''}`)
   },
   {
     nombre: 'forjar_mejora', familia: 'accion',
-    descripcion: 'Lleva una propuesta de mejora (o un pedido) a La Fragua: escribe el cambio en una rama aparte, corre typecheck y tests, y deja el diff para que él lo lea. No toca lo que está andando; aplicarlo es decisión suya, desde La Fragua. Tarda unos minutos y avisa al terminar, con botones para aplicarla o descartarla.',
+    descripcion: 'Lleva una propuesta de mejora (o un pedido) a La Fragua: escribe el cambio en una rama aparte, corre typecheck y tests, y deja el diff para que él lo lea. No toca lo que está andando; aplicarlo es decisión suya, desde La Fragua. Tarda unos minutos y avisa al terminar, con botones para aplicarla o descartarla. Lo que vive en otro repo (el móvil, el desktop, un artefacto) no se forja acá: vuelve con otro_repo y a quién pasársela; no lo reintentes, decíselo en una línea.',
     parametros: S({ propuesta: int('id de la propuesta (listar_propuestas)'), pedido: str('Si no hay propuesta: la mejora en palabras') }),
     ejecutar: async (a, { db }) => {
       // Sin git, sin token o del móvil: se dice ya, con qué hacer.
       const fc = await import('../fragua-chat.ts')
+      // De otro repo no es un fallo (Fragua #465): queda abierta para quien la construye y se cierra con su commit.
+      const otroRepo = await fc.deOtroRepo(db, a.propuesta ?? null)
+      if (otroRepo) return { otro_repo: true, propuesta: a.propuesta ?? null, estado: 'abierta', aviso: otroRepo }
       const motivo = await fc.porQueNoDesdeElChat(db, a.propuesta ?? null)
       if (motivo) return { error: motivo }
       const t = fc.forjarYAvisar(db, { propuestaId: a.propuesta ?? null, pedido: a.pedido ?? null })
       return { empezada: !t.enCola, enCola: t.enCola, aviso: fc.avisoDeCola(t) ?? 'Va a tardar unos minutos; el aviso llega al chat con ✓ Aplicar / ✕ Descartar.' }
     },
-    resumen: (a) => `llevó ${a.propuesta ? `la propuesta #${a.propuesta}` : 'una mejora'} a La Fragua`,
+    resumen: (a, r: any) => (r?.otro_repo ? `dejó la propuesta #${a.propuesta} para su repo (no se forja acá)` : `llevó ${a.propuesta ? `la propuesta #${a.propuesta}` : 'una mejora'} a La Fragua`),
   },
   {
     nombre: 'aplicar_forja', familia: 'accion',
