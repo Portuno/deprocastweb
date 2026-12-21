@@ -35,14 +35,19 @@ export function referencias(mensaje: string): Referencia[] {
       if (/^\s*aplicada\b/i.test(resto)) continue // «Fragua #N aplicada»: el merge de una forja, N es la forja
       const ids = [m[1], ...[...(m[2] ?? '').matchAll(/\d{1,5}/g)].map((x) => x[0])].map(Number)
       const clausula = linea.slice(m.index ?? 0)
-      const intencion: Intencion = /descartad/i.test(clausula) ? 'descartada' : PARCIAL.test(clausula) ? 'parcial' : 'hecha'
+      // La intención va en la cabecera, antes de los dos puntos («Fragua #388 a medias: …»). En la explicación de lo que se
+      // hizo, «que no llegan a medias» o «rama a medias» no la dejan parcial (así quedaron abiertas #404, #387, #474, #471
+      // y #462). «Falta: …» sí vale en toda la línea.
+      const cabeza = m[0] + resto.split(':')[0]
+      const intencion: Intencion = /descartad/i.test(cabeza) ? 'descartada' : PARCIAL.test(cabeza) || /\bfalta[n]?\s*:/i.test(clausula) ? 'parcial' : 'hecha'
       const falta = intencion === 'parcial' ? (/\bfalta[n]?\s*:?\s*(.+)$/i.exec(clausula)?.[1]?.trim().slice(0, 300) ?? null) : null
       for (const id of ids) if (!out.has(id)) out.set(id, { id, intencion, falta })
     }
   }
   // Un título que arranca con «#N: …» también la nombra.
   const t = /^#(\d{1,5})\b/.exec(lineas[0]?.trim() ?? '')
-  if (t && !out.has(Number(t[1]))) out.set(Number(t[1]), { id: Number(t[1]), intencion: PARCIAL.test(lineas[0]) ? 'parcial' : /descartad/i.test(lineas[0]) ? 'descartada' : 'hecha', falta: null })
+  const cabezaTitulo = (lineas[0] ?? '').split(':')[0]
+  if (t && !out.has(Number(t[1]))) out.set(Number(t[1]), { id: Number(t[1]), intencion: PARCIAL.test(cabezaTitulo) || /\bfalta[n]?\s*:/i.test(lineas[0]) ? 'parcial' : /descartad/i.test(cabezaTitulo) ? 'descartada' : 'hecha', falta: null })
   return [...out.values()]
 }
 

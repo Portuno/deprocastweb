@@ -34,6 +34,13 @@ test('#211: las formas de nombrar una propuesta en un commit, con su intención'
   const p = referencias('Fragua #50 a medias: falta: el botón de la pantalla')[0]
   assert.equal(p.intencion, 'parcial')
   assert.match(p.falta!, /el botón de la pantalla/)
+  // La intención va en la cabecera: «a medias» en la explicación no la deja parcial; «Falta:» sí, en toda la línea.
+  const titulo = 'Fragua #474, #471 y #462: el destilado más corto y fotos de WhatsApp que no llegan a medias'
+  assert.deepEqual(referencias(titulo).map((r) => [r.id, r.intencion]), [[474, 'hecha'], [471, 'hecha'], [462, 'hecha']])
+  assert.equal(referencias('Fragua #404 y #387: completas (el mensaje decia «rama a medias»)')[0].intencion, 'hecha')
+  assert.equal(referencias('Fragua #388 a medias: el vigia culpa a lo que corrio. Falta: ver en la nube')[0].intencion, 'parcial')
+  assert.equal(referencias('Fragua #417: copiar en Drive. Falta: mover lo que creó él')[0].intencion, 'parcial')
+  assert.equal(referencias('Fragua #90: lo descartado ya no vuelve a la cola')[0].intencion, 'hecha')
 })
 
 test('#211: un commit cierra la propuesta con link, fecha y autor; a medias queda abierta; gana el último; reabrir la deja abierta', async () => {
