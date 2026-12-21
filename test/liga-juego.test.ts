@@ -109,13 +109,18 @@ test('Fragua #262: las cuentas de un agente van en «libre» solo si su arquetip
   const db = abrir(':memory:')
   const a = agente(db, 20)
   desdeAntes(db, 20)
-  const libre = () => guardarCuenta(db, { red: 'bluesky', usuario: '@a', modo: 'libre', agente: a.id }, AHORA)
+  // Fragua #454: en libre, además, identificada como agente y por la API oficial.
+  const libre = () => guardarCuenta(db, { red: 'bluesky', usuario: '@a', modo: 'libre', conector: 'bluesky', reglas: { identificada: true }, agente: a.id }, AHORA)
   assert.throws(libre, /desde el Pentágono.*va por el Punto/)
   hecho(db, a.id, 2, AHORA - 1000) // 30: Cuadrado
   assert.throws(libre, /va por el Cuadrado/)
   hecho(db, a.id, 1, AHORA - 1000) // 45: Pentágono
-  assert.equal(libre().modo, 'libre')
+  const cu = libre()
+  assert.equal(cu.modo, 'libre')
   // Lo que ya estaba en libre sigue aunque después la corrida se pierda.
   db.prepare('UPDATE juego_corridas SET terminada = ? WHERE arquetipo = 20').run(AHORA)
-  assert.equal(guardarCuenta(db, { id: libre().id, red: 'bluesky', usuario: '@a', modo: 'libre', agente: a.id }, AHORA).modo, 'libre')
+  assert.equal(guardarCuenta(db, { id: cu.id, red: 'bluesky', usuario: '@a', modo: 'libre', conector: 'bluesky', agente: a.id }, AHORA).modo, 'libre')
+  // Una sola por agente y por red, y sin identificarse no va en libre.
+  assert.throws(libre, /ya tiene una cuenta en bluesky/)
+  assert.throws(() => guardarCuenta(db, { red: 'mastodon', usuario: '@a', modo: 'libre', conector: 'mastodon', agente: a.id }, AHORA), /dice que es un agente/)
 })

@@ -3610,6 +3610,11 @@ a.arq-celda { color: var(--texto); text-decoration: none; }
 
 /* El feed puntuado del 1 al 6 (Fragua, propuesta 253) */
 .feed-puntaje .btn { min-width: 32px; }
+.feed-puntaje { flex-wrap: wrap; gap: var(--e-2); }
+.feed-tramo { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-s); border: 1px solid var(--linea); }
+.feed-tramo.slop { border-color: color-mix(in srgb, var(--malo) 45%, var(--linea)); }
+.feed-tramo.accion { border-color: color-mix(in srgb, var(--acento) 60%, var(--linea)); }
+.feed-signo.activo { background: color-mix(in srgb, var(--malo) 25%, var(--panel)); }
 .feed-razon { margin-top: var(--e-1); }
 .feed-ranking li { gap: 2px; }
 

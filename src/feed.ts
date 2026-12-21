@@ -14,9 +14,9 @@ export const PLATAFORMAS = ['x', 'youtube', 'reddit'] as const
 export type Plataforma = (typeof PLATAFORMAS)[number]
 const TOPE_DEFECTO: Record<Plataforma, number> = { x: 15, youtube: 5, reddit: 5 }
 export type Fuente = { id: number; plataforma: Plataforma; ref: string; nombre: string; activa: boolean; ultima: number | null; error: string | null }
-export type ItemFeed = { id: number; plataforma: Plataforma; fuenteId: number; url: string; titulo: string; texto: string | null; autor: string | null; fecha: string | null; voto: 0 | 1 | null; sugerido: number; piezaId: number | null; creado: number; puntaje: number | null; categoria: string | null; razon: string | null }
+export type ItemFeed = { id: number; plataforma: Plataforma; fuenteId: number; url: string; titulo: string; texto: string | null; autor: string | null; fecha: string | null; voto: 0 | 1 | null; sugerido: number; piezaId: number | null; creado: number; puntaje: number | null; categoria: string | null; razon: string | null; valor: number | null; signo: number | null; tags: string[]; efecto: string | null }
 const deFuente = (r: any): Fuente => ({ id: r.id, plataforma: r.plataforma, ref: r.ref, nombre: r.nombre, activa: !!r.activa, ultima: r.ultima, error: r.error })
-const deItem = (r: any): ItemFeed => ({ id: r.id, plataforma: r.plataforma, fuenteId: r.fuente_id, url: r.url, titulo: r.titulo, texto: r.texto, autor: r.autor, fecha: r.fecha, voto: r.voto, sugerido: r.sugerido ?? 0.5, piezaId: r.pieza_id, creado: r.creado, puntaje: r.puntaje ?? null, categoria: r.categoria ?? null, razon: r.razon ?? null })
+const deItem = (r: any): ItemFeed => ({ id: r.id, plataforma: r.plataforma, fuenteId: r.fuente_id, url: r.url, titulo: r.titulo, texto: r.texto, autor: r.autor, fecha: r.fecha, voto: r.voto, sugerido: r.sugerido ?? 0.5, piezaId: r.pieza_id, creado: r.creado, puntaje: r.puntaje ?? null, categoria: r.categoria ?? null, razon: r.razon ?? null, valor: r.valor ?? null, signo: r.signo ?? null, tags: (() => { try { return r.tags ? JSON.parse(r.tags) : [] } catch { return [] } })(), efecto: r.efecto ?? null })
 
 /** Cómo lo nombra él → la plataforma y la referencia («@pg», «r/typescript», un link de canal). */
 export function interpretarFuente(texto: string): { plataforma: Plataforma; ref: string; nombre: string } {
@@ -87,6 +87,8 @@ export async function recolectar(db: Db, ahora = Date.now()): Promise<{ nuevos: 
       const items = await traer(db, f)
       for (const it of items) {
         if (!it.url || db.prepare('SELECT 1 FROM feed_items WHERE url = ?').get(it.url)) continue
+        // La cuenta que él silenció con un 1 a 3 (Fragua #449) no vuelve a entrar.
+        if (silenciada(db, f.plataforma, it.autor ?? f.nombre)) continue
         let piezaId: number | null = null
         if (f.plataforma === 'x' && (it.texto || it.titulo)) {
           const { asegurarFuente } = await import('./corpus.ts')
@@ -189,4 +191,117 @@ export function leerPuntaje(texto: string): { puntaje: number; categoria: string
   const cat = /#([\p{L}\d_-]+)/u.exec(m[2])
   const razon = m[2].replace(/#[\p{L}\d_-]+/gu, '').trim()
   return { puntaje: Number(m[1]), categoria: cat?.[1] ?? null, razon: razon || null }
+}
+
+// ─── la criba 1–12 del feed (Fragua #449) ────────────────────────────────
+
+/**
+ * La misma escala que la criba del corpus, del 1 al 12, con lo que hace cada tramo:
+ * - 1 a 3, slop: la cuenta se silencia (no entra más; si la fuente es esa cuenta, se deja de seguir). Se puede devolver.
+ * - 4 a 6, ok: se guarda en el corpus, sin más.
+ * - 7 a 9, con audio: si tiene audio (un video), se baja, se transcribe y entra al corpus; si no, se guarda.
+ * - 10 a 12, acción fuerte: se guarda (y se transcribe si tiene audio) y queda en Tareas humanas qué hacer con eso
+ *   (seguir, sumar a una lista, compartir, comentar o derivar a un agente). Nada se publica ni se sigue solo: eso lo hace
+ *   él, desde su cuenta (Fragua #454: los agentes no actúan en redes en su nombre).
+ * Además, positivo o negativo, un comentario y tags de proyecto. El puntaje de 1 a 6 se sigue llenando (la mitad, para
+ * arriba) para que el ranking de cuentas y lo que se aprende por fuente no se corten.
+ */
+export type Tramo = 'slop' | 'ok' | 'audio' | 'accion'
+export const tramoDe = (valor: number): Tramo => (valor <= 3 ? 'slop' : valor <= 6 ? 'ok' : valor <= 9 ? 'audio' : 'accion')
+
+function asegurarSilenciadas(db: Db) {
+  db.exec('CREATE TABLE IF NOT EXISTS feed_silenciadas (plataforma TEXT NOT NULL, cuenta TEXT NOT NULL, en INTEGER NOT NULL, item_id INTEGER, fuente_id INTEGER, PRIMARY KEY (plataforma, cuenta))')
+}
+const claveCuenta = (c: string) => c.trim().replace(/^[@/]+|^u\//i, '').toLowerCase()
+export function silenciada(db: Db, plataforma: string, cuenta: string | null | undefined): boolean {
+  if (!cuenta?.trim()) return false
+  asegurarSilenciadas(db)
+  return !!db.prepare('SELECT 1 FROM feed_silenciadas WHERE plataforma = ? AND cuenta = ?').get(plataforma, claveCuenta(cuenta))
+}
+export function silenciadas(db: Db) {
+  asegurarSilenciadas(db)
+  return db.prepare('SELECT plataforma, cuenta, en, fuente_id AS fuenteId FROM feed_silenciadas ORDER BY en DESC').all() as { plataforma: string; cuenta: string; en: number; fuenteId: number | null }[]
+}
+/** Devolver una cuenta silenciada (y, si se había dejado de seguir su fuente por eso, volver a seguirla). */
+export function devolverCuenta(db: Db, plataforma: string, cuenta: string) {
+  asegurarSilenciadas(db)
+  const k = claveCuenta(cuenta)
+  const r = db.prepare('SELECT fuente_id FROM feed_silenciadas WHERE plataforma = ? AND cuenta = ?').get(plataforma, k) as { fuente_id: number | null } | undefined
+  if (!r) return { ok: false }
+  db.prepare('DELETE FROM feed_silenciadas WHERE plataforma = ? AND cuenta = ?').run(plataforma, k)
+  if (r.fuente_id) db.prepare('UPDATE feed_fuentes SET activa = 1 WHERE id = ?').run(r.fuente_id)
+  return { ok: true }
+}
+
+/** Lo guarda en el corpus tal cual (título, texto y link), sin transcribir: lo de X ya estaba. */
+async function guardarEnCorpus(db: Db, it: ItemFeed, ahora: number): Promise<number | null> {
+  if (it.piezaId) return it.piezaId
+  const { asegurarFuente } = await import('./corpus.ts')
+  const { ingerir } = await import('./mastropiero.ts')
+  const fuente = it.plataforma === 'youtube' ? { id: 'youtube-feed', nombre: 'YouTube (su feed)', nivel: 'primaria' as const, descripcion: 'Videos de su feed que guardó sin transcribir.' } : { id: 'reddit', nombre: 'Reddit', nivel: 'primaria' as const, descripcion: 'Hilos de Reddit que le importaron en su feed.' }
+  asegurarFuente(db, fuente)
+  const p = ingerir(db, { fuente: fuente.id, titulo: it.titulo, contenido: [it.titulo, it.texto, it.url].filter(Boolean).join('\n\n'), url: it.url, fecha: it.fecha ?? fechaLocal(ahora), origenId: `${fuente.id}:${it.url}`, por: 'feed' }, ahora).corpusId ?? null
+  if (p) db.prepare('UPDATE feed_items SET pieza_id = ? WHERE id = ?').run(p, it.id)
+  return p
+}
+
+export async function cribarItem(db: Db, id: number, b: { valor: number; signo?: number | string | null; comentario?: string | null; tags?: string[] | string | null; agente?: string | null }, ahora = Date.now()) {
+  const valor = Math.round(Number(b.valor))
+  if (!(valor >= 1 && valor <= 12)) throw new Error('El valor va del 1 al 12.')
+  const r = db.prepare('SELECT * FROM feed_items WHERE id = ?').get(id)
+  if (!r) throw new Error(`No existe el ítem ${id}`)
+  const it = deItem(r)
+  const signo = b.signo === -1 || b.signo === '-1' || b.signo === '-' || b.signo === 'negativo' ? -1 : 1
+  const comentario = String(b.comentario ?? '').trim().slice(0, 1000) || null
+  const tags = [...new Set((Array.isArray(b.tags) ? b.tags : String(b.tags ?? '').split(String(b.tags ?? '').includes('#') ? /[#,]/ : /,/)).map((t) => String(t).trim().replace(/^#/, '')).filter(Boolean))].slice(0, 8)
+  const tramo = tramoDe(valor)
+  db.prepare('UPDATE feed_items SET valor = ?, signo = ?, comentario = ?, tags = ?, efecto = ?, puntaje = ?, razon = COALESCE(?, razon), categoria = COALESCE(?, categoria), voto = ?, votado_dia = ?, votado_en = ? WHERE id = ?')
+    .run(valor, signo, comentario, JSON.stringify(tags), tramo, Math.ceil(valor / 2), comentario, tags[0] ?? null, tramo === 'slop' ? 0 : 1, fechaLocal(ahora), ahora, id)
+  for (const x of db.prepare('SELECT id FROM feed_items WHERE fuente_id = ? AND voto IS NULL').all(it.fuenteId) as { id: number }[]) db.prepare('UPDATE feed_items SET sugerido = ? WHERE id = ?').run(sugerido(db, it.fuenteId), x.id)
+  const hecho: string[] = []
+  let piezaId: number | null = it.piezaId
+  // Volver a cribarlo en el mismo tramo (para sumarle comentario o tags) no repite el efecto: ni otra tarea ni otro audio.
+  const repetido = it.efecto === tramo
+  if (repetido) hecho.push('anotado')
+  else if (tramo === 'slop') {
+    const f = db.prepare('SELECT * FROM feed_fuentes WHERE id = ?').get(it.fuenteId) as any
+    const cuenta = it.autor?.trim() || (it.plataforma !== 'reddit' ? f?.nombre : null)
+    if (cuenta) {
+      asegurarSilenciadas(db)
+      // Si la fuente es esa misma cuenta (X, un canal de YouTube), además se deja de seguir.
+      const esLaFuente = it.plataforma !== 'reddit' && (!it.autor?.trim() || claveCuenta(it.autor) === claveCuenta(f?.nombre ?? '') || claveCuenta(it.autor) === claveCuenta(f?.ref ?? ''))
+      db.prepare('INSERT OR REPLACE INTO feed_silenciadas (plataforma, cuenta, en, item_id, fuente_id) VALUES (?, ?, ?, ?, ?)').run(it.plataforma, claveCuenta(cuenta), ahora, id, esLaFuente ? it.fuenteId : null)
+      if (esLaFuente) db.prepare('UPDATE feed_fuentes SET activa = 0 WHERE id = ?').run(it.fuenteId)
+      hecho.push(`silencié a ${cuenta}${esLaFuente ? ' (y dejé de seguirla)' : ''}`)
+    } else hecho.push('no tiene una cuenta que silenciar')
+  } else {
+    const conAudio = it.plataforma === 'youtube'
+    if ((tramo === 'audio' || tramo === 'accion') && conAudio) {
+      const y = await import('./youtube.ts')
+      const e = await y.encolarYoutube(db, it.url, { nota: comentario ?? 'del feed' }, ahora).catch(() => null)
+      if (e) { piezaId = e.piezaId; db.prepare('UPDATE feed_items SET pieza_id = ? WHERE id = ?').run(e.piezaId, id); hecho.push('a transcribir') }
+      else { piezaId = await guardarEnCorpus(db, it, ahora); hecho.push('guardado (no se pudo encolar el audio)') }
+    } else {
+      piezaId = await guardarEnCorpus(db, it, ahora)
+      hecho.push(tramo === 'audio' ? 'guardado (no trae audio para extraer)' : 'guardado')
+    }
+    if (tramo === 'accion') {
+      const { anotarEnTablero } = await import('./fragua-destinos.ts')
+      const que = signo < 0 ? 'comentar o derivar (en contra)' : 'seguir, sumar a una lista, compartir o comentar'
+      const t = anotarEnTablero(db, {
+        destino: 'humanas', titulo: `Feed ${valor}/12: ${it.titulo}`.slice(0, 200), sobre: tags[0] ?? null, prioridad: valor >= 11 ? 'alta' : 'media', origen: 'feed', superficie: 'feed',
+        detalle: [`${it.url}`, `Lo puntuaste ${valor} (${signo < 0 ? 'negativo' : 'positivo'}): ${que}${b.agente ? `, o derivarlo a ${b.agente}` : ''}.`, comentario ? `Tu comentario: ${comentario}` : '', tags.length ? `Tags: ${tags.map((x) => `#${x}`).join(' ')}` : '', 'Desde tu cuenta: los agentes no publican ni siguen en redes por vos.'].filter(Boolean).join('\n'),
+      }, ahora)
+      hecho.push(`en Tareas humanas (#${t.id})`)
+    }
+  }
+  // Los tags que son proyectos suyos quedan vinculados a la pieza.
+  if (tramo !== 'slop' && piezaId && tags.length) {
+    const ids = tags.map((t) => (db.prepare(`SELECT id FROM entidades WHERE tipo = 'proyecto' AND lower(nombre) = lower(?)`).get(t) as { id: number } | undefined)?.id).filter((x): x is number => !!x)
+    if (ids.length) {
+      const ya = JSON.parse(String((db.prepare('SELECT entidades FROM corpus WHERE id = ?').get(piezaId) as { entidades?: string } | undefined)?.entidades ?? '[]') || '[]') as number[]
+      db.prepare('UPDATE corpus SET entidades = ? WHERE id = ?').run(JSON.stringify([...new Set([...ya, ...ids])]), piezaId)
+    }
+  }
+  return { item: deItem(db.prepare('SELECT * FROM feed_items WHERE id = ?').get(id)), valor, signo, tramo, hecho, piezaId }
 }

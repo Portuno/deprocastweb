@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 23
+export const VERSION = 24
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -120,6 +120,8 @@ export const RUTAS: Ruta[] = [
   { ruta: 'academia', metodo: 'POST', para: 'Anotar una tanda de la práctica en el perfil de la Academia (lo ve la web) y, si pasó y lo pide, dar el nivel por aprobado', pide: '{ dom, n, respuestas?[{id, ok}], aprobar? }', da: '{ ok, tot, paso, minimo, tema }', desde: '2.25' },
   { ruta: 'academia/temas', metodo: 'GET', para: 'Los dominios de la Academia por casa, con el nivel verificado de cada uno (para elegir qué practicar)', da: '{ casas[{id, nombre, dominios[{id, nombre, verificado}]}] }', desde: '2.25' },
   { ruta: 'diario/ocultos', metodo: 'GET', para: 'Lo sacado del Diario de un día (para devolver lo oculto)', pide: '?fecha=AAAA-MM-DD', da: '{ ocultos[{clave, tipo, titulo, como, en}] }', desde: '2.21' },
+  { ruta: 'feed', metodo: 'GET', para: 'Lo del feed por cribar hoy (X, YouTube, Reddit), con la escala 1–12 y sus tramos (Fragua #449)', da: '{ items[{id, plataforma, url, titulo, texto, autor, fecha}], escala{slop, ok, audio, accion: [desde, hasta]} }', desde: '2.26' },
+  { ruta: 'feed/:id/cribar', metodo: 'POST', para: 'Cribar un ítem del feed: 1–3 silencia la cuenta, 4–6 guarda, 7–9 extrae el audio y lo transcribe, 10–12 deja la acción en Tareas humanas', pide: '{ valor: 1..12, signo?: 1|-1, comentario?, tags?[] (proyectos), agente? }', da: '{ item, valor, signo, tramo: slop|ok|audio|accion, hecho[], piezaId }', desde: '2.26' },
 ]
 
 /** La ruta del contrato que atiende un pedido (o null): «hablantes/12/olvidar» → «hablantes/:id/olvidar». */

@@ -16,11 +16,13 @@ import { CONECTORES_API, ErrorRed, type Credencial } from './redes-conectores.ts
 import { abrirSello, pista, sellar } from './secretos.ts'
 import { alias as aliasAgente, leer as leerAgenteLiga } from './roster.ts'
 import { puedeLibre } from './juego.ts'
+import { guardiaCuentaAgente } from './cumplimiento.ts'
 
 export const MODOS = ['lectura', 'redacta', 'libre'] as const
 export type Modo = (typeof MODOS)[number]
 export type Oficio = 'operador' | 'creador'
-export type Reglas = { temas?: string; tono?: string; horas?: number[]; topeDia?: number; chatId?: string }
+/** identificada (Fragua #454): el perfil de la cuenta de un agente dice que es un agente (sin eso no publica sola). */
+export type Reglas = { temas?: string; tono?: string; horas?: number[]; topeDia?: number; chatId?: string; identificada?: boolean }
 export type Cupo = { tipo: string; cantidad: number; clase: 'comentario' | 'pieza' }
 export type Cuenta = {
   id: number; red: string; nombre: string | null; usuario: string; correo: string | null
@@ -190,6 +192,10 @@ export function guardarCuenta(db: Db, c: {
     const p = puedeLibre(db, agenteId, ahora)
     if (!p.si) throw new Error(p.porQue)
   }
+  // Compliance (Fragua #454): una cuenta por agente y por red, un tope por red, y publicar sola solo identificada y por API.
+  if (reglas.identificada === undefined && previo?.reglas.identificada) reglas.identificada = true
+  const veto = guardiaCuentaAgente(db, { id: c.id ?? null, red, agenteId, modo, conector, identificada: !!reglas.identificada, activa: activa === 1 }, CONECTORES_API)
+  if (veto) throw new Error(veto)
   const pack = [red, nombreFinal, c.usuario.trim(), correo, modo, conector, JSON.stringify(reglas), oficio, JSON.stringify(cupos), activa]
   let id = c.id
   if (id) {
@@ -400,6 +406,8 @@ export async function publicarPendientes(db: Db, ahora = Date.now()): Promise<Pu
     let hoy = (db.prepare(`SELECT COUNT(*) AS n FROM publicaciones WHERE cuenta_id = ? AND estado = 'publicada' AND publicada_en >= ?`).get(c.id, inicio.getTime()) as { n: number }).n
     for (const p of listarPublicaciones(db, { cuentaId: c.id, estados: ['aprobada'] }).filter((x) => x.programadaPara != null && x.programadaPara <= ahora).reverse()) {
       if (hoy >= tope) break
+      // Compliance (Fragua #454): la cuenta de un agente que no dice que es un agente no publica (queda aprobada, esperando).
+      if (c.agenteId && !c.reglas.identificada) { db.prepare('UPDATE publicaciones SET error = ? WHERE id = ?').run('Compliance (Fragua #454): la cuenta de un agente publica solo si su perfil dice que es un agente. Marcala «identificada» cuando lo diga.', p.id); continue }
       try {
         const r = await conectores[c.conector!](c, p.texto)
         db.prepare(`UPDATE publicaciones SET estado = 'publicada', publicada_en = ?, url = ?, error = NULL, publicada_por = ? WHERE id = ?`).run(ahora, r.url, `deprocast:${c.conector}`, p.id)

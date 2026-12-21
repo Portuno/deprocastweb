@@ -166,6 +166,7 @@ async function modalCuenta(c = null, redId = null) {
       <label class="campo">Modo<select id="cu-modo">${(cuentasDatos?.modos ?? ['lectura', 'redacta', 'libre']).map((m) => `<option value="${m}" ${(full?.modo ?? 'redacta') === m ? 'selected' : ''}>${MODO_TXT[m]}</option>`).join('')}</select></label>
       <label class="campo">Publica por<select id="cu-conector">${Object.entries(cuentasDatos?.conectores ?? { manual: 'Manual' }).map(([k, v]) => `<option value="${k}" ${full?.conector === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
       <label class="campo fila g-2"><input type="checkbox" id="cu-activa" ${full?.activa === false ? '' : 'checked'}> Activa</label>
+      <label class="campo fila g-2" title="Fragua #454: la cuenta de un agente publica sola solo si su perfil dice que es un agente"><input type="checkbox" id="cu-identificada" ${full?.reglas?.identificada ? 'checked' : ''}> Su perfil dice que es un agente</label>
       <div class="campo campo-ancho" id="cu-cred"></div>
       <label class="campo campo-ancho">Temas<input id="cu-temas" value="${esc(full?.reglas?.temas ?? '')}" placeholder="De qué habla este agente"></label>
       <label class="campo">Tono<input id="cu-tono" value="${esc(full?.reglas?.tono ?? '')}" placeholder="irónico, cercano, técnico…"></label>
@@ -207,7 +208,7 @@ async function modalCuenta(c = null, redId = null) {
         modo: $('#cu-modo').value, conector: $('#cu-conector').value, activa: $('#cu-activa').checked, agente: $('#cu-agente').value || null,
         credencial: Object.fromEntries($$('#cu-cred [data-cred]').map((i) => [i.dataset.cred, i.value.trim()])), borrarCredencial: !!$('#cu-borrar-cred')?.checked,
         oficio: catRed?.oficio ?? full?.oficio ?? null, cupos: leerCupos(), markdown: $('#cu-md').value,
-        reglas: { temas: $('#cu-temas').value.trim() || undefined, tono: $('#cu-tono').value.trim() || undefined, horas: $('#cu-horas').value.split(',').map(Number).filter((n) => n >= 0 && n < 24), chatId: $('#cu-chat').value.trim() || undefined },
+        reglas: { temas: $('#cu-temas').value.trim() || undefined, tono: $('#cu-tono').value.trim() || undefined, horas: $('#cu-horas').value.split(',').map(Number).filter((n) => n >= 0 && n < 24), chatId: $('#cu-chat').value.trim() || undefined, identificada: $('#cu-identificada').checked },
       })
       cerrarModal()
       traerCuentas()

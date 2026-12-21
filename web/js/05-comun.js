@@ -58,3 +58,17 @@ const haceCuanto = (ms) => {
 
 const hoyISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const corrDia = (f, n) => { const [a, m, d] = f.split('-').map(Number); const x = new Date(a, m - 1, d + n, 12); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}` }
+
+// ─── la escala 1–12 por teclado (la Criba y el feed) ───
+// Con el teclado numérico (Fragua #449): 1–9 son 1–9, 0 es 10, el punto (o la coma, según el teclado) es 11 y Enter es 12.
+const TECLAS_PESO = { '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9, '0': 10, q: 11, w: 12, '.': 11, ',': 11, Decimal: 11, Enter: 12, Backspace: 0, x: 0 }
+// Por la tecla física del teclado numérico: anda igual con Bloq Num apagado (ahí e.key dice «End» o «ArrowDown»).
+const CODIGOS_NUMPAD = { Numpad1: 1, Numpad2: 2, Numpad3: 3, Numpad4: 4, Numpad5: 5, Numpad6: 6, Numpad7: 7, Numpad8: 8, Numpad9: 9, Numpad0: 10, NumpadDecimal: 11, NumpadComma: 11, NumpadEnter: 12 }
+/** El valor 1–12 de una tecla (0 = descartar, solo en la criba), o null. */
+function valorDeTecla(e, { conDescartar = true } = {}) {
+  if (e.code in CODIGOS_NUMPAD) return CODIGOS_NUMPAD[e.code]
+  if (!(e.key in TECLAS_PESO)) return null
+  const v = TECLAS_PESO[e.key]
+  return v === 0 && !conDescartar ? null : v
+}
+const TECLA_DE = (n) => (n === 10 ? '0' : n === 11 ? '. (o q)' : n === 12 ? 'Enter (o w)' : String(n))

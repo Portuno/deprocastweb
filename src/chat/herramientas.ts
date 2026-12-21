@@ -48,6 +48,7 @@ import { enEspera, leerTarea, pausarIngesta, publicar, reanudarIngesta, tareas }
 import { asegurarFuente, buscar, corregirPieza, esNivel, fuentes, leerPieza, listarPiezas, NIVELES, retirarPieza, type Nivel, type Pieza } from '../corpus.ts'
 import { buscarHibrido } from '../semantica.ts'
 import { compartidas } from '../bitacora.ts'
+import { guardiaHerramienta } from '../cumplimiento.ts'
 import { borrarCuaderno, crearCuaderno, cuadernoPorTitulo, juntarCuadernos, leerCuaderno, listarCuadernos, preguntar, quitarFuente, sumarFuentes } from '../cuadernos.ts'
 import { tabla as tablaEconomia } from '../economia.ts'
 import { agregarObra, listarObras, SUBTIPOS_PAPER, TIPOS_OBRA } from '../libreria.ts'
@@ -3900,6 +3901,9 @@ export async function ejecutarHerramienta(hs: Herramienta[], nombre: string, arg
   const norm = normalizarArgumentos(h, a)
   if ('error' in norm) return { resultado: { error: norm.error }, resumen: `${nombre}: ${norm.error}`, ok: false }
   a = norm.args
+  // Compliance (Fragua #454): un agente de la liga no busca personas ni lee perfiles personales en redes.
+  const veto = guardiaHerramienta(nombre, a, ctx)
+  if (veto) return { resultado: { error: veto }, resumen: `${nombre}: frenado por compliance`, ok: false }
   const claveNE = claveNoExiste(ctx, nombre, a)
   const ya = NO_EXISTE.get(claveNE)
   if (ya && Date.now() - ya.en < NO_EXISTE_MS) {

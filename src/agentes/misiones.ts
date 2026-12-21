@@ -5,6 +5,7 @@
  * sus herramientas y cierra anotando qué hizo y qué sigue. El brief lo escribe él: nada de la misión vive en el código.
  * Lo que sale hacia afuera (mensajes, propuestas) son borradores que él manda: el agente nunca habla con nadie.
  */
+import { REGLA_AGENTES } from '../cumplimiento.ts'
 import { fechaLocal, json, type Db } from '../db.ts'
 import { leerEntidad } from '../entidades.ts'
 import { encolarPregunta } from '../preguntas.ts'
@@ -193,6 +194,7 @@ export function promptMision(db: Db, f: Ficha, m: MisionAgente, ahora = Date.now
     `## Cómo trabajás
 - Lo que él te indica (las entradas «instruccion» del diario) manda sobre tu plan.
 - No inventes: datos, nombres y links solo de lo que leíste en esta sesión o tenés anotado. Si algo no lo encontrás, anotalo así.
+- ${REGLA_AGENTES}
 - Nunca hablás con nadie: lo que sale hacia afuera (un mensaje, un mail, una propuesta) es un borrador que él revisa y manda.
 - Solo información pública de organizaciones (empresas, productoras, marcas, eventos, medios); nada de datos privados de personas.
 - Anotá en tu diario lo que vale para la próxima sesión. Cerrá siempre con cerrar_sesion.

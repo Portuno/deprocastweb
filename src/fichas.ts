@@ -14,6 +14,7 @@
  *   pregunta («¿qué sé de esta empresa?») como cualquier otra cosa suya.
  * LinkedIn no se lee (pide sesión): solo lo que muestra un buscador público, con su link.
  */
+import { personaAdmitida } from './cumplimiento.ts'
 import crypto from 'node:crypto'
 import { fechaLocal, json, type Db } from './db.ts'
 import { leerEntidad } from './entidades.ts'
@@ -151,6 +152,9 @@ export function anotarPersona(db: Db, entidadId: number, p: { nombre: string; ro
   const nombre = p.nombre.replace(/\s+/g, ' ').trim().slice(0, 120)
   if (nombre.length < 3) return null
   const rol = p.rol?.trim().slice(0, 80) || null
+  // Compliance (Fragua #454): solo roles públicos de empresas; nada de fichas de empleados (salvo lo que él anota a mano).
+  // Dar de baja a alguien que ya estaba (vigente = false) siempre se puede.
+  if (p.vigente !== false && !personaAdmitida(db, { nombre, rol, fuente: p.fuente ?? null })) return null
   const ya = db.prepare('SELECT id, vigente FROM ficha_personas WHERE entidad_id = ? AND nombre = ? COLLATE NOCASE AND COALESCE(rol, \'\') = COALESCE(?, \'\')').get(entidadId, nombre, rol) as { id: number; vigente: number } | undefined
   const vigente = p.vigente === false ? 0 : 1
   if (ya) {

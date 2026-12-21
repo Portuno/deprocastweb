@@ -1,5 +1,5 @@
 {
-  "version": 23,
+  "version": 24,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -716,6 +716,21 @@
       "pide": "?fecha=AAAA-MM-DD",
       "da": "{ ocultos[{clave, tipo, titulo, como, en}] }",
       "desde": "2.21"
+    },
+    {
+      "ruta": "feed",
+      "metodo": "GET",
+      "para": "Lo del feed por cribar hoy (X, YouTube, Reddit), con la escala 1–12 y sus tramos (Fragua #449)",
+      "da": "{ items[{id, plataforma, url, titulo, texto, autor, fecha}], escala{slop, ok, audio, accion: [desde, hasta]} }",
+      "desde": "2.26"
+    },
+    {
+      "ruta": "feed/:id/cribar",
+      "metodo": "POST",
+      "para": "Cribar un ítem del feed: 1–3 silencia la cuenta, 4–6 guarda, 7–9 extrae el audio y lo transcribe, 10–12 deja la acción en Tareas humanas",
+      "pide": "{ valor: 1..12, signo?: 1|-1, comentario?, tags?[] (proyectos), agente? }",
+      "da": "{ item, valor, signo, tramo: slop|ok|audio|accion, hecho[], piezaId }",
+      "desde": "2.26"
     }
   ]
 }

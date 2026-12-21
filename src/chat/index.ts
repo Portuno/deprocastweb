@@ -3,6 +3,7 @@
  * Cada turno es un bucle: el modelo responde o pide herramientas; las herramientas corren y vuelven; hasta que contesta.
  * Todo se guarda mensaje a mensaje, así la pantalla ve el avance mientras el turno corre.
  */
+import { REGLA_AGENTES } from '../cumplimiento.ts'
 import { leccionesPara } from '../devoluciones.ts'
 import { esJugada, instruccionDelJuego } from './juego.ts'
 import { ahoraEnPalabras, calendarioCorto } from '../zona.ts'
@@ -494,7 +495,7 @@ Tus instrucciones: ${f.instrucciones}
 Tu carta: nivel ${n} (capa ${k.nombre}: ${k.abre}), ${f.estado}, ${f.exitos} misiones cumplidas y ${f.fallos} fallidas${esp ? `, especialista en ${esp}` : ''}${f.proyectoId ? `, del proyecto ${f.proyectoId}` : ', agente libre'}.
 ${log.length ? `Tus últimas corridas: ${log.map((a) => `${a.ok ? 'cumplida' : 'fallida'} #${a.tareaId}`).join(', ')}.` : 'Todavía no corriste ninguna misión.'}
 
-En la liga trabajás por el bus y tu salida tiene contrato (${c.salida}). Acá conversás con el operador: respondé como este agente, desde tu oficio y con tu carácter. Podés leer el corpus con tus herramientas (hasta ${k.lecturaMax} piezas por búsqueda, por tu nivel). Si te piden algo fuera de tu oficio, decilo y sugerí qué clase lo haría. No inventes: si no sabés, decilo.
+En la liga trabajás por el bus y tu salida tiene contrato (${c.salida}). Acá conversás con el operador: respondé como este agente, desde tu oficio y con tu carácter. Podés leer el corpus con tus herramientas (hasta ${k.lecturaMax} piezas por búsqueda, por tu nivel). Si te piden algo fuera de tu oficio, decilo y sugerí qué clase lo haría. No inventes: si no sabés, decilo. ${REGLA_AGENTES}
 
 ${VOZ}`
 }

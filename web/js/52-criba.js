@@ -6,8 +6,7 @@ let cribaPieza = null
 let cribaSaltear = []
 let cribaNivel = ''
 let cribaOrden = 'auto'
-// Con el teclado numérico: el punto (o la coma, según el teclado) es 11 y Enter es 12.
-const TECLAS_PESO = { '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9, '0': 10, q: 11, w: 12, '.': 11, ',': 11, Decimal: 11, Enter: 12, Backspace: 0, x: 0 }
+// TECLAS_PESO, valorDeTecla y TECLA_DE viven en 05-comun.js: el feed usa las mismas teclas (Fragua #449).
 const ORDENES_CRIBA = [['auto', 'Lo tuyo primero'], ['fecha_desc', 'Más nuevas'], ['fecha_asc', 'Más viejas'], ['id_desc', 'Nº mayor'], ['id_asc', 'Nº menor'], ['azar', 'Al azar']]
 
 function montarCriba() {
@@ -22,7 +21,7 @@ function montarCriba() {
         <div class="naipe criba-carta" id="cr-carta"></div>
         <div class="criba-pesos" id="cr-pesos">
           <button class="btn" data-peso="0" title="Descartar (x)">✕</button>
-          ${Array.from({ length: 12 }, (_, i) => `<button class="btn" data-peso="${i + 1}" title="Tecla ${i + 1 === 10 ? '0' : i + 1 === 11 ? 'q' : i + 1 === 12 ? 'w' : i + 1}">${i + 1}</button>`).join('')}
+          ${Array.from({ length: 12 }, (_, i) => `<button class="btn" data-peso="${i + 1}" title="Tecla ${TECLA_DE(i + 1)}">${i + 1}</button>`).join('')}
         </div>
         <div class="fila centro"><button class="btn btn-chico" id="cr-saltear" title="Espacio">Saltear</button><button class="btn btn-chico" id="cr-deshacer" title="z">Deshacer</button></div>
       </div>
@@ -110,7 +109,8 @@ async function deshacerCriba() {
 
 document.addEventListener('keydown', (e) => {
   if (vista !== 'criba' || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || !$('#velo').hidden) return
-  if (e.key in TECLAS_PESO) { e.preventDefault(); pesar(TECLAS_PESO[e.key]) }
+  const v = valorDeTecla(e)
+  if (v != null) { e.preventDefault(); pesar(v) }
   else if (e.key === ' ') { e.preventDefault(); saltearCriba() }
   else if (e.key === 'z') { e.preventDefault(); deshacerCriba() }
 })

@@ -799,7 +799,10 @@ const rutas: [string, RegExp, Ruta][] = [
   ['POST', /^\/api\/mapamundi\/lente$/, async (b) => (await import('./mapamundi.ts')).fijarLente(db, String(b.lente ?? ''))],
   ['POST', /^\/api\/mapamundi\/disputas\/(\d+)\/jugar$/, async (b, [n]) => (await import('./mapamundi.ts')).jugar(db, id(n), { via: b.via === 'discurso' ? 'discurso' : 'fuerza', texto: b.texto == null ? undefined : String(b.texto) })],
   // Su feed con tope (plan v38, fase 5).
-  ['GET', /^\/api\/feed$/, async () => { const f = await import('./feed.ts'); return { dias: f.feedDe(db), fuentes: f.fuentes(db), topes: f.topes(db), ranking: f.rankingCuentas(db) } }],
+  ['GET', /^\/api\/feed$/, async () => { const f = await import('./feed.ts'); return { dias: f.feedDe(db), fuentes: f.fuentes(db), topes: f.topes(db), ranking: f.rankingCuentas(db), silenciadas: f.silenciadas(db) } }],
+  // Fragua #449: la criba 1–12 del feed, con positivo/negativo, comentario y tags; lo silenciado se puede devolver.
+  ['POST', /^\/api\/feed\/(\d+)\/cribar$/, async (b, [n]) => (await import('./feed.ts')).cribarItem(db, id(n), { valor: Number(b.valor), signo: b.signo ?? null, comentario: b.comentario ?? null, tags: b.tags ?? null, agente: b.agente ?? null })],
+  ['POST', /^\/api\/feed\/silenciadas\/devolver$/, async (b) => (await import('./feed.ts')).devolverCuenta(db, String(b.plataforma ?? ''), String(b.cuenta ?? ''))],
   ['POST', /^\/api\/feed\/(\d+)\/puntaje$/, async (b, [n]) => (await import('./feed.ts')).puntuarItem(db, id(n), Number(b.puntaje), { categoria: b.categoria ?? null, razon: b.razon ?? null })],
   ['POST', /^\/api\/feed\/fuentes$/, async (b) => (await import('./feed.ts')).sumarFuente(db, String(b.texto ?? ''))],
   ['POST', /^\/api\/feed\/fuentes\/(\d+)\/quitar$/, async (_, [n]) => (await import('./feed.ts')).quitarFuente(db, id(n))],
@@ -2420,6 +2423,16 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
       return responder(200, { entidades: (await import('./segmento.ts')).buscarEntidades(db, { q: q.get('q') ?? '', tipo: q.get('tipo') || undefined, limite: 10 }) })
     }
     if (ruta === 'validar/exportar' && req.method === 'GET') return responder(200, (await import('./sombra.ts')).exportarValidacion(db))
+    // Fragua #449: el feed para cribar en el teléfono (1–12, positivo o negativo, comentario y tags de proyecto).
+    if (ruta === 'feed' && req.method === 'GET') {
+      const f = await import('./feed.ts')
+      return responder(200, { items: f.feedDe(db).flatMap((d) => d.items.filter((i) => i.voto == null)), escala: { slop: [1, 3], ok: [4, 6], audio: [7, 9], accion: [10, 12] } })
+    }
+    const cribaFeed = /^feed\/(\d+)\/cribar$/.exec(ruta)
+    if (cribaFeed && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 64 * 1024)).toString('utf8') || '{}')
+      try { return responder(200, await (await import('./feed.ts')).cribarItem(db, Number(cribaFeed[1]), { valor: Number(b.valor), signo: b.signo ?? null, comentario: b.comentario ?? null, tags: b.tags ?? null, agente: b.agente ?? null })) } catch (e) { return responder(400, { error: e instanceof Error ? e.message : String(e) }) }
+    }
     if (ruta === 'validar' && req.method === 'POST') {
       const b = JSON.parse((await leerCrudo(req, 64 * 1024)).toString('utf8') || '{}')
       if (!['aceptar', 'descartar'].includes(String(b.accion))) return responder(400, { error: 'La acción va «aceptar» o «descartar»' })
