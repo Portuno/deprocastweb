@@ -21,6 +21,7 @@ import { destinoDeFila, repoMovil, repoWeb, type DestinoId } from './fragua-dest
 export const MODULOS = [
   { id: 'deprocastweb', nombre: 'Deprocast web', aqui: true, quien: 'Claude', artefacto: false },
   { id: 'deprocastmobile', nombre: 'Deprocast móvil', aqui: false, quien: 'Grok', artefacto: false },
+  { id: 'deprocastdesktop', nombre: 'Deprocast Desktop', aqui: false, quien: 'Cursor', artefacto: false },
   { id: 'deprocastrust', nombre: 'Deprocast Rust', aqui: false, quien: 'Cursor', artefacto: false },
   { id: 'mastropiero', nombre: 'Mastropiero + Panteón', aqui: true, quien: 'Claude', artefacto: false },
   { id: 'academia', nombre: 'Academia', aqui: true, quien: 'Claude', artefacto: false },
@@ -41,12 +42,13 @@ const POR_TITULO: [RegExp, ModuloId][] = [
   [/\bmorpheon\b/i, 'morpheon'],
   [/\bcorrupt[oó]polis\b/i, 'corruptopolis'],
   [/\bterreta\s*hub\b/i, 'terreta'],
+  [/\b(deprocast\s*desktop|desktop|app de escritorio)\b/i, 'deprocastdesktop'],
   [/\b(rust|deprocastrust|versi[oó]n nativa)\b/i, 'deprocastrust'],
   [/\bpante[oó]n\b/i, 'mastropiero'],
   [/\bacademia\b/i, 'academia'],
 ]
 // Los tableros (proyectos, tareas humanas, edificios) no se forjan: su módulo no importa, queda el de la web.
-const POR_DESTINO: Record<DestinoId, ModuloId> = { web: 'deprocastweb', movil: 'deprocastmobile', mastropiero: 'mastropiero', proyectos: 'deprocastweb', humanas: 'deprocastweb', edificios: 'deprocastweb' }
+const POR_DESTINO: Record<DestinoId, ModuloId> = { web: 'deprocastweb', movil: 'deprocastmobile', desktop: 'deprocastdesktop', mastropiero: 'mastropiero', proyectos: 'deprocastweb', humanas: 'deprocastweb', edificios: 'deprocastweb' }
 
 type Fila = { modulo?: string | null; destino?: string | null; area?: string | null; titulo?: string | null; detalle?: string | null }
 

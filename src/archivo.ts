@@ -14,13 +14,13 @@ import path from 'node:path'
 import { json, type Db } from './db.ts'
 
 export type TipoGenerado = 'pdf' | 'presentacion' | 'imagen' | 'audio' | 'video' | 'informe' | 'planilla' | 'documento' | 'cuaderno' | 'aporte' | 'juego' | 'pagina'
-export type OrigenGenerado = 'chat' | 'taller' | 'programado' | 'ayudante' | 'cuaderno'
+export type OrigenGenerado = 'chat' | 'taller' | 'programado' | 'ayudante' | 'cuaderno' | 'llamada'
 
 export const TIPOS_GENERADO: Record<TipoGenerado, string> = {
   pdf: 'PDF', presentacion: 'Presentación', imagen: 'Imagen', audio: 'Audio', video: 'Video', informe: 'Informe', planilla: 'Planilla',
   documento: 'Documento', cuaderno: 'Cuaderno', aporte: 'Aporte', juego: 'Juego', pagina: 'Página',
 }
-export const ORIGENES_GENERADO: Record<OrigenGenerado, string> = { chat: 'Pedido en el chat', taller: 'Taller', programado: 'Encargo programado', ayudante: 'Ayudante de una primaria', cuaderno: 'Cuaderno' }
+export const ORIGENES_GENERADO: Record<OrigenGenerado, string> = { chat: 'Pedido en el chat', taller: 'Taller', programado: 'Encargo programado', ayudante: 'Ayudante de una primaria', cuaderno: 'Cuaderno', llamada: 'Llamada en vivo' }
 
 export type NuevoGenerado = {
   clave: string; tipo: TipoGenerado; titulo: string; origen: OrigenGenerado; nombre?: string | null; mime?: string | null

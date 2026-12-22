@@ -43,7 +43,8 @@ async function pintarDiarioDia() {
     <li class="ddia-m ddia-${m.tipo}" ${m.lat != null ? `data-lat="${m.lat}" data-lon="${m.lon}"` : ''}>
       <span class="ddia-hora">${hmDdia(m.en)}</span><span class="ddia-ico">${m.icono}</span>
       <div class="ddia-txt"><b>${esc(m.titulo)}</b>${m.sub ? `<small>${esc(m.sub)}</small>` : ''}
-        ${m.foto ? `<a href="${esc(m.foto)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(m.foto)}?ancho=480" alt=""></a>` : ''}</div>
+        ${m.foto ? `<a href="${esc(m.foto)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(m.foto)}?ancho=480" alt=""></a>` : ''}
+        ${m.archivo ? `<a class="btn btn-chico" href="${esc(m.archivo.url)}" target="_blank" rel="noopener" download="${esc(m.archivo.nombre)}">PDF</a>` : ''}</div>
     </li>`).join('') : '<li class="vacio">Nada capturado este día. Con la app del teléfono (recorrido, escucha, fotos) se va llenando solo.</li>'
   cuerpo.innerHTML = `${nums ? `<div class="ddia-nums">${nums}</div>` : ''}
     <div class="ddia-grilla">

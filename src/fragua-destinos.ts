@@ -3,6 +3,8 @@
  * - web: este código (el servidor, la pantalla web, los datos, las rutinas). Se forja como siempre.
  * - movil: la app del teléfono, que vive en su propio repo. La Fragua no la forja (su copia no lleva ese código): se
  *   copia para Claude Code y se cierra sola cuando un commit del repo del móvil la nombra («Fragua #N»).
+ * - desktop (22/12/2026): Deprocast Desktop, la app de escritorio (edificios, módulos apilables, la compu y la TV). La
+ *   arma Cursor en su repo: no se forja acá, igual que el móvil.
  * - mastropiero: el cerebro (cómo piensa, habla y decide: prompt, voz, memoria, contexto, herramientas, modelos). Su
  *   código vive acá, así que se forja como la web, pero se lista aparte.
  * La que no dice su destino lo toma de su texto (y de su categoría); el cambio a mano queda registrado.
@@ -13,11 +15,12 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Db } from './db.ts'
+import { ajuste, type Db } from './db.ts'
 
 export const DESTINOS = [
   { id: 'web', nombre: 'Web', cubre: 'el servidor, la pantalla web, los datos, las rutinas y los conectores', forja: true, tablero: false },
   { id: 'movil', nombre: 'Móvil', cubre: 'la app del teléfono: pantallas, menú, botones, avisos, el APK', forja: false, tablero: false },
+  { id: 'desktop', nombre: 'Desktop', cubre: 'Deprocast Desktop, la app de escritorio: edificios, módulos apilables, la compu y la TV', forja: false, tablero: false },
   { id: 'mastropiero', nombre: 'Mastropiero', cubre: 'el cerebro: cómo piensa, habla y decide (prompt, voz, memoria, contexto, herramientas, modelos)', forja: true, tablero: false },
   { id: 'proyectos', nombre: 'Proyectos', cubre: 'ideas y pendientes de cada proyecto, por su nombre', forja: false, tablero: true },
   { id: 'humanas', nombre: 'Tareas humanas', cubre: 'lo que te toca hacer a vos: revisar algo, mandar un correo, decidir', forja: false, tablero: true },
@@ -60,6 +63,7 @@ export function sobreDe(db: Db, destino: DestinoId, sobre: unknown, texto = ''):
 /** Lo que es claramente de la app del teléfono (gana siempre: esa no se puede forjar acá). */
 const MOVIL_FUERTE = /\b(apk|expo|depromobile|fragua mobile|deprocast mobile|app (m[oó]vil|del (tel[eé]fono|celu(lar)?))|android|ota)\b/i
 /** Lo que suele ser del teléfono cuando habla de pantalla (botones, menú, galería y cámara). */
+const DESKTOP = /\b(deprocast\s*desktop|desktop|app de escritorio)\b/i
 const MOVIL = /\b(m[oó]vil|celu(lar)?|tel[eé]fono|mobile|galer[ií]a\s*·\s*c[aá]mara|pantalla chica|widget)\b/i
 /** Lo que es del cerebro: cómo contesta, qué trae al contexto, su memoria, sus modelos, sus herramientas. */
 const CEREBRO = /\bmastropiero\b|\bprompt|personalidad|\bsu voz\b|\btono\b|\bcontest(a|e|ar)\b|\brespuestas?\b|razona|memoria|alucin|invent(a|ó)|\bmcp\b|contextualiz|lineamientos|de usted|proponer_mejora|pedir_herramientas|herramientas? del chat|el chat\b/i
@@ -73,6 +77,8 @@ const CEREBRO = /\bmastropiero\b|\bprompt|personalidad|\bsu voz\b|\btono\b|\bcon
 export function destinoDe(destino: unknown, area: string | null | undefined, texto = ''): DestinoId {
   const d = String(destino ?? '').trim().toLowerCase().replace('móvil', 'movil')
   if (esDestino(d)) return d
+  // Lo del escritorio, por el título (el detalle de Desktop nombra al móvil al pasar, y al revés).
+  if (DESKTOP.test(texto.split('\n')[0])) return 'desktop'
   if (MOVIL_FUERTE.test(texto)) return 'movil'
   // Por el título nomás: el detalle de casi todas nombra a Mastropiero (es quien las escribe).
   if (area === 'chat' || CEREBRO.test(texto.split('\n')[0])) return 'mastropiero'
@@ -101,6 +107,7 @@ export function cambiarDestino(db: Db, id: number, destino: string, por: string,
 /** Por qué no se forja una propuesta por su destino (las del teléfono), o null. */
 export function porQueNoSeForjaDestino(d: DestinoId): string | null {
   if (esTablero(d)) return 'Es una nota para que la evalúes vos, no un cambio de código. Si querés que se forje, pasala a Web o a Mastropiero.'
+  if (d === 'desktop') return `Las de Desktop no se forjan acá: la app de escritorio la arma Cursor en su repo${repoDesktop() ? ` (${repoDesktop()})` : ''}. Pasásela a Cursor; cuando un commit de ese repo diga «Fragua #N», se cierra sola.`
   return d === 'movil' ? `Las del móvil no se forjan acá: la app vive en su propio repo (${repoMovil() || 'el del móvil'}). Copiala para Claude Code; cuando el commit diga «Fragua #N», se cierra sola.` : null
 }
 
@@ -121,6 +128,13 @@ export function repoMovil(): string {
   const dueno = repoWeb().split('/')[0]
   return dueno ? `${dueno}/depromobile` : ''
 }
+/** El repo de Desktop: MASTRO_REPO_DEPROCASTDESKTOP o el ajuste fragua_repos; sin eso, no se inventa. */
+export function repoDesktop(db?: Db): string {
+  const env = process.env.MASTRO_REPO_DEPROCASTDESKTOP?.trim()
+  if (env) return env
+  if (!db) return ''
+  try { return String(JSON.parse(ajuste(db, 'fragua_repos') ?? '{}')?.deprocastdesktop ?? '').trim() } catch { return '' }
+}
 const enlace = (r: string) => (r ? `https://github.com/${r}` : null)
 
 /** Cada sección con cuántas abiertas y urgentes tiene, el link a su repo y (los tableros) cuántas por proyecto o edificio. */
@@ -135,7 +149,7 @@ export function destinosConCuenta(db: Db) {
     if (p.sobre) c.sobre.set(p.sobre, (c.sobre.get(p.sobre) ?? 0) + 1)
     cuenta.set(d, c)
   }
-  const repos: Record<DestinoId, string> = { web: repoWeb(), movil: repoMovil(), mastropiero: repoWeb(), proyectos: '', humanas: '', edificios: '' }
+  const repos: Record<DestinoId, string> = { web: repoWeb(), movil: repoMovil(), desktop: repoDesktop(db), mastropiero: repoWeb(), proyectos: '', humanas: '', edificios: '' }
   return DESTINOS.map((d) => ({
     ...d, abiertas: cuenta.get(d.id)?.n ?? 0, altas: cuenta.get(d.id)?.altas ?? 0, repo: repos[d.id], url: enlace(repos[d.id]),
     ...(d.tablero ? { porSobre: [...(cuenta.get(d.id)?.sobre ?? [])].map(([nombre, n]) => ({ nombre, n })).sort((a, b) => b.n - a.n || a.nombre.localeCompare(b.nombre)) } : {}),

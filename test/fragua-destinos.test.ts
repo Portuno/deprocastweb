@@ -33,7 +33,7 @@ test('Fragua en tres secciones: anotar a mano, pasar de sección con registro y 
     const reg = db.prepare('SELECT de, a, por FROM propuestas_areas WHERE propuesta_id = ?').get(pb.id) as any
     assert.deepEqual({ ...reg }, { de: 'destino:mastropiero', a: 'destino:web', por: 'a mano' })
     const cuenta = Object.fromEntries(destinosConCuenta(db).map((d) => [d.id, d.abiertas]))
-    assert.deepEqual(cuenta, { web: 1, movil: 1, mastropiero: 0, proyectos: 0, humanas: 0, edificios: 0 })
+    assert.deepEqual(cuenta, { web: 1, movil: 1, desktop: 0, mastropiero: 0, proyectos: 0, humanas: 0, edificios: 0 })
     assert.match(noSeForjaPropuesta(db, pa.id) ?? '', /no se forjan acá/)
     assert.equal(noSeForjaPropuesta(db, pb.id), null)
     // La Fragua de noche se saltea las del teléfono sin gastar el lugar de otra.
@@ -107,4 +107,26 @@ test('Fragua #465: forjar algo del móvil no es un error: queda abierta para su 
   assert.equal(r.estado, 'abierta')
   assert.match(r.aviso, /no se forja/)
   assert.match(h.resumen!({ propuesta: p.id }, r), /para su repo/)
+})
+
+test('Desktop (22/12/2026): su propia sección y módulo; no se forja acá, va a Cursor', async () => {
+  const db = abrir(':memory:')
+  const { moduloDeFila, cambiarModulo, noSeForjaPorModulo } = await import('../src/fragua-modulos.ts')
+  // El título manda: el detalle de Desktop nombra al móvil al pasar y no la lleva al móvil.
+  assert.equal(destinoDe(null, 'pantalla', 'Edificios interactivos en Deprocast Desktop\nEspacios: Deprocast Web, Deprocast Mobile, Deprorust'), 'desktop')
+  assert.equal(destinoDe('movil', null, 'Algo en Deprocast Desktop'), 'movil', 'lo elegido a mano se respeta')
+  assert.equal(moduloDeFila({ titulo: 'Tareas por rubro, manejado desde Deprocast Desktop' }), 'deprocastdesktop')
+  assert.equal(moduloDeFila({ destino: 'desktop', titulo: 'Un panel nuevo' }), 'deprocastdesktop')
+
+  const r = db.prepare(`INSERT INTO propuestas (titulo, detalle, area, destino, modulo, estado, creada_en) VALUES ('Edificios en Desktop', 'x', 'pantalla', 'movil', 'deprocastweb', 'abierta', 1)`).run()
+  const id = Number(r.lastInsertRowid)
+  assert.equal(cambiarDestino(db, id, 'desktop', 'a mano').destino, 'desktop')
+  assert.equal(cambiarModulo(db, id, 'deprocastdesktop', 'a mano').modulo, 'deprocastdesktop')
+  assert.match(noSeForjaPropuesta(db, id)!, /Desktop no se forjan acá[\s\S]*Cursor/)
+  assert.match(noSeForjaPorModulo(db, id)!, /Cursor/)
+  const d = destinosConCuenta(db).find((x) => x.id === 'desktop')!
+  assert.equal(d.abiertas, 1)
+  assert.equal(d.nombre, 'Desktop')
+  const h = HERRAMIENTAS.find((x) => x.nombre === 'proponer_mejora')!
+  assert.ok(JSON.stringify(h.parametros).includes('desktop'))
 })

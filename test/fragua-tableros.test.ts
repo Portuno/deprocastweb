@@ -38,7 +38,7 @@ test('Tableros de La Fragua: anotar, sumar lo repetido, contar por nombre y no f
   assert.throws(() => anotarEnTablero(db, { destino: 'web', titulo: 'x' }), /tablero/)
 
   const ds = destinosConCuenta(db)
-  assert.deepEqual(ds.map((d) => d.id), ['web', 'movil', 'mastropiero', 'proyectos', 'humanas', 'edificios'])
+  assert.deepEqual(ds.map((d) => d.id), ['web', 'movil', 'desktop', 'mastropiero', 'proyectos', 'humanas', 'edificios'])
   const pr = ds.find((d) => d.id === 'proyectos')!
   assert.equal(pr.abiertas, 2)
   assert.deepEqual(pr.porSobre, [{ nombre: 'Corruptópolis', n: 1 }, { nombre: 'Studianta', n: 1 }])

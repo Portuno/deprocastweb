@@ -182,7 +182,7 @@ test('#457 en tiempo real: token efímero (la clave queda en la nube), instrucci
   assert.deepEqual({ ...gasto }, { motor: 'gemini', agente_id: 'llamada', tokens_in: 1200, tokens_out: 800 }, 'lo gastado queda en el registro')
   await new Promise((r) => setTimeout(r, 10))
   assert.equal(avisos.length, 1)
-  assert.equal(avisos[0].texto, `☎ Llamada de 3 min [#${fin.piezaId}]`)
+  assert.equal(avisos[0].texto, `☎ Llamada de 3 min [#${fin.piezaId}] [archivo:/adjuntos/llamada-${l.id}.pdf|${fin.informe!.nombre}|1 página]`)
   assert.match(avisos[0].extra, /Hacé ahora lo que quedó acordado[\s\S]*llamar a Juan/)
   assert.equal(L.wavDePcm(Buffer.alloc(480), 24000).length, 524)
   if (guardada) process.env.GEMINI_API_KEY = guardada; else delete process.env.GEMINI_API_KEY

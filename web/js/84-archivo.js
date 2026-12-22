@@ -9,7 +9,7 @@ const AR_TIPOS = {
   informe: ['Informe', '⏰'], planilla: ['Planilla', '▦'], documento: ['Documento', '📝'], cuaderno: ['Cuaderno', '📓'], aporte: ['Aporte', '✦'],
   juego: ['Juego', '🎮'], pagina: ['Página', '◧'],
 }
-const AR_ORIGENES = { chat: 'Del chat', taller: 'Del Taller', programado: 'De un programado', ayudante: 'De un ayudante', cuaderno: 'De un cuaderno' }
+const AR_ORIGENES = { chat: 'Del chat', taller: 'Del Taller', programado: 'De un programado', ayudante: 'De un ayudante', cuaderno: 'De un cuaderno', llamada: 'De una llamada' }
 const AR_PAGINA = 60
 
 async function montarArchivo() {

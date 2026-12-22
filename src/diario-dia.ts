@@ -23,6 +23,8 @@ export type Momento = {
   lat?: number | null
   lon?: number | null
   foto?: string | null
+  /** Un archivo para abrir (el informe en PDF de una llamada). */
+  archivo?: { url: string; nombre: string } | null
   /** Para sacarlo del Diario (diario-quitar.ts) y qué borra además en su origen (null: solo se oculta). */
   clave?: string
   borra?: string | null
@@ -165,9 +167,11 @@ export async function diarioDelDia(db: Db, fecha = fechaLocal(), o: { agenda?: b
   // ─── las llamadas en vivo con un agente (Fragua #457) y las marcas de la grabadora (Fragua #460) ───
   if (existe(db, 'llamadas_vivo')) {
     const L = await import('./llamadas-vivo.ts')
+    const informe = existe(db, 'generados') ? db.prepare(`SELECT adjunto, nombre FROM generados WHERE clave = ? AND adjunto IS NOT NULL`) : null
     for (const l of L.llamadasEntre(db, a, b)) {
       const fin = l.fin ?? Date.now()
-      momentos.push({ en: l.inicio, hasta: fin, tipo: 'llamada', icono: '☎', titulo: `Llamada con ${l.agente === 'mastropiero' ? 'Mastropiero' : l.agente}`, sub: `${hm(l.inicio)}–${l.fin ? hm(l.fin) : 'sigue'} · ${dur(Math.max(1, Math.round((fin - l.inicio) / MIN)))}${l.cortes ? ` · ${l.cortes} corte${l.cortes === 1 ? '' : 's'}` : ''}`, clave: `llamada_vivo:${l.id}` })
+      const inf = informe?.get(`llamada:${l.id}`) as { adjunto: string; nombre: string | null } | undefined
+      momentos.push({ en: l.inicio, hasta: fin, tipo: 'llamada', icono: '☎', titulo: `Llamada con ${l.agente === 'mastropiero' ? 'Mastropiero' : l.agente}`, sub: `${hm(l.inicio)}–${l.fin ? hm(l.fin) : 'sigue'} · ${dur(Math.max(1, Math.round((fin - l.inicio) / MIN)))}${l.cortes ? ` · ${l.cortes} corte${l.cortes === 1 ? '' : 's'}` : ''}`, clave: `llamada_vivo:${l.id}`, ...(inf ? { archivo: { url: `/adjuntos/${inf.adjunto}`, nombre: inf.nombre ?? 'Informe.pdf' } } : {}) })
     }
     for (const m of L.marcasEntre(db, a, b)) momentos.push({ en: m.en, tipo: 'marca', icono: '📌', titulo: m.nota ?? 'Marca', sub: hm(m.en), clave: `marca:${m.id}` })
   }

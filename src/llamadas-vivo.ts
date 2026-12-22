@@ -4,7 +4,8 @@
  * se pelean el micrófono. Acá queda su rastro:
  * - empieza y termina, con su duración; cortar y retomar en menos de RETOMAR_MS sigue la misma llamada (suma un corte);
  * - al terminar, lo que se dijo (sus turnos por voz y lo que contestó el agente, del chat de Hoy entre el inicio y el fin)
- *   queda como pieza suya en el corpus. La pipeline de siempre le saca las entidades;
+ *   queda como pieza suya en el corpus. La pipeline de siempre le saca las entidades; y un informe en PDF con la hora de
+ *   cada mensaje y quién lo dijo (llamada-informe.ts), en el Archivo, en el Diario y en el aviso al chat;
  * - el Diario del día la muestra (inicio, fin, duración).
  * Una marca es «esto importa»: un toque mientras graba. Queda la hora (y una nota, si la dice) y aparece en el Diario.
  *
@@ -78,7 +79,7 @@ const limpiarTurnos = (x: unknown): Turno[] => (Array.isArray(x) ? x : []).slice
  * turnos (la llamada en tiempo real), la transcripción sale de ahí (se suman a los de antes, si la retomó); sin turnos,
  * de los mensajes de Hoy (la llamada por turnos).
  */
-export async function terminarLlamada(db: Db, id: number, ahora = Date.now(), o: { turnos?: unknown; uso?: Uso } = {}): Promise<Llamada & { minutos: number; turnos: number }> {
+export async function terminarLlamada(db: Db, id: number, ahora = Date.now(), o: { turnos?: unknown; uso?: Uso } = {}): Promise<Llamada & { minutos: number; turnos: number; informe: { url: string; nombre: string; paginas: number } | null }> {
   esquema(db)
   const r = db.prepare('SELECT * FROM llamadas_vivo WHERE id = ?').get(id) as any
   if (!r) throw new Error(`No hay llamada ${id}`)
@@ -104,9 +105,17 @@ export async function terminarLlamada(db: Db, id: number, ahora = Date.now(), o:
       db.prepare('UPDATE llamadas_vivo SET pieza_id = ? WHERE id = ?').run(piezaId, id)
     }
   }
+  // El informe en PDF (22/12/2026): la hora de cada mensaje y quién lo dijo, al Archivo y atado a la pieza.
+  let informe: { url: string; nombre: string; paginas: number; marca: string } | null = null
+  if (todos.length && turnos) {
+    try {
+      const timbre = (await import('./timbres.ts')).timbreDe((await import('./voces-agentes.ts')).vozDe(db, r.agente).timbre).nombre
+      informe = await (await import('./llamada-informe.ts')).armarInformeLlamada(db, { id, agente: r.agente, inicio: r.inicio, fin, cortes: r.cortes, timbre }, todos, piezaId)
+    } catch (e) { console.error('  llamada → informe:', e instanceof Error ? e.message : e) }
+  }
   // La llamada en tiempo real no pasó por el chat: Mastropiero se entera ahora y hace lo que quedó acordado.
-  if (nuevos.length && turnos && piezaId) void avisarAlChat(db, { minutos, piezaId, texto, agente: r.agente })
-  return { ...deFila(db.prepare('SELECT * FROM llamadas_vivo WHERE id = ?').get(id)), piezaId, minutos, turnos }
+  if (nuevos.length && turnos && piezaId) void avisarAlChat(db, { minutos, piezaId, texto, agente: r.agente, marca: informe?.marca ?? null })
+  return { ...deFila(db.prepare('SELECT * FROM llamadas_vivo WHERE id = ?').get(id)), piezaId, minutos, turnos, informe: informe ? { url: informe.url, nombre: informe.nombre, paginas: informe.paginas } : null }
 }
 
 let alChat = async (db: Db, texto: string, extra: string) => {
@@ -114,9 +123,9 @@ let alChat = async (db: Db, texto: string, extra: string) => {
   await enviar(db, conversacionHoy(db).id, texto, { via: 'voz', extra })
 }
 export function _probarLlamadas(o: { alChat?: typeof alChat; pedirToken?: typeof pedirToken }) { if (o.alChat) alChat = o.alChat; if (o.pedirToken) pedirToken = o.pedirToken }
-async function avisarAlChat(db: Db, x: { minutos: number; piezaId: number; texto: string; agente: string }) {
+async function avisarAlChat(db: Db, x: { minutos: number; piezaId: number; texto: string; agente: string; marca?: string | null }) {
   const extra = `(Esto es la transcripción de una llamada en vivo con él que acaba de terminar, en tu voz; no pasó por este chat. Hacé ahora lo que quedó acordado (anotar tareas, recordatorios, gastos, ideas, mandar algo) con tus herramientas, y contestá en dos o tres líneas qué hiciste. Si no quedó nada para hacer, decilo en una línea.)\n\n${x.texto.slice(0, 30_000)}`
-  try { await alChat(db, `☎ Llamada de ${x.minutos} min [#${x.piezaId}]`, extra) } catch (e) { console.error('  llamada → chat:', e instanceof Error ? e.message : e) }
+  try { await alChat(db, `☎ Llamada de ${x.minutos} min [#${x.piezaId}]${x.marca ? ` ${x.marca}` : ''}`, extra) } catch (e) { console.error('  llamada → chat:', e instanceof Error ? e.message : e) }
 }
 
 // ─── la llamada en tiempo real (Gemini Live) ───
