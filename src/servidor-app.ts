@@ -2472,6 +2472,11 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
       // Idempotente (Mobile 1.0): el mismo mensaje reintentado con su id no se manda dos veces.
       if (b.id) { const r = d.reservarEnvio(db, disp.id, `mensaje:${b.id}`); if (!r.nuevo) return responder(200, { ok: true, repetido: true }); d.cerrarEnvio(db, disp.id, `mensaje:${b.id}`, { ok: true }) }
       if (disp.estado === 'rescate') { await (await import('./rescate.ts')).guardarDuranteRescate(db, disp, 'mensaje', 'mensaje.txt', Buffer.from(texto), {}); return responder(202, { ok: true, rescate: true }) }
+      // Compartir → Deprocast: primero al corpus (y a procesarse), después a la charla. Responde enseguida.
+      if (b.compartido === true) {
+        void import('./compartido-movil.ts').then((m) => m.recibirCompartido(db, texto, disp.nombre)).catch((e) => console.error('  compartido:', e instanceof Error ? e.message : e))
+        return responder(202, { ok: true })
+      }
       // Desde la app del teléfono: con el largo de ese canal (Fragua #350).
       void import('./largo-canal.ts').then((l) => enviar(db, conversacionHoy(db).id, texto, { canal: l.reglaDeLargo(db, 'movil', texto) || null })).catch((e) => console.error('  chat:', e instanceof Error ? e.message : e))
       return responder(202, { ok: true })

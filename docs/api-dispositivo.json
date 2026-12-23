@@ -1,5 +1,5 @@
 {
-  "version": 25,
+  "version": 26,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -38,8 +38,8 @@
     {
       "ruta": "mensaje",
       "metodo": "POST",
-      "para": "Escribirle a Mastropiero",
-      "pide": "{ texto, id?, en? }",
+      "para": "Escribirle a Mastropiero (con «compartido», lo que llegó por Compartir: links y textos quedan antes en el corpus)",
+      "pide": "{ texto, id?, en?, compartido?: true }",
       "da": "{ ok, repetido? }",
       "desde": "1.0"
     },

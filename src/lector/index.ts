@@ -34,7 +34,7 @@ export function normalizarUrl(u: string): string {
   try {
     const x = new URL(u.trim())
     x.hash = ''
-    for (const k of [...x.searchParams.keys()]) if (/^(utm_|fbclid|gclid|igshid|si$|ref$|ref_src)/i.test(k)) x.searchParams.delete(k)
+    for (const k of [...x.searchParams.keys()]) if (/^(utm_|fbclid|gclid|igshid|igsh$|si$|ref$|ref_src)/i.test(k)) x.searchParams.delete(k)
     x.hostname = x.hostname.replace(/^www\./, '')
     return x.toString().replace(/\/$/, '')
   } catch {

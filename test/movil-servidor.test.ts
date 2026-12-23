@@ -86,6 +86,11 @@ test('Mobile 1.0, por HTTP: la marca de Hoy cambia con un mensaje; un mensaje re
     const sueno = await post('sueno', { texto: 'Soñé que volaba sobre Valencia', despertar: '07:30' })
     assert.equal(sueno.status, 201)
     assert.equal((await post('sueno', { texto: '  ' })).status, 422)
+    // Compartir → Deprocast: lo compartido queda en el corpus, no solo en la charla.
+    assert.equal((await post('mensaje', { texto: 'Un texto compartido desde otra app', id: 'c-1', compartido: true })).status, 202)
+    let hallado: any[] = []
+    for (let i = 0; i < 30 && !hallado.length; i++) { await new Promise((ok) => setTimeout(ok, 150)); hallado = (await (await fetch(`${base}/api/dispositivo/buscar?q=${encodeURIComponent('compartido desde otra app')}`, { headers: h })).json()).piezas }
+    assert.ok(hallado.some((x) => /^Compartido · Un texto/.test(x.titulo)), JSON.stringify(hallado))
   } finally {
     srv.kill()
     await new Promise((ok) => setTimeout(ok, 300))

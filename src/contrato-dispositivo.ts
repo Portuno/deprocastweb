@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 25
+export const VERSION = 26
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -32,7 +32,7 @@ export const RUTAS: Ruta[] = [
   { ruta: 'hoy', metodo: 'GET', para: 'El paquete de Hoy: mensajes (los últimos 30, o los que pida hasta 300), lo que espera tu ok, actividad y uso', pide: '?mensajes=150 (opcional)', da: '{ dispositivo, estado, conversacion, hayMas, mensajes[{id, rol, texto, en}], paraValidar, servidorEn, marca, actividad, uso }', desde: '1.0' },
   { ruta: 'mensajes', metodo: 'GET', para: 'Los mensajes de la charla de hoy anteriores a uno (para cargarlos al subir)', pide: '?antes=<id>&n=60', da: '{ conversacion, hayMas, mensajes[{id, rol, texto, en}] }', desde: '2.22' },
   { ruta: 'cambio', metodo: 'GET', para: 'La marca barata de «algo cambió en Hoy»', da: '{ marca, servidorEn }', desde: '1.0' },
-  { ruta: 'mensaje', metodo: 'POST', para: 'Escribirle a Mastropiero', pide: '{ texto, id?, en? }', da: '{ ok, repetido? }', desde: '1.0' },
+  { ruta: 'mensaje', metodo: 'POST', para: 'Escribirle a Mastropiero (con «compartido», lo que llegó por Compartir: links y textos quedan antes en el corpus)', pide: '{ texto, id?, en?, compartido?: true }', da: '{ ok, repetido? }', desde: '1.0' },
   { ruta: 'voz', metodo: 'POST', para: 'Un tramo de voz (WAV/M4A crudo); se transcribe', pide: 'cuerpo: audio · ?modo=dictado|pasivo|conversacion&inicio&fin&caminando&id&lat&lon&nota=1&db&dbMax&piso&llamada (2.12: un audio de mantener apretado, se contesta como mensaje)', da: '{ texto, destino: chat|nota|conversacion|nada|ajeno|silencio, hablante?, esEl? } (422: sin voz)', desde: '1.0' },
   { ruta: 'turnos', metodo: 'GET', para: 'Lo último que se dijo, con su hablante', pide: '?desde=<ms>', da: '{ turnos[{id, hablante, texto, inicio, fin, modo}], hablantes }', desde: '1.0' },
   { ruta: 'hablantes/:id', metodo: 'POST', para: 'Ponerle nombre a una voz', pide: '{ entidadId? , yo? }', da: 'Hablante', desde: '1.0' },
