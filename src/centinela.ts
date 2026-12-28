@@ -95,7 +95,7 @@ export function silencios(db: Db, p: Proceso = {}): Problema[] {
 async function avisar(db: Db, texto: string, ahora: number): Promise<boolean> {
   if (await (await import('./whatsapp.ts')).decirPorWhatsapp(db, texto, ahora).catch(() => false)) return true
   const { conversacionHoy, mensajeDeMastropiero } = await import('./chat/index.ts')
-  return mensajeDeMastropiero(db, conversacionHoy(db).id, texto, {}, ahora)
+  return mensajeDeMastropiero(db, conversacionHoy(db).id, texto, { urgente: true }, ahora)
 }
 
 /** La ronda del minuto: lo urgente, avisado una vez (comparte la memoria de lo avisado con el vigía). */

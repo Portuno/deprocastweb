@@ -173,7 +173,7 @@ test('telegram: un 409 se registra una sola vez y espera cada vez más; un timeo
   respuesta = async () => { throw new Error('The operation was aborted due to timeout') }
   const espera = await vueltaTelegram(db)
   assert.ok(espera <= 10_000, 'un timeout reintenta pronto')
-  assert.doesNotMatch(estadoTelegram().ultimoError!, /Otra instancia/)
+  assert.doesNotMatch(String(estadoTelegram().ultimoError), /Otra instancia/)
 
   respuesta = async () => ({ ok: true, result: [] })
   assert.equal(await vueltaTelegram(db), 300)
@@ -225,8 +225,8 @@ test('una nota de voz larga con un video de fondo (Fragua #205): la pieza marca 
   _probarTelegram({ separarNota: async () => null })
 })
 
-test('#265: un timeout que la vuelta siguiente resuelve no es un error; tres seguidos, sí (y el polling nunca se corta)', async () => {
-  const { vueltaTelegram, esPasajero, TELEGRAM_FALLAS_ERROR } = await import('../src/telegram.ts')
+test('#265: un timeout que la vuelta siguiente resuelve no es un error; si sigue cinco minutos (Fragua #490), sí, y el polling nunca se corta', async () => {
+  const { vueltaTelegram, esPasajero, TELEGRAM_CORTE_MS } = await import('../src/telegram.ts')
   const db = abrir(':memory:')
   const errores: string[] = []
   const antes = console.error
@@ -239,9 +239,12 @@ test('#265: un timeout que la vuelta siguiente resuelve no es un error; tres seg
     assert.equal(await vueltaTelegram(db), 300, 'volvió a andar')
     assert.equal(errores.length, 0, 'uno suelto no se registra')
     respuesta = async () => { throw new Error('The operation was aborted due to timeout') }
-    for (let i = 0; i < TELEGRAM_FALLAS_ERROR; i++) assert.ok((await vueltaTelegram(db)) > 0, 'sigue reintentando')
+    const t0 = Date.now()
+    for (let i = 0; i < 4; i++) assert.ok((await vueltaTelegram(db, t0 + i * 60_000)) > 0, 'sigue reintentando')
+    assert.equal(errores.length, 0, 'tres minutos de red caída se arreglan solos')
+    for (let i = 0; i < 3; i++) assert.ok((await vueltaTelegram(db, t0 + TELEGRAM_CORTE_MS + i * 60_000 + 60_000)) > 0)
     assert.equal(errores.length, 1)
-    assert.match(errores[0], /3 veces seguidas/)
+    assert.match(errores[0], /veces seguidas/)
     assert.equal(esPasajero('fetch failed'), true)
     assert.equal(esPasajero('Unauthorized'), false)
   } finally {

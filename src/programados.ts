@@ -129,6 +129,7 @@ export async function correrProgramado(db: Db, id: number, ahora = Date.now()): 
   const p = leerProgramado(db, id)
   if (!p) throw new Error(`No existe el encargo programado ${id}`)
   const chat = await import('./chat/index.ts')
+  const S = await import('./silencio.ts')
   let cid = p.conversacionId && chat.leerConversacion(db, p.conversacionId) ? p.conversacionId : null
   if (!cid) {
     cid = chat.crearConversacion(db, 'mastropiero', 'chat', ahora).id
@@ -138,17 +139,20 @@ export async function correrProgramado(db: Db, id: number, ahora = Date.now()): 
   const desde = (db.prepare('SELECT COALESCE(MAX(id), 0) AS n FROM mensajes WHERE conversacion_id = ?').get(cid) as { n: number }).n
   const proximo = p.activo ? proximoDe(p.cuando, ahora) : null
   try {
-    await chat.enviar(db, cid, `${p.pedido}\n\n(Encargo programado «${p.titulo}», ${p.cuandoTexto}. Hoy: ${fechaLocal(ahora)}.)`, { via: 'encargo', extra: INSTRUCCION })
+    await chat.enviar(db, cid, `${p.pedido}\n\n(Encargo programado «${p.titulo}», ${p.cuandoTexto}. Hoy: ${fechaLocal(ahora)}.)`, { via: 'encargo', extra: [INSTRUCCION, S.calladosParaPrompt(db)].filter(Boolean).join('\n') })
     const r = db.prepare(`SELECT rol, texto FROM mensajes WHERE conversacion_id = ? AND id > ? AND rol IN ('asistente', 'error') AND texto IS NOT NULL ORDER BY id`).all(cid, desde) as { rol: string; texto: string }[]
     const error = r.find((x) => x.rol === 'error')?.texto ?? null
-    const informe = r.filter((x) => x.rol === 'asistente').map((x) => x.texto).join('\n\n').trim()
-    if (!informe) throw new Error(error ?? 'No devolvió informe')
+    const crudo = r.filter((x) => x.rol === 'asistente').map((x) => x.texto).join('\n\n').trim()
+    if (!crudo) throw new Error(error ?? 'No devolvió informe')
+    // Fragua #491: lo que dijo que no quiere oír no vuelve en el informe, ni en su Drive, ni en el de la próxima vez.
+    const informe = S.filtrarCallados(db, crudo) || '(Todo lo de hoy era de un tema que me pediste callar: no te mandé nada.)'
+    const nada = informe !== crudo && !S.filtrarCallados(db, crudo)
     db.prepare('UPDATE programados SET ultimo = ?, resultado = ?, error = NULL, proximo = ? WHERE id = ?').run(ahora, informe.slice(0, 20_000), proximo, id)
     // Al Archivo (Fragua #320): cada informe queda, no solo el último.
     await import('./archivo.ts').then((x) => x.registrarConProyecto(db, { clave: `programado:${id}:${ahora}`, tipo: 'informe', titulo: p.titulo, origen: 'programado', origenRef: `programado:${id}`, origenTexto: p.pedido, texto: informe, canal: 'Hoy', creadoEn: ahora })).catch(() => null)
     // A Hoy (y de ahí a Telegram o WhatsApp) y, si lo pidió, a su Drive.
-    chat.mensajeDeMastropiero(db, chat.conversacionHoy(db).id, `⏰ ${p.titulo}\n\n${informe}`)
-    if (p.drive) {
+    if (!nada) chat.mensajeDeMastropiero(db, chat.conversacionHoy(db).id, `⏰ ${p.titulo}\n\n${informe}`)
+    if (p.drive && !nada) {
       try { await (await import('./google/drive.ts')).guardarDocumento(db, `${fechaLocal(ahora)} · ${p.titulo}`, informe, 'Informes') } catch (e) { console.error('  programados → drive:', e instanceof Error ? e.message : e) }
     }
   } catch (e) {

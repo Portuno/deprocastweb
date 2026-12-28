@@ -509,10 +509,10 @@ export async function nanTranscribir(db: Db, audio: Buffer, nombre: string, idio
 
 /** Whisper con el tiempo de cada palabra (para saber quién habló cuándo). Sin palabras si el servicio no las da. 429 y 5xx esperan y reintentan (hasta 3 veces). */
 export type SegmentoWhisper = { inicio: number; fin: number; texto: string; confianza: number | null; sinVoz: number | null }
-export async function nanTranscribirDetallado(db: Db, audio: Buffer, nombre: string, o: { palabras?: boolean; idioma?: string; segmentos?: boolean } = {}): Promise<{ texto: string; palabras: { start: number; end: number; word: string }[]; segmentos?: SegmentoWhisper[] }> {
+export async function nanTranscribirDetallado(db: Db, audio: Buffer, nombre: string, o: { palabras?: boolean; idioma?: string; segmentos?: boolean; plazo?: number; esperas?: number[] } = {}): Promise<{ texto: string; palabras: { start: number; end: number; word: string }[]; segmentos?: SegmentoWhisper[] }> {
   puerta(db, 'directo') // transcribir es del Directo y la voz (el panel de gasto la puede pausar)
   const tipo = /\.(mp3)$/i.test(nombre) ? 'audio/mpeg' : /\.(wav)$/i.test(nombre) ? 'audio/wav' : /\.(ogg|opus)$/i.test(nombre) ? 'audio/ogg' : /\.webm$/i.test(nombre) ? 'audio/webm' : 'audio/mp4'
-  const ESPERAS = [2000, 5000, 10_000]
+  const ESPERAS = o.esperas ?? [2000, 5000, 10_000]
   for (let intento = 0; intento <= ESPERAS.length; intento++) {
     await turno()
     const form = new FormData()
@@ -531,10 +531,10 @@ export async function nanTranscribirDetallado(db: Db, audio: Buffer, nombre: str
     chequearTopeDuro()
     await tomarLugar()
     try {
-      res = await fetch(`${base()}/audio/transcriptions`, { method: 'POST', headers: { authorization: `Bearer ${key()}` }, body: form, signal: AbortSignal.timeout(300_000) })
+      res = await fetch(`${base()}/audio/transcriptions`, { method: 'POST', headers: { authorization: `Bearer ${key()}` }, body: form, signal: AbortSignal.timeout(o.plazo ?? 300_000) })
       cuerpo = await res.text()
     } catch (e) {
-      if (intento === ESPERAS.length) throw new Error(`Sin conexión con Whisper: ${e instanceof Error ? e.message : e}`)
+      if (intento === ESPERAS.length) throw Object.assign(new Error(`Sin conexión con Whisper: ${e instanceof Error ? e.message : e}`), { codigo: 502 })
       await dormir(ESPERAS[intento])
       continue
     } finally {
@@ -554,7 +554,7 @@ export async function nanTranscribirDetallado(db: Db, audio: Buffer, nombre: str
       } catch { /* algunas respuestas vienen en texto plano */ }
       return { texto: String(texto).trim(), palabras, segmentos }
     }
-    if ((res.status !== 429 && res.status < 500) || intento === ESPERAS.length) throw new Error(`Whisper ${res.status}: ${cuerpo.slice(0, 160)}`)
+    if ((res.status !== 429 && res.status < 500) || intento === ESPERAS.length) throw Object.assign(new Error(`Whisper ${res.status}: ${cuerpo.slice(0, 160)}`), res.status === 429 || res.status >= 500 ? { codigo: 502 } : {})
     const dice = Number(res.headers.get('retry-after'))
     await dormir(Number.isFinite(dice) && dice > 0 ? Math.min(60_000, dice * 1000) : ESPERAS[intento])
   }

@@ -16,6 +16,7 @@
  * Hoy y las reglas de una llamada. Al cortar, el teléfono manda lo transcripto (los dos lados) y lo gastado: queda la
  * pieza, el gasto en el registro y un aviso al chat de Hoy, para que Mastropiero haga lo que se acordó.
  */
+import { REGLA_GRABACION_LLAMADA, sinLoPausado } from './grabacion.ts'
 import type { Db } from './db.ts'
 
 export const RETOMAR_MS = 10 * 60_000
@@ -97,7 +98,7 @@ export async function terminarLlamada(db: Db, id: number, ahora = Date.now(), o:
   const r = db.prepare('SELECT * FROM llamadas_vivo WHERE id = ?').get(id) as any
   if (!r) throw new Error(`No hay llamada ${id}`)
   const fin = r.fin ?? ahora
-  const nuevos = limpiarTurnos(o.turnos)
+  const nuevos = sinLoPausado(db, limpiarTurnos(o.turnos)) // Fragua #495
   let todos: Turno[] = []
   try { todos = JSON.parse(r.turnos ?? '[]') } catch { todos = [] }
   if (nuevos.length) todos = [...todos, ...nuevos]
@@ -176,7 +177,8 @@ const REGLAS_LLAMADA = `ESTO ES UNA LLAMADA DE VOZ EN VIVO. Te escucha, no te le
 - Si te interrumpe, dejá lo que estabas diciendo y escuchalo. Si dice «silencio», callate y esperá a que siga.
 - Sus pausas cortas son para respirar: no lo apures ni completes sus frases.
 - En la llamada no tenés herramientas. Lo que haya que hacer (anotar, agendar, mandar), decí que queda anotado: al cortar, la transcripción vuelve al chat y ahí lo hacés.
-- Sé concreto y cálido; si no sabés algo, decilo.`
+- Sé concreto y cálido; si no sabés algo, decilo.
+${REGLA_GRABACION_LLAMADA}`
 
 /** Las instrucciones de la llamada: las del chat de Mastropiero, lo último de Hoy, las reglas de una llamada y la actitud de su timbre. */
 export async function instruccionesVivo(db: Db): Promise<string> {

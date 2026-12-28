@@ -81,19 +81,38 @@ let imagenNaN = async (prompt: string, o: { modelo: string; tamano: string }): P
 let vozNaN = async (texto: string, voz: string): Promise<Buffer> => {
   const g = await import('./gasto.ts')
   if (g.baseDeGasto()) g.puerta(g.baseDeGasto()!, 'taller')
-  const t0 = Date.now()
-  const r = await fetch(`${base()}/audio/speech`, { method: 'POST', headers: cabeceras(), body: JSON.stringify({ model: 'kokoro', input: texto.slice(0, 4000), voice: voz, response_format: 'mp3' }), signal: AbortSignal.timeout(120_000) })
-  g.anotarLlamada(g.baseDeGasto(), { motor: 'nan', modelo: 'kokoro', agenteId: 'taller', ms: Date.now() - t0, status: r.status })
-  if (!r.ok) throw new Error(`Voz ${r.status}: ${(await r.text()).slice(0, 160)}`)
-  return Buffer.from(await r.arrayBuffer())
+  // Fragua #490: una frase de la charla que no volvió en 8 s no vuelve; un guion largo sí tarda. Un corte, un 429 o un 5xx
+  // se reintentan (tres veces en total, esperando cada vez más).
+  const plazo = texto.length <= 700 ? 8_000 : 120_000
+  let ultimo = 'sin respuesta'
+  for (let intento = 0; intento < 3; intento++) {
+    if (intento) await esperarVoz(500 * 2 ** (intento - 1))
+    const t0 = Date.now()
+    let r: Response, datos: Buffer
+    try {
+      r = await fetch(`${base()}/audio/speech`, { method: 'POST', headers: cabeceras(), body: JSON.stringify({ model: 'kokoro', input: texto.slice(0, 4000), voice: voz, response_format: 'mp3' }), signal: AbortSignal.timeout(plazo) })
+      datos = Buffer.from(await r.arrayBuffer())
+    } catch (e) {
+      ultimo = /timeout|aborted/i.test(e instanceof Error ? e.message : '') ? `no contestó en ${plazo / 1000} s` : 'sin conexión'
+      g.anotarLlamada(g.baseDeGasto(), { motor: 'nan', modelo: 'kokoro', agenteId: 'taller', ms: Date.now() - t0, status: 0 })
+      continue
+    }
+    g.anotarLlamada(g.baseDeGasto(), { motor: 'nan', modelo: 'kokoro', agenteId: 'taller', ms: Date.now() - t0, status: r.status })
+    if (r.ok) return datos
+    ultimo = `${r.status}: ${datos.toString('utf8').slice(0, 160)}`
+    if (r.status !== 429 && r.status < 500) throw new Error(`Voz ${ultimo}`)
+  }
+  throw Object.assign(new Error(`La voz no está disponible ahora (${ultimo}). Probá en un rato.`), { codigo: 502 })
 }
+let esperarVoz = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms))
 /** La voz de kokoro, para quien la necesite fuera del Taller (las respuestas por Telegram). */
 export const sintetizar = (texto: string, voz = VOZ_DEFECTO_PUBLICA) => vozNaN(texto, voz)
 const VOZ_DEFECTO_PUBLICA = 'em_alex'
 
-export function _probarTaller(o: { imagen?: typeof imagenNaN; voz?: typeof vozNaN }) {
+export function _probarTaller(o: { esperar?: typeof esperarVoz; imagen?: typeof imagenNaN; voz?: typeof vozNaN }) {
   if (o.imagen) imagenNaN = o.imagen
   if (o.voz) vozNaN = o.voz
+  if (o.esperar) esperarVoz = o.esperar
 }
 
 /** Voces de kokoro en castellano. */

@@ -16,6 +16,7 @@ import { alertasSalud } from './salud.ts'
 import { alertasReservas } from './reservas.ts'
 import { alertasMercados } from './mercados.ts'
 import { alertaCallada } from './avisos.ts'
+import { hablaPoco } from './silencio.ts'
 import { alertasExtracciones } from './extracciones.ts'
 
 /** marcas: claves que se anotan junto con esta (los ítems de un bloque, para contar cuántas veces se avisó cada uno). */
@@ -160,30 +161,35 @@ export async function reflexionar(db: Db, ahora = Date.now()): Promise<string | 
  * en una reunión. Devuelve lo que hay que dejar en Hoy.
  */
 export async function pensar(db: Db, ahora = Date.now(), o: { conModelo?: boolean } = {}): Promise<string[]> {
+  return (await pensarCon(db, ahora, o)).map((x) => x.texto)
+}
+/** Lo mismo, diciendo qué es una novedad (nadie la pidió). Una reserva suya sin confirmar o de mañana no lo es. */
+export async function pensarCon(db: Db, ahora = Date.now(), o: { conModelo?: boolean } = {}): Promise<{ texto: string; novedad: boolean }[]> {
   const d = new Date(ahora)
   const min = d.getHours() * 60 + d.getMinutes()
   const [hi, mi] = (ajuste(db, 'jornada_inicio') ?? '09:00').split(':').map(Number)
   const [hf, mf] = (ajuste(db, 'jornada_fin') ?? '23:00').split(':').map(Number)
   if (min < hi * 60 + mi || min > hf * 60 + mf) return []
   if (await enReunion(ahora)) return []
-  const dichos: string[] = []
+  const dichos: { texto: string; novedad: boolean }[] = []
   const alta = db.prepare('INSERT OR IGNORE INTO alertas (clave, texto, en) VALUES (?, ?, ?)')
   // Nunca en medio de una charla: los avisos esperan a que haga una pausa.
   if (!charlando(db, ahora)) {
     for (const a of alertasPendientes(db, ahora)) {
       alta.run(a.clave, a.texto, ahora)
       for (const k of a.marcas ?? []) alta.run(k, '', ahora)
-      dichos.push(a.texto)
+      dichos.push({ texto: a.texto, novedad: !a.clave.startsWith('reserva:') })
     }
   }
   const cada = Number(ajuste(db, 'pensar_cada_horas') ?? 3)
   const ultima = Number(ajuste(db, 'pensar_ultima') ?? 0)
   // La reflexión tampoco interrumpe una charla ni un pedido sin contestar.
-  if (o.conModelo !== false && cada > 0 && ahora - ultima >= cada * 3_600_000 && !charlando(db, ahora)) {
+  // Con «habla poco» (Fragua #501) no reflexiona sola: gastaba tokens para algo que no se le va a decir.
+  if (o.conModelo !== false && !hablaPoco(db) && cada > 0 && ahora - ultima >= cada * 3_600_000 && !charlando(db, ahora)) {
     fijarAjuste(db, 'pensar_ultima', String(ahora))
     try {
       const r = await reflexionar(db, ahora)
-      if (r) dichos.push(r)
+      if (r) dichos.push({ texto: r, novedad: true })
     } catch (e) {
       console.error('  pensar:', e instanceof Error ? e.message : e)
     }

@@ -19,7 +19,7 @@ import {
   proponerPrimarias, rehacerRun, reporteSemana, runActual, semanaDe, semanaVecina, seguimientos, prepararRun, diasDeSemana, asegurarPrincipal, pasoDeRun,
 } from './misiones.ts'
 import { catalogo } from './menciones.ts'
-import { pensar } from './alertas.ts'
+import { pensarCon } from './alertas.ts'
 import { autorizado, cookieDeEntrada, detrasDeProxy, enUsuario, enVercel, expuesto, host, leerFormulario, PAGINA_ENTRAR, validarAcceso } from './acceso.ts'
 import { crearPuerta } from './cuentas-usuarios/index.ts'
 import { hayHub } from './cuentas-usuarios/procesos.ts'
@@ -1690,6 +1690,21 @@ const rutas: [string, RegExp, Ruta][] = [
     if (mensaje) (await import('./fallos.ts')).registrarFallo(db, { origen: 'pantalla', mensaje, donde: b.donde ? String(b.donde).slice(0, 160) : null })
     return { anotado: !!mensaje }
   }],
+  // Lo que se graba (Fragua #495): pausar, ver qué quedó y borrar un tramo o una charla entera.
+  ['GET', /^\/api\/grabaciones$/, async (_b, _p, q) => { const g = await import('./grabacion.ts'); return { ...g.estadoPausa(db), grabaciones: await g.listarGrabaciones(db, Number(q.get('dias')) || 7) } }],
+  ['GET', /^\/api\/grabaciones\/ver$/, async (_b, _p, q) => (await import('./grabacion.ts')).verGrabacion(db, String(q.get('clave') ?? ''))],
+  ['POST', /^\/api\/grabaciones\/pausa$/, async (b) => { const g = await import('./grabacion.ts'); return b.pausar === false ? g.reanudarGrabacion(db) : g.pausarGrabacion(db, Number(b.minutos) || null) }],
+  ['POST', /^\/api\/grabaciones\/borrar$/, async (b) => (await import('./grabacion.ts')).borrarGrabacion(db, String(b.clave ?? ''), { desde: b.desde == null ? null : Number(b.desde), hasta: b.hasta == null ? null : Number(b.hasta) })],
+  // Que hable poco (Fragua #501) y los temas con los que dijo basta (Fragua #491).
+  ['GET', /^\/api\/silencio$/, async () => (await import('./silencio.ts')).estadoSilencio(db)],
+  ['POST', /^\/api\/silencio$/, async (b) => {
+    const s = await import('./silencio.ts')
+    if (typeof b.hablaPoco === 'boolean') s.fijarHablaPoco(db, b.hablaPoco)
+    if (typeof b.callar === 'string') s.callarTema(db, b.callar)
+    if (b.devolver != null) s.devolverTema(db, Number(b.devolver))
+    if (typeof b.aviso === 'string') (await import('./avisos.ts')).fijarAviso(db, b.aviso, b.apagado !== false)
+    return s.estadoSilencio(db)
+  }],
   ['POST', /^\/api\/vigia\/avisos$/, async (b) => { fijarAjuste(db, 'vigia_whatsapp', b.prender === false ? '0' : '1'); return { avisos: b.prender !== false } }],
   // La entrega de una obra del Taller (a su Drive y a su WhatsApp), de nuevo o por primera vez.
   ['POST', /^\/api\/taller\/(\d+)\/entregar$/, async (b, [n]) => (await import('./taller.ts')).entregarArtefacto(db, id(n), { drive: b.drive !== false, whatsapp: b.whatsapp !== false })],
@@ -2094,7 +2109,7 @@ async function vozDeDispositivo(req: http.IncomingMessage, url: URL, disp: impor
   const modo = pedido === 'pasivo' || pedido === 'conversacion' ? pedido : 'dictado'
   const n = (k: string) => (url.searchParams.get(k) != null ? Number(url.searchParams.get(k)) : undefined)
   const audio = await leerCrudo(req, 25 * 1024 * 1024)
-  if (disp.estado === 'rescate') {
+  if (disp.estado === 'rescate' && !(modo !== 'dictado' && (await import('./grabacion.ts')).enPausa(db, n('inicio')))) {
     await (await import('./rescate.ts')).guardarDuranteRescate(db, disp, 'audio', url.searchParams.get('nombre') || 'voz.wav', audio, { modo, inicio: n('inicio'), fin: n('fin'), caminando: url.searchParams.get('caminando') === '1' })
     return { codigo: 202, cuerpo: { texto: '', destino: 'rescate' } }
   }
@@ -2111,14 +2126,15 @@ async function vozDeDispositivo(req: http.IncomingMessage, url: URL, disp: impor
  * que se adjuntó en la charla).
  */
 async function servirAdjunto(req: http.IncomingMessage, res: http.ServerResponse, url: URL, nombre: string) {
-  const archivo = path.join(dirAdjuntos(), path.basename(nombre))
+  let archivo = path.join(dirAdjuntos(), path.basename(nombre))
   if (!fs.existsSync(archivo)) {
-    // Lo que él mandó vive en su Drive (la copia de acá se borra al subir): se trae de ahí cuando alguien lo mira.
-    const datos = await (await import('./google/drive.ts')).medioDeAdjunto(db, archivo).catch(() => null)
-    if (!datos) return void res.writeHead(404).end('No encontrado')
-    const extD = path.extname(archivo).toLowerCase()
-    const tipoD = TIPOS_MIME[extD] ?? 'application/octet-stream'
-    return void res.writeHead(200, { 'content-type': tipoD, 'content-length': String(datos.length), 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'content-disposition': /^(image|audio|video)\//.test(tipoD) ? 'inline' : 'attachment' }).end(datos)
+    // La miniatura de una foto que ya se fue a Drive quedó acá: sin ir a buscarla (Fragua #505).
+    const chica = `${archivo}.w${Number(url.searchParams.get('ancho'))}.jpg`
+    if (fs.existsSync(chica)) return void servirArchivo(req, res, chica, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox' })
+    // Lo que él mandó vive en su Drive (la copia de acá se borra al subir): se trae una vez y se sirve del disco.
+    const paso = await (await import('./google/drive.ts')).adjuntoDePaso(db, archivo).catch(() => null)
+    if (!paso) return void res.writeHead(404).end('No encontrado')
+    archivo = paso
   }
   const ext = path.extname(archivo).toLowerCase()
   // Imágenes y PDF se ven en el navegador (aislados); lo demás se baja. Nunca corre nada en la página.
@@ -3144,7 +3160,8 @@ const servidor = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ trabajo: x.clave, enMarcha: true }))
     } catch (e) {
       if (esErrorDeCodigo(e)) registrarError(db, 'ruta', `${req.method} ${url.pathname.replace(/\/\d+(?=\/|$)/g, '/:id')}: ${e instanceof Error ? e.message : String(e)}`)
-      if (!res.headersSent) res.writeHead(400)
+      // 502: falló un servicio de afuera (la voz, Whisper) aun reintentando (Fragua #490). Lo demás, como siempre.
+      if (!res.headersSent) res.writeHead((e as { codigo?: unknown })?.codigo === 502 ? 502 : 400)
       res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }))
     }
     return
@@ -3250,7 +3267,7 @@ deFondo(() => {
     const fin = marcar('directo')
     try {
       const s = await latidoDirecto(db)
-      if (s?.informe) mensajeDeMastropiero(db, conversacionHoy(db).id, `El Directo se cortó (no me llegó nada en 10 minutos: se cerró la pestaña o se apagó el servidor), así que lo cerré yo. ${s.informe}`)
+      if (s?.informe) mensajeDeMastropiero(db, conversacionHoy(db).id, `El Directo se cortó (no me llegó nada en 10 minutos: se cerró la pestaña o se apagó el servidor), así que lo cerré yo. ${s.informe}`, { novedad: 'El Directo' })
       else void tramoDirecto(db).catch((e) => console.error('  directo:', e instanceof Error ? e.message : e))
       // El bloque guiado que él arrancó: se cierra a su hora y avisa una vez si se fue del tema.
       const dicho = (await import('./bloques.ts')).vigilarBloque(db)
@@ -3266,7 +3283,7 @@ async function latidoPensar() {
   pensando = true
   const finMarca = marcar('pensar')
   try {
-    for (const t of await pensar(db)) mensajeDeMastropiero(db, conversacionHoy(db).id, t)
+    for (const t of await pensarCon(db)) mensajeDeMastropiero(db, conversacionHoy(db).id, t.texto, t.novedad ? { novedad: 'Mastropiero' } : {})
   } catch (e) {
     console.error('  pensar:', e instanceof Error ? e.message : e)
   } finally {
@@ -3312,8 +3329,8 @@ deFondo(() => {
       observando = true
       const fin = marcar('observatorio')
       try {
-        for (const t of await (await import('./observatorio.ts')).latidoObservatorio(db)) mensajeDeMastropiero(db, conversacionHoy(db).id, t)
-        for (const t of await (await import('./campanas.ts')).latidoCampanas(db)) mensajeDeMastropiero(db, conversacionHoy(db).id, t)
+        for (const t of await (await import('./observatorio.ts')).latidoObservatorio(db)) mensajeDeMastropiero(db, conversacionHoy(db).id, t, { novedad: 'El observatorio' })
+        for (const t of await (await import('./campanas.ts')).latidoCampanas(db)) mensajeDeMastropiero(db, conversacionHoy(db).id, t, { novedad: 'Las campañas' })
       } catch (e) { console.error('  observatorio:', e instanceof Error ? e.message : e) } finally { observando = false; fin() }
     }, 10 * 60_000).unref()
   }
@@ -3436,7 +3453,7 @@ deFondo(() => alDecirSolo((texto, botones) => void import('./whatsapp.ts').then(
 // La Fragua en la nube (plan v38, fase 2): lo aprobado que no llegó a correr en 15 minutos, se revierte solo.
 // La Fragua sola (Fragua #211, #212, #215): los commits que nombran propuestas las cierran; el token se mira (avisa
 // antes de que venza y forja lo que quedó en cola cuando vuelve); los bloqueos de la última hora arman su propuesta.
-const avisarFragua = (t: string) => mensajeDeMastropiero(db, conversacionHoy(db).id, t, { canales: true })
+const avisarFragua = (t: string) => mensajeDeMastropiero(db, conversacionHoy(db).id, t, { canales: true, novedad: 'La Fragua' })
 deFondo(() => {
   const commits = () => { const fin = marcar('fragua-commits'); void import('./fragua-commits.ts').then((c) => c.revisarCommits(db)).catch((e) => console.error('  fragua commits:', e instanceof Error ? e.message : e)).finally(fin) }
   setTimeout(commits, 90_000).unref()

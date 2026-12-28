@@ -69,6 +69,27 @@ export function pieDePendientes(texto: string): string[] {
   return []
 }
 
+/** Si pide un estado, una lista o un resumen, lo que queda pendiente es la respuesta. */
+const PIDE_ESTADO = /c[oó]mo (va|viene|est[aá]|anda|quedamos)|estado|lista|resum|repas|plan|agenda|semana|falta/i
+/**
+ * La respuesta sin el cierre de pendientes en lista que nadie pidió (Fragua #501: el prompt ya lo decía y volvía igual).
+ * Solo cuando es una lista (dos ítems o más) y arriba hay una respuesta: «queda pendiente la firma» en prosa es contenido.
+ */
+export function quitarPie(respuesta: string, pregunta: string): string {
+  if (PIDE_PENDIENTES.test(pregunta) || PIDE_ESTADO.test(pregunta) || pieDePendientes(respuesta).length < 2) return respuesta
+  const ps = respuesta.trim().split(/\n\s*\n/)
+  const item = (l: string) => /^([-*•·]|\d+[.)])\s+/.test(l.trim())
+  for (let i = Math.max(1, ps.length - 2); i < ps.length; i++) {
+    const lineas = ps[i].split('\n').filter((l) => l.trim())
+    if (!ENCABEZADO_PIE.test(normal(lineas[0]?.replace(/^[#>*_\-\s]+/, '') ?? ''))) continue
+    const sigue = !lineas.slice(1).some(item) && !!ps[i + 1]?.split('\n').filter((l) => l.trim()).every(item)
+    if (!lineas.slice(1).some(item) && !sigue && !lineas[0].includes(':')) continue
+    const queda = [...ps.slice(0, i), ...ps.slice(i + (sigue ? 2 : 1))].join('\n\n').trim()
+    if (queda.length >= 20) return queda
+  }
+  return respuesta
+}
+
 const PALABRAS_VACIAS = new Set(['sobre', 'desde', 'hasta', 'entre', 'para', 'porque', 'todavia', 'sigue', 'queda', 'quedan', 'tenes', 'tiene', 'hacer', 'decidir', 'mandar', 'contestar', 'revisar'])
 const palabrasDe = (s: string) => normal(s).split(' ').filter((w) => w.length >= 4 && !PALABRAS_VACIAS.has(w))
 

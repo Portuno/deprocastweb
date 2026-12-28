@@ -548,7 +548,7 @@ async function guardarSuenoTelegram(db: Db, x: { texto?: string; audio?: Buffer;
 /** Los domingos (desde las 11): los tres bucles abiertos más viejos, cada uno con sus tres finales. Una vez por semana. */
 async function avisoBucles(db: Db, ahora = Date.now()) {
   const d = new Date(ahora)
-  if (d.getDay() !== 0 || d.getHours() < 11 || ajuste(db, 'telegram_bucles') === '0') return
+  if (d.getDay() !== 0 || d.getHours() < 11 || ajuste(db, 'telegram_bucles') === '0' || (await import('./silencio.ts')).hablaPoco(db)) return
   const semana = semanaDe(ahora)
   if (ajuste(db, 'bucles_aviso') === semana) return
   fijarAjuste(db, 'bucles_aviso', semana)
@@ -1048,6 +1048,84 @@ async function boton(db: Db, q: any) {
 
 // ─── archivos ───────────────────────────────────────────────────────────
 
+// ─── fotos: una o varias juntas ─────────────────────────────────────────
+
+/** Los archivos de un mensaje con fotos, en el orden en que las mandó. */
+const fotosDe = (msg: any): string[] => (msg.album?.length ? msg.album : [msg.photo.at(-1).file_id])
+/** De a tres a la vez, devolviendo en orden. */
+async function deATres<T, R>(xs: T[], f: (x: T, i: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(xs.length)
+  let i = 0
+  await Promise.all(Array.from({ length: Math.min(3, xs.length) }, async () => { while (i < xs.length) { const n = i++; out[n] = await f(xs[n], n) } }))
+  return out
+}
+
+/**
+ * Las fotos que mandó (una comida, un ticket, la balanza, capturas): lo que es un registro se registra, una página a mano
+ * va al cuaderno, y lo demás se lee entero, queda en el corpus y se charla. Varias juntas (Fragua #488) se leen en orden y
+ * se contestan una sola vez.
+ */
+async function recibirFotos(db: Db, ids: string[], texto: string | undefined, grupo: string | null) {
+  const varias = ids.length > 1
+  const { alDrive, guardaMedios } = await import('./google/drive.ts')
+  type Foto = { n: number; datos: Buffer; nombre: string; url: string | null; img: { datos: Buffer; mime: string }; c: Awaited<ReturnType<typeof clasificar>> | null }
+  const vistas = await deATres(ids, async (id, i): Promise<Foto | string> => {
+    try {
+      const { datos, nombre } = await bajarDe(id)
+      let foto: ReturnType<typeof guardarFoto> | null = null
+      try { foto = guardarFoto(nombre, datos) } catch { /* sin ffmpeg ni nada raro: se sigue con la original */ }
+      const img = foto ? { datos: foto.datos, mime: foto.mime } : { datos, mime: 'image/jpeg' }
+      // Lo que escribió va con la primera (si no, un gasto dicho una vez se anotaba con cada foto).
+      const c = await clasificar(db, { imagen: img, texto: i ? undefined : texto }).catch(() => null)
+      return { n: i + 1, datos, nombre, url: foto?.url ?? null, img, c }
+    } catch (e) {
+      if (!varias) throw e
+      return (e as Error).message
+    }
+  })
+  const partes: { n: number; texto: string }[] = []
+  const leer: Foto[] = []
+  for (const [i, f] of vistas.entries()) {
+    if (typeof f === 'string') { partes.push({ n: i + 1, texto: `Foto ${i + 1}: no la pude bajar (${f}).` }); continue }
+    // Una página escrita a mano (sin decir nada): es una hoja de cuaderno, va a Tandas aunque no diga «hoja».
+    if (f.c?.tipo === 'manuscrito' && f.c.confianza >= 0.6) { await hojaDeCuaderno(db, f.datos, f.nombre, grupo); continue }
+    if (await registrarYContar(db, f.c, { foto: f.url, texto: i ? '' : texto ?? '' })) {
+      try { alDrive(db, { datos: f.datos, nombre: f.nombre, tipo: 'imagen', origen: nombreCanal(), descripcion: [texto, f.c?.descripcion].filter(Boolean).join('\n\n'), adjunto: f.url ? path.basename(f.url) : null }) } catch { /* la cola de Drive avisa sola */ }
+      continue
+    }
+    leer.push(f)
+  }
+  // Se leen enteras (no una descripción de cinco oraciones) y cada lectura queda como pieza suya (Fragua #270 y #272).
+  const lecturas = await deATres(leer, async (f): Promise<LecturaImagen | string> => { try { return comoLectura(await ver(db, f.img.datos, f.img.mime)) } catch (e) { return (e as Error).message } })
+  const falladas: string[] = []
+  for (const [i, f] of leer.entries()) {
+    const l = lecturas[i]
+    const lectura = typeof l === 'string' ? null : l
+    if (typeof l === 'string') falladas.push(varias ? `la ${f.n} (${l})` : l)
+    let pieza: number | null = null
+    if (lectura) {
+      try { pieza = guardarLectura(db, lectura, { datos: f.img.datos, url: f.url, canal: nombreCanal(), nota: texto ?? null }) } catch (e) { await decir(`⚠ Leí la foto${varias ? ` ${f.n}` : ''} pero no pude guardarla en tu corpus: ${(e as Error).message}`) }
+    }
+    const leida = lectura ? lecturaComoTexto(lectura) : f.c?.descripcion ?? ''
+    try { alDrive(db, { datos: f.datos, nombre: f.nombre, tipo: 'imagen', origen: nombreCanal(), descripcion: [texto, lectura?.titulo, lectura?.descripcion].filter(Boolean).join('\n\n'), adjunto: f.url ? path.basename(f.url) : null }) } catch { /* la cola de Drive avisa sola */ }
+    const tope = varias ? Math.max(1500, Math.floor(24_000 / leer.length)) : 12_000
+    const corte = leida.length > tope && varias ? ` […sigue en la pieza${pieza ? ` #${pieza}` : ''}]` : ''
+    partes.push({ n: f.n, texto: varias
+      ? `Foto ${f.n}${pieza ? ` [#${pieza}]` : ''}. Lo que dice:\n${leida.slice(0, tope) || '(no se pudo leer)'}${corte}`
+      : `(Te mandé una foto por ${nombreCanal()}${pieza ? `, ya leída entera y guardada en su corpus [#${pieza}]` : ''}. Lo que dice:\n${leida.slice(0, tope) || '(no se pudo leer)'})` })
+  }
+  if (falladas.length) await decir(varias ? `⚠ No pude leer entera ${falladas.join(' ni ')}. Te respondo con lo que se ve; mandala de nuevo en un rato y queda en tu corpus.` : `⚠ No pude leer la foto entera (${falladas[0]}). Te respondo con lo que se ve, pero no quedó leída en tu corpus: mandala de nuevo en un rato.`)
+  if (!partes.length) return
+  // Si Drive no está conectado, la imagen queda solo en el servidor: se dice una vez por día, no con cada foto.
+  if (leer.length && !guardaMedios(db) && ajuste(db, 'aviso_drive_medios') !== fechaLocal(Date.now())) {
+    fijarAjuste(db, 'aviso_drive_medios', fechaLocal(Date.now()))
+    await decir('ℹ️ Drive no está conectado (o no tiene permiso para guardar): la lectura queda en tu corpus, pero la imagen original no va a tu Drive. Se conecta en Perfil → Google.')
+  }
+  partes.sort((a, b) => a.n - b.n)
+  const dicho = varias ? `(Te mandé ${ids.length} fotos juntas por ${nombreCanal()}, en este orden, ya leídas y guardadas en su corpus. Son una sola cosa: una sola respuesta sobre todas.\n\n${partes.map((p) => p.texto).join('\n\n')})` : partes[0].texto
+  return conversar(db, `${dicho}${texto ? `\n${texto}` : ''}`)
+}
+
 // ─── hojas de cuaderno ──────────────────────────────────────────────────
 
 /** «hoja», «cuaderno», «huion», «apuntes» en el texto de una foto: va al cuaderno (Tandas), no al clasificador. */
@@ -1196,8 +1274,11 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
   if (msg.photo?.length || imagenSuelta) {
     const enTanda = (msg.media_group_id && msg.media_group_id === hojas.grupo) || (Date.now() < hojas.hasta && !(texto ?? '').trim())
     if (enTanda || (texto && MARCA_CUADERNO.test(texto))) {
-      const { datos, nombre } = await bajarDe((imagenSuelta ?? msg.photo.at(-1)).file_id)
-      return hojaDeCuaderno(db, datos, imagenSuelta?.file_name ?? nombre, msg.media_group_id ?? null)
+      for (const id of imagenSuelta ? [imagenSuelta.file_id] : fotosDe(msg)) {
+        const { datos, nombre } = await bajarDe(id)
+        await hojaDeCuaderno(db, datos, imagenSuelta?.file_name ?? nombre, msg.media_group_id ?? null)
+      }
+      return
     }
   }
   if (texto?.startsWith('/')) {
@@ -1282,33 +1363,7 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
     const anotado = guardada && (!voces || voces.suyo) ? N.textoAnotado(await N.anotarDeNota(db, voces?.suyo || t, { pieza: guardada })) : ''
     return conversar(db, guardada ? `(Nota de voz por ${nombreCanal()}, ya guardada en su corpus [#${guardada}].${otras} ${anotado || 'No traía side quests, gastos ni ideas para anotar.'}${esperando}) ${dicho}` : esperando ? `(${esperando.trim()}) ${dicho}` : dicho, { porVoz: true })
   }
-  if (msg.photo?.length) {
-    // Una foto (una comida, un ticket, la balanza…): se registra sola si es un registro; si no, se charla.
-    const { datos, nombre } = await bajarDe(msg.photo.at(-1).file_id)
-    let foto: ReturnType<typeof guardarFoto> | null = null
-    try { foto = guardarFoto(nombre, datos) } catch { /* sin ffmpeg ni nada raro: se sigue con la original */ }
-    const c = await clasificar(db, { imagen: foto ? { datos: foto.datos, mime: foto.mime } : { datos, mime: 'image/jpeg' }, texto }).catch(() => null)
-    // Una página escrita a mano (sin decir nada): es una hoja de cuaderno, va a Tandas aunque no diga «hoja».
-    if (c?.tipo === 'manuscrito' && c.confianza >= 0.6) return hojaDeCuaderno(db, datos, nombre, msg.media_group_id ?? null)
-    if (await registrarYContar(db, c, { foto: foto?.url ?? null, texto: texto ?? '' })) { void import('./google/drive.ts').then((d) => d.alDrive(db, { datos, nombre, tipo: 'imagen', origen: nombreCanal(), descripcion: [texto, c?.descripcion].filter(Boolean).join('\n\n'), adjunto: foto ? path.basename(foto.url) : null })).catch(() => {}); return }
-    // Se lee entera (no una descripción de cinco oraciones) y la lectura queda como pieza suya (Fragua #270 y #272).
-    const img = foto ? { datos: foto.datos, mime: foto.mime } : { datos, mime: 'image/jpeg' }
-    let lectura: LecturaImagen | null = null
-    try { lectura = comoLectura(await ver(db, img.datos, img.mime)) } catch (e) { await decir(`⚠ No pude leer la foto entera (${(e as Error).message}). Te respondo con lo que se ve, pero no quedó leída en tu corpus: mandala de nuevo en un rato.`) }
-    let pieza: number | null = null
-    if (lectura) {
-      try { pieza = guardarLectura(db, lectura, { datos: img.datos, url: foto?.url ?? null, canal: nombreCanal(), nota: texto ?? null }) } catch (e) { await decir(`⚠ Leí la foto pero no pude guardarla en tu corpus: ${(e as Error).message}`) }
-    }
-    const leida = lectura ? lecturaComoTexto(lectura) : c?.descripcion ?? ''
-    const { alDrive, guardaMedios } = await import('./google/drive.ts')
-    try { alDrive(db, { datos, nombre, tipo: 'imagen', origen: nombreCanal(), descripcion: [texto, lectura?.titulo, lectura?.descripcion].filter(Boolean).join('\n\n'), adjunto: foto ? path.basename(foto.url) : null }) } catch { /* la cola de Drive avisa sola */ }
-    // Si Drive no está conectado, la imagen queda solo en el servidor: se dice una vez por día, no con cada foto.
-    if (!guardaMedios(db) && ajuste(db, 'aviso_drive_medios') !== fechaLocal(Date.now())) {
-      fijarAjuste(db, 'aviso_drive_medios', fechaLocal(Date.now()))
-      await decir('ℹ️ Drive no está conectado (o no tiene permiso para guardar): la lectura queda en tu corpus, pero la imagen original no va a tu Drive. Se conecta en Perfil → Google.')
-    }
-    return conversar(db, `(Te mandé una foto por ${nombreCanal()}${pieza ? `, ya leída entera y guardada en su corpus [#${pieza}]` : ''}. Lo que dice:\n${leida.slice(0, 12_000) || '(no se pudo leer)'})${texto ? `\n${texto}` : ''}`)
-  }
+  if (msg.photo?.length) return recibirFotos(db, fotosDe(msg), texto, msg.media_group_id ?? null)
   if (texto && !/https?:\/\//.test(texto) && PARECE_REGISTRO.test(texto)) {
     if (await registrarYContar(db, await clasificar(db, { texto }).catch(() => null), { texto })) return
   }
@@ -1362,18 +1417,43 @@ export function esperaTelegram(conflicto: boolean, seguidas: number): number {
   return conflicto ? Math.min(600_000, 60_000 * 2 ** Math.max(0, seguidas - 1)) : Math.min(120_000, 5_000 * 2 ** Math.max(0, seguidas - 1))
 }
 export const AVISO_OTRA_INSTANCIA = 'Otra instancia está escuchando este bot (¿la compu y la nube a la vez?). Dejá Telegram prendido en una sola.'
-const racha = { conflictos: 0, fallas: 0, desde: 0 }
+const racha = { conflictos: 0, fallas: 0, colgados: 0, desde: 0, dicho: false }
 /** Cortes de red que se resuelven solos: no cuentan como error hasta que se repiten. */
-export const esPasajero = (m: string) => /aborted due to timeout|timed? ?out|fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|other side closed|5dd|Bad Gateway|Gateway Timeout/i.test(m)
+export const esPasajero = (m: string) => /aborted due to timeout|timed? ?out|fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|other side closed|\b5\d\d\b|Bad Gateway|Gateway Timeout/i.test(m)
 export const TELEGRAM_FALLAS_ERROR = 3
+/** Antes de esto, un corte de red se arregla solo y no es noticia. */
+export const TELEGRAM_CORTE_MS = 5 * 60_000
+/**
+ * Un álbum llega como un mensaje por foto (Fragua #488): se junta en uno, para leer las fotos en orden y contestar una
+ * vez. Si lo último de la tanda es de un álbum, puede faltar el resto: se pregunta una vez más, sin esperar.
+ */
+export async function albumesJuntos(us: any[]): Promise<any[]> {
+  const grupoDe = (u: any) => (u?.message?.photo?.length ? u.message.media_group_id : null) ?? null
+  if (us.length && grupoDe(us.at(-1))) {
+    const mas = await pedir('getUpdates', { offset: us.at(-1).update_id + 1, timeout: 1, allowed_updates: ['message', 'edited_message', 'callback_query'] }).catch(() => null)
+    const nuevos = (mas?.ok !== false && Array.isArray(mas?.result) ? mas.result : []).filter((u: any) => u.update_id > us.at(-1).update_id)
+    us = [...us, ...nuevos]
+  }
+  const out: any[] = []
+  for (const u of us) {
+    const g = grupoDe(u)
+    const antes = out.at(-1)
+    if (!g || grupoDe(antes) !== g) { out.push(u); continue }
+    const album = [...(antes.message.album ?? [antes.message.photo.at(-1).file_id]), u.message.photo.at(-1).file_id]
+    const caption = [antes.message.caption, u.message.caption].filter(Boolean).join('\n') || undefined
+    out[out.length - 1] = { ...antes, update_id: u.update_id, message: { ...antes.message, album, caption } }
+  }
+  return out
+}
 /** Una vuelta del polling; devuelve cuánto esperar antes de la siguiente (para los tests, sin timers). */
-export async function vueltaTelegram(db: Db): Promise<number> {
+export async function vueltaTelegram(db: Db, ahora = Date.now()): Promise<number> {
   // El último mensaje ya procesado vive en la base: un servidor que recién arranca (un relevo) no vuelve a contestar
   // lo que ya contestó el anterior.
   if (!offset) offset = Number(ajuste(db, 'telegram_offset')) || 0
   try {
     // 25 s de long polling (antes 50): una conexión que la red corta en silencio se detecta en 40 s y no en 65 (Fragua #466).
-    const r = await pedir('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'edited_message', 'callback_query'] })
+    // Después de una que no volvió, la siguiente no espera novedades: contesta en el acto y dice si hay red (Fragua #490).
+    const r = await pedir('getUpdates', { offset, timeout: racha.fallas || racha.colgados ? 0 : 25, allowed_updates: ['message', 'edited_message', 'callback_query'] })
     if (r?.ok === false && (r.error_code === 409 || /conflict/i.test(r.description ?? ''))) {
       // Otra instancia escucha el mismo bot: las dos contestarían lo mismo. Se avisa UNA vez por racha y se espera cada vez más.
       racha.conflictos++
@@ -1384,14 +1464,16 @@ export async function vueltaTelegram(db: Db): Promise<number> {
     // 429 (Fragua #202): Telegram dice cuánto esperar; se espera eso y se sigue, sin contarlo como falla ni loguearlo.
     if (r?.ok === false && r.error_code === 429) return Math.min(60, Math.max(1, Number(r.parameters?.retry_after) || 5)) * 1000
     if (r?.ok === false) throw new Error(r.description ?? 'Telegram dijo que no')
-    if (racha.conflictos || racha.fallas) console.log(`  telegram: volvió a andar${racha.desde ? ` (${Math.round((Date.now() - racha.desde) / 60_000)} min sin respuesta)` : ''}`)
+    if (racha.conflictos || racha.fallas) console.log(`  telegram: volvió a andar${racha.desde ? ` (${Math.round((ahora - racha.desde) / 60_000)} min sin respuesta)` : ''}`)
     const habiaCorte = racha.fallas > 0
     racha.conflictos = 0
     racha.fallas = 0
+    racha.colgados = 0
     racha.desde = 0
+    racha.dicho = false
     estado.ultimoError = null
     if (habiaCorte && sinEntregar.length) void entregarPendientes()
-    for (const u of r.result ?? []) {
+    for (const u of await albumesJuntos(r.result ?? [])) {
       offset = u.update_id + 1
       fijarAjuste(db, 'telegram_offset', String(offset))
       await procesarActualizacion(db, u).catch((e) => decir(`Se me trabó algo: ${e instanceof Error ? e.message : e}`))
@@ -1399,13 +1481,17 @@ export async function vueltaTelegram(db: Db): Promise<number> {
     return 300
   } catch (e) {
     // Un corte (timeout, sin red, 5xx) no es otra instancia: se reintenta con espera creciente y se loguea solo la primera.
+    const motivo = e instanceof Error ? e.message : String(e)
+    // Un long polling que se quedó colgado (la red cerró la conexión callada) es lo mismo que una respuesta sin novedades
+    // (Fragua #490): se vuelve a preguntar ya, sin contarlo como falla. Si esa tampoco vuelve, entonces sí.
+    if (!racha.fallas && !racha.colgados && /aborted due to timeout|timed? ?out/i.test(motivo)) { racha.colgados++; estado.ultimoError = null; return 300 }
     racha.fallas++
-    if (racha.fallas === 1) racha.desde = Date.now()
-    estado.ultimoError = e instanceof Error ? e.message : String(e)
+    if (racha.fallas === 1) racha.desde = ahora
+    estado.ultimoError = motivo
     // Un corte pasajero (timeout, sin red, 5xx) que la vuelta siguiente resuelve no es un error (Fragua #265): va al log y
-    // recién cuenta como error si se repite TELEGRAM_FALLAS_ERROR veces seguidas. Lo demás, a la primera.
+    // recién cuenta como error si se repite y ya lleva TELEGRAM_CORTE_MS (Fragua #490). Lo demás, a la primera.
     if (!esPasajero(estado.ultimoError)) { if (racha.fallas === 1) console.error('  telegram:', estado.ultimoError) }
-    else if (racha.fallas === TELEGRAM_FALLAS_ERROR) console.error(`  telegram: escuchar (getUpdates): ${estado.ultimoError} (${racha.fallas} veces seguidas, ${Math.max(1, Math.round((Date.now() - racha.desde) / 60_000))} min sin respuesta; sigo reintentando${sinEntregar.length ? ` y guardo ${sinEntregar.length} mensaje${sinEntregar.length === 1 ? '' : 's'} para cuando vuelva` : ''})`)
+    else if (!racha.dicho && racha.fallas >= TELEGRAM_FALLAS_ERROR && ahora - racha.desde >= TELEGRAM_CORTE_MS) { racha.dicho = true; console.error(`  telegram: escuchar (getUpdates): ${estado.ultimoError} (${racha.fallas} veces seguidas, ${Math.max(1, Math.round((ahora - racha.desde) / 60_000))} min sin respuesta; sigo reintentando${sinEntregar.length ? ` y guardo ${sinEntregar.length} mensaje${sinEntregar.length === 1 ? '' : 's'} para cuando vuelva` : ''})`) }
     else if (racha.fallas === 1) console.log('  telegram (pasajero, reintento):', estado.ultimoError)
     return esperaTelegram(false, racha.fallas)
   }

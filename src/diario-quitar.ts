@@ -36,8 +36,8 @@ export function queBorra(clave: string): string | null {
   const t = clave.split(':')[0]
   return ({
     salud: 'el registro de salud', suenos: 'el sueño anotado y su pieza del corpus', corpus: 'la foto y su pieza del corpus',
-    voz: 'lo transcripto de esa charla', voz_turno: 'ese turno transcripto', movimientos: 'el gasto en Plata (queda anulado, con su rastro)',
-    parada: 'los puntos del recorrido de esa parada', marca: 'la marca', llamada_vivo: 'el registro de la llamada (la pieza con lo que se dijo queda en el corpus)', trayecto: 'los puntos del recorrido de ese trayecto', sitios: 'esas visitas a sitios',
+    voz: 'lo escuchado en esa charla: el texto, sus piezas y sus audios', voz_turno: 'ese turno transcripto', movimientos: 'el gasto en Plata (queda anulado, con su rastro)',
+    parada: 'los puntos del recorrido de esa parada', marca: 'la marca', llamada_vivo: 'la llamada entera: el registro, su pieza y su PDF', trayecto: 'los puntos del recorrido de ese trayecto', sitios: 'esas visitas a sitios',
   } as Record<string, string>)[t] ?? null
 }
 
@@ -87,6 +87,7 @@ async function borrarOrigen(db: Db, clave: string): Promise<string[]> {
   }
   if (t === 'corpus') out.push(borrarPieza(db, id) ? 'la foto y su pieza del corpus' : 'la pieza no (está ligada a otras cosas)')
   if (t === 'voz' && Number.isFinite(desde) && Number.isFinite(hasta)) {
+    out.push(...(await (await import('./grabacion.ts')).borrarGrabacion(db, `escucha:${desde}-${hasta}`)).borrado)
     const n = db.prepare('DELETE FROM voz_turnos WHERE inicio >= ? AND inicio <= ?').run(desde, hasta).changes
     if (n) out.push(`${n} turno${n === 1 ? '' : 's'} transcripto${n === 1 ? '' : 's'}`)
   }
@@ -100,10 +101,8 @@ async function borrarOrigen(db: Db, clave: string): Promise<string[]> {
     if (existe(db, 'capas_minuto')) n += Number(db.prepare('UPDATE capas_minuto SET lat = NULL, lon = NULL WHERE minuto >= ? AND minuto <= ? AND lat IS NOT NULL').run(desde, hasta).changes)
     if (n) out.push(`${n} punto${n === 1 ? '' : 's'} del recorrido`)
   }
-  if ((t === 'marca' || t === 'llamada_vivo') && Number.isFinite(id)) {
-    const tabla = t === 'marca' ? 'voz_marcas' : 'llamadas_vivo'
-    if (existe(db, tabla) && db.prepare(`DELETE FROM ${tabla} WHERE id = ?`).run(id).changes) out.push(t === 'marca' ? 'la marca' : 'el registro de la llamada')
-  }
+  if (t === 'marca' && existe(db, 'voz_marcas') && db.prepare('DELETE FROM voz_marcas WHERE id = ?').run(id).changes) out.push('la marca')
+  if (t === 'llamada_vivo' && Number.isFinite(id)) out.push(...(await (await import('./grabacion.ts')).borrarGrabacion(db, `llamada:${id}`)).borrado)
   if (t === 'sitios' && existe(db, 'sitios_telefono') && Number.isFinite(desde) && Number.isFinite(hasta)) {
     const n = db.prepare('DELETE FROM sitios_telefono WHERE desde >= ? AND desde <= ?').run(desde, hasta).changes
     if (n) out.push(`${n} visita${n === 1 ? '' : 's'} a sitios`)

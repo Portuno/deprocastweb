@@ -7,7 +7,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ajuste, type Db } from './db.ts'
-import { nanTranscribir } from './nan.ts'
+import { nanTranscribirDetallado } from './nan.ts'
 import { esRuido, sesionActiva } from './directo.ts'
 import { enviar } from './chat/index.ts'
 
@@ -21,7 +21,10 @@ export const vozDeMastropiero = (db: Db) => {
 }
 
 let sintetizar = async (texto: string, voz: string): Promise<Buffer> => (await import('./taller.ts')).sintetizar(texto, voz)
-let transcribir = (db: Db, audio: Buffer, nombre: string) => nanTranscribir(db, audio, nombre, 'es')
+/** Cuánto se espera por un tramo de la charla (Fragua #490): 8 s y algo más según lo que pese; nunca los 5 minutos de un audio largo. */
+export const plazoDeTurno = (bytes: number) => Math.min(120_000, 8_000 + Math.round(bytes / 40))
+let transcribir = async (db: Db, audio: Buffer, nombre: string) =>
+  (await nanTranscribirDetallado(db, audio, nombre, { palabras: false, idioma: 'es', plazo: plazoDeTurno(audio.length), esperas: [500, 1000] })).texto
 export function _probarVoz(o: { sintetizar?: typeof sintetizar; transcribir?: typeof transcribir }) {
   if (o.sintetizar) sintetizar = o.sintetizar
   if (o.transcribir) transcribir = o.transcribir

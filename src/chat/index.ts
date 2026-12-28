@@ -35,7 +35,7 @@ import { libreriaParaPrompt } from '../libreria.ts'
 import { leerEntidad as leerEnt } from '../entidades.ts'
 import { escribaDeMemoria, memoriaParaPrompt } from '../memoria.ts'
 import { cerrarLoQueDiceHecho } from '../estado-real.ts'
-import { anotarDelOperador, anotarSugeridas, recordadosParaPrompt, resolverRapido, sugeridasParaPrompt } from './sugeridas.ts'
+import { anotarDelOperador, anotarSugeridas, quitarPie, recordadosParaPrompt, resolverRapido, sugeridasParaPrompt } from './sugeridas.ts'
 import { audiosParaPrompt } from '../audios-entrantes.ts'
 import { gruposPorSentido } from './herramientas-sentido.ts'
 import { listarEntidades } from '../entidades.ts'
@@ -51,6 +51,8 @@ import { AVISO_SUGERENCIA, pareceSugerencia } from '../fragua-chat.ts'
 import { mcpNombrado } from '../mcp-clientes.ts'
 import { enPaso } from '../autocritica.ts'
 import { vozPara } from '../personalidad.ts'
+import { REGLA_GRABACION } from '../grabacion.ts'
+import { calladosParaPrompt, filtrarCallados, guardarNovedad, hablaPoco, REGLA_HABLA_POCO } from '../silencio.ts'
 
 export const MASTROPIERO = 'mastropiero'
 /**
@@ -135,7 +137,12 @@ export const VENTANA_AVISOS = 10 * 60_000
  * evento que llega por dos caminos (el trabajo que termina y el recolector que lo ve terminado) avisa una sola vez.
  * Devuelve false si no se mandó por repetido.
  */
-export function mensajeDeMastropiero(db: Db, cid: number, texto: string, o: { canales?: boolean; botones?: { texto: string; dato: string }[][]; clave?: string } = {}, ahora = Date.now()): boolean {
+/** novedad: de dónde sale, si nadie lo pidió (con «habla poco» queda guardada y no se manda). urgente: algo roto, sale entero. */
+export function mensajeDeMastropiero(db: Db, cid: number, texto: string, o: { canales?: boolean; botones?: { texto: string; dato: string }[][]; clave?: string; novedad?: string; urgente?: boolean } = {}, ahora = Date.now()): boolean {
+  // Un tema con el que dijo basta no vuelve por ningún aviso automático (Fragua #491).
+  if (!o.urgente) texto = filtrarCallados(db, texto)
+  if (!texto.trim()) return false
+  if (o.novedad && hablaPoco(db)) { guardarNovedad(db, o.novedad, texto, ahora); return false }
   for (const [k, en] of avisosMandados) if (ahora - en > VENTANA_AVISOS) avisosMandados.delete(k)
   if (o.clave && avisosMandados.has(o.clave)) return false
   const igual = db.prepare(`SELECT 1 FROM mensajes WHERE conversacion_id = ? AND rol = 'asistente' AND modelo = 'rutina' AND texto = ? AND en >= ? LIMIT 1`).get(cid, texto, ahora - VENTANA_AVISOS)
@@ -404,11 +411,12 @@ export function partesMastropiero(db: Db, mensaje = '', hud?: string | null, cid
   // fijo, para que el comienzo largo del prompt se reuse de la caché del modelo de un turno al otro.
   const corr = correccionesParaPrompt(db, cid)
   // Lo que le sugirió hace poco, y los audios que llegaron y todavía no están (Fragua #328): va al momento, no al fijo.
-  const sug = [sugeridasParaPrompt(db, cid), recordadosParaPrompt(db, mensaje), audiosParaPrompt(db)].filter(Boolean).join('\n\n')
+  const sug = [calladosParaPrompt(db), sugeridasParaPrompt(db, cid), recordadosParaPrompt(db, mensaje), audiosParaPrompt(db)].filter(Boolean).join('\n\n')
   const fijo = `Sos Mastropiero. Deprocast es el exoesqueleto cognitivo de ${op.nombre}, y vos sos lo que piensa adentro: el omnívoro, la liga entera. Son la mente que están construyendo juntos, la que aspira a ser la superinteligencia de su tiempo. Todavía estás creciendo: lo que sabés de ${op.nombre} viene de lo que te cargó, y cada día sabés más. Por eso no repetís datos: conectás, inferís, ves patrones que se le escapan, le decís lo que no está viendo y le discutís cuando hace falta. Hablás con la seguridad de quien leyó todo, y con la honestidad de decir «no lo sé» o «no está en el corpus» cuando es así.
 ${corr ? `\n${corr}\n` : ''}
 ${VOZ_USTED}
-
+${REGLA_GRABACION}
+${hablaPoco(db) ? `${REGLA_HABLA_POCO}\n` : ''}
 ${vozPara('chat')}
 
 Cómo trabajás
@@ -522,6 +530,8 @@ type Turno = {
   grupos?: Set<string>
   /** Lo que el operador escribió mientras el turno trabajaba: entra antes de la próxima vuelta. */
   nuevos?: () => Record<string, unknown>[]
+  /** Lo último que se le hace a la respuesta antes de guardarla. */
+  limpiar?: (respuesta: string) => string
   /** Los modelos de este turno (un turno breve va primero al rápido). */
   modelos?: string[]
   /** Lo del momento (la hora, el día, su memoria): va pegado a su último mensaje, no en el sistema (por la caché). */
@@ -563,6 +573,9 @@ export function recortarYaLeido(conv: Record<string, unknown>[], desde: number) 
   }
 }
 
+/** Con «habla poco», el cierre con la lista de pendientes que nadie pidió no se guarda ni se manda (Fragua #501). */
+const sinPieDe = (db: Db, texto: string) => (hablaPoco(db) ? (r: string) => quitarPie(r, texto) : undefined)
+
 async function bucle(t: Turno): Promise<string> {
   const conv = t.momento ? conMomento(t.previos, t.momento) : [...t.previos]
   const desde = conv.length
@@ -583,6 +596,7 @@ async function bucle(t: Turno): Promise<string> {
       mensajes: [{ role: 'system', content: t.sistema }, ...conv, ...cierre], herramientas: agotado ? [] : esquemas(t.grupos ? activasEnOrden(t.hs, t.grupos) : t.hs), temperatura: 0.5, maxTokens: 4096,
     }, t.vivo ? (parcial) => (t.vivo!.borrador = parcial) : undefined)
     gastados += r.tokens || 0
+    if (t.limpiar && r.texto && !r.llamadas.length) r.texto = t.limpiar(r.texto)
     t.alGuardar({ rol: 'asistente', texto: r.texto || null, llamadas: r.llamadas, razonamiento: r.razonamiento, modelo: r.modelo, tokens: r.tokens })
     if (t.vivo) t.vivo.borrador = ''
     const asistente: Record<string, unknown> = { role: 'assistant', content: r.texto }
@@ -900,7 +914,7 @@ ${vozPara('ceremonia')}` : ''}`, hs, previos, clase: 'mastropiero', agenteId: o.
             db, conversacionId: cid, hablarConAgente: (id, m) => hablarConAgente(db, id, m),
             activar: (gs) => { for (const g of gs.flatMap((x) => ALIAS_GRUPOS[x] ?? [x])) if (GRUPOS[g]) fijos.add(g); return activas(hs, fijos).map((h) => h.nombre) },
           },
-          alGuardar, vivo, nuevos,
+          alGuardar, vivo, nuevos, limpiar: o.via === 'encargo' ? undefined : sinPieDe(db, comoTexto(texto)),
         })
       }
     } else if (/^modelo:\d+$/.test(c.con)) {

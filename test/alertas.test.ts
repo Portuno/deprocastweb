@@ -46,6 +46,7 @@ test('alertas: vencimientos de lo que no viene hablando y lo que otros le deben;
 
 test('pensar: una reflexión cada tantas horas, que puede ser nada', async () => {
   const db = abrir(':memory:')
+  fijarAjuste(db, 'habla_poco', '0') // con «habla poco» (Fragua #501) no reflexiona sola
   _probarCalendario(sinAgenda)
   let decir = true
   let llamadas = 0

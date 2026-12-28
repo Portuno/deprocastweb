@@ -102,9 +102,10 @@ const corto = (v: unknown, n = 160) => (typeof v === 'string' && v.trim() ? v.tr
 const norm = (s: string | null) => (s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim()
 
 /** Un cuadro de pantalla: lo que se ve se anota; si sigue en lo mismo que el anterior, se estira ese momento. */
-export async function registrarCuadro(db: Db, id: number, imagen: Buffer, mime = 'image/jpeg', ahora = Date.now()): Promise<Momento> {
+export async function registrarCuadro(db: Db, id: number, imagen: Buffer, mime = 'image/jpeg', ahora = Date.now()): Promise<Momento | null> {
   sesionViva(db, id)
   db.prepare('UPDATE directo_sesiones SET ultimo = ? WHERE id = ?').run(ahora, id)
+  if ((await import('./grabacion.ts')).enPausa(db, ahora)) return null // Fragua #495: en pausa no se mira ni se anota
   const v = await vision(db, `data:${mime};base64,${imagen.toString('base64')}`)
   let m = { app: corto(v.app, 60), actividad: corto(v.actividad, 40), tema: corto(v.tema, 120), detalle: corto(v.detalle, 200), nota: corto(v.nota, 300) }
   // Lo que no se mira (el banco, un chat personal): queda que estuvo ahí, sin nada de lo que había.
@@ -135,7 +136,7 @@ export async function registrarAudio(db: Db, id: number, audio: Buffer, tipo: 'v
   sesionViva(db, id)
   const ahora = o.ahora ?? Date.now()
   db.prepare('UPDATE directo_sesiones SET ultimo = ? WHERE id = ?').run(ahora, id)
-  if (audio.length < 2000) return null
+  if (audio.length < 2000 || (await import('./grabacion.ts')).enPausa(db, o.desde ?? ahora)) return null
   const texto = (await transcribir(db, audio, nombre)).trim()
   if (!texto || esRuido(texto)) return null
   // Lo que escucha se ata a lo que se ve en ese momento (el video o la canción en pantalla).

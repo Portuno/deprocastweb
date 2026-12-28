@@ -351,7 +351,9 @@ export const ACCIONES: Acciones = {
   /** Temprano: el audio de la mañana por Telegram (y el texto en Hoy). */
   async matinal(db, fecha, ahora) {
     if (topeAlcanzado(db, ahora)) return null
-    const guion = await guionMatinal(db, fecha, ahora)
+    const { filtrarCallados, hablaPoco } = await import('./silencio.ts')
+    const guion = filtrarCallados(db, await guionMatinal(db, fecha, ahora))
+    if (!guion) return null
     let enAudio = false
     if (telegramActivo()) {
       try {
@@ -366,7 +368,7 @@ export const ACCIONES: Acciones = {
     const { eventos } = await agendaDelDia(fecha).catch(() => ({ eventos: [] as { titulo: string; inicio: number; todoElDia: boolean; lugar: string | null }[] }))
     const pregunta = guion.match(/[^.!?¿¡]*¿[^?]+\?\s*$/)?.[0].trim() ?? null
     mensajeDeMastropiero(db, conversacionHoy(db).id, `🎧 **La mañana**${enAudio ? ' (te lo mandé en audio por Telegram)' : ''}\n\n${parteDeLaManana(db, { fecha, ahora, eventos, saludo: false })}${pregunta ? `\n\n${pregunta}` : ''}`, { canales: !enAudio })
-    await preguntarSueno(db, ahora).catch(() => {})
+    if (!hablaPoco(db)) await preguntarSueno(db, ahora).catch(() => {})
     return null
   },
   /** Antes de medianoche: lo vivido hoy (cuerpo, plata, aprendizaje, trabajo) entra al corpus como crónica propia. */
@@ -471,7 +473,7 @@ export const ACCIONES: Acciones = {
     if (!inf) return null
     const cifras = inf.secciones.filter((x) => !['rutinas', 'espera'].includes(x.clave)).slice(0, 4).map((x) => `- **${x.titulo}:** ${x.lineas[0]}`)
     const t = [`📋 **Su informe de la semana** (${inf.desde} a ${inf.hasta})`, inf.apertura ?? cifras.join('\n'), 'Completo en Hoy → Informe.'].join('\n\n')
-    if (telegramActivo()) await decir(t).catch(() => null)
+    if (telegramActivo() && !(await import('./silencio.ts')).hablaPoco(db)) await decir(t).catch(() => null)
     return t
   },
 }
@@ -493,6 +495,10 @@ export async function correrRutinas(db: Db, ahora = Date.now(), acciones: Accion
     db.prepare('UPDATE rutinas SET ultima_fecha = ? WHERE id = ?').run(hoy, r.id)
     const accion = acciones[r.accion]
     if (!accion) continue
+    const S = await import('./silencio.ts')
+    // Las que solo sirven para decirle algo no corren con «habla poco» (Fragua #501). El audio de la mañana sale solo,
+    // sin pasar por acá: con «el parte del día» apagado, salía igual (Fragua #491).
+    if (S.rutinaSoloHabla(db, r.id) || (r.accion === 'matinal' && (await import('./avisos.ts')).rutinaCallada(db, r.id))) { salida.push({ id: r.id, ok: true, mensaje: null }); continue }
     // Cada rutina con su nombre en el vigía (Fragua #324): un bloqueo dice «rutina:huecos», no solo «rutinas».
     const fin = o.marca?.(`rutina:${r.id}`)
     try {
@@ -502,7 +508,7 @@ export async function correrRutinas(db: Db, ahora = Date.now(), acciones: Accion
       // Fragua #364: un tipo de aviso que él apagó corre igual, pero no se manda.
       if (mensaje && (await import('./avisos.ts')).rutinaCallada(db, r.id)) { salida.push({ id: r.id, ok: true, mensaje: null }); continue }
       if (mensaje && inf!.vaAlInforme(db, r.id, hoy)) inf!.guardarAviso(db, r.id, mensaje, ahora)
-      else if (mensaje) mensajeDeMastropiero(db, conversacionHoy(db).id, mensaje)
+      else if (mensaje) mensajeDeMastropiero(db, conversacionHoy(db).id, mensaje, S.rutinaSale(db, r.id) ? {} : { novedad: r.nombre })
       salida.push({ id: r.id, ok: true, mensaje })
     } catch (e) {
       // Frenada por falta de saldo: no se da por corrida (sale cuando vuelva) y no se avisa una por una.
@@ -513,7 +519,7 @@ export async function correrRutinas(db: Db, ahora = Date.now(), acciones: Accion
       }
       // «Falló «El radar sale a buscar oportunidades»: …» (antes salía «No pude el radar sale…», que no se entendía).
       const mensaje = `Falló «${r.nombre}»: ${e instanceof Error ? e.message : e}`
-      mensajeDeMastropiero(db, conversacionHoy(db).id, mensaje)
+      mensajeDeMastropiero(db, conversacionHoy(db).id, mensaje, { novedad: 'errores' }) // el vigía avisa lo que de verdad está roto
       salida.push({ id: r.id, ok: false, mensaje })
     }
   }

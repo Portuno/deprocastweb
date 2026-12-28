@@ -317,6 +317,8 @@ export function aTelegram(m: any): any | null {
 // ─── la cola (plan v37) ─────────────────────────────────────────────────
 //
 // - Una ráfaga de textos («che» / «mirá esto» / «¿qué opinás?») se junta: con 1,5 s de silencio va todo junto, una respuesta.
+// - Varias fotos juntas (WhatsApp las manda de a una, sin decir que son un grupo) se esperan 2,5 s y van como un álbum, con
+//   lo que escribió al lado: una respuesta para todas (Fragua #488).
 // - El orden se respeta, pero la cola no espera la respuesta entera: apenas un mensaje quedó en la charla, sigue el próximo.
 //   Si Mastropiero está pensando, lo nuevo entra a ese turno (lo ajusta y contesta todo junto) o, si es «ya la hice» sobre
 //   algo que sugirió, se resuelve en el acto (el carril rápido del chat).
@@ -326,8 +328,9 @@ export function aTelegram(m: any): any | null {
 type Estado = { cola: Promise<unknown>; buffer: any[]; esperan: (() => void)[]; timer: ReturnType<typeof setTimeout> | null; ultimoId: string | null }
 const estados = new Map<string, Estado>()
 let juntarMs = 1500
+let fotosMs = 2500
 let avisoMs = 6000
-export function _probarCola(o: { juntarMs?: number; avisoMs?: number }) { juntarMs = o.juntarMs ?? juntarMs; avisoMs = o.avisoMs ?? avisoMs }
+export function _probarCola(o: { juntarMs?: number; avisoMs?: number; fotosMs?: number }) { fotosMs = o.fotosMs ?? o.juntarMs ?? fotosMs; juntarMs = o.juntarMs ?? juntarMs; avisoMs = o.avisoMs ?? avisoMs }
 const estadoDe = (de: string): Estado => { let e = estados.get(de); if (!e) { e = { cola: Promise.resolve(), buffer: [], esperan: [], timer: null, ultimoId: null }; estados.set(de, e) } return e }
 const marcarHecho = (db: Db, ids: string[]) => { for (const id of ids) db.prepare('UPDATE whatsapp_vistos SET hecho = 1 WHERE id = ?').run(id) }
 
@@ -351,11 +354,15 @@ function recibirMensaje(db: Db, de: string, m: any): Promise<unknown> {
   let pensando = false
   try { pensando = estaPensando(conversacionHoy(db).id) } catch { /* sin charla todavía */ }
   return new Promise<void>((ok) => {
-    if (m.type === 'text' && !pensando) {
+    const hayFotos = e.buffer.some((x) => x.type === 'image')
+    if (m.type === 'image' || (m.type === 'text' && (!pensando || hayFotos))) {
+      // Un link, un comando o un texto largo tiene su propio camino: no va de epígrafe de una foto.
+      const suelto = (x: any) => x.type === 'text' && (/https?:\/\/|^\s*\//.test(x.text?.body ?? '') || (x.text?.body ?? '').length > 400)
+      if (e.buffer.length && ((hayFotos && suelto(m)) || (m.type === 'image' && e.buffer.some(suelto)))) soltar(db, de)
       e.buffer.push(m)
       e.esperan.push(ok)
       if (e.timer) clearTimeout(e.timer)
-      e.timer = setTimeout(() => soltar(db, de), juntarMs)
+      e.timer = setTimeout(() => soltar(db, de), e.buffer.some((x) => x.type === 'image') ? fotosMs : juntarMs)
       return
     }
     soltar(db, de) // lo que estaba juntándose va antes
@@ -386,7 +393,8 @@ function encolar(db: Db, de: string, ms: any[]): Promise<unknown> {
 async function atender(db: Db, de: string, ms: any[], entregado: () => void) {
   const ids = ms.map((m) => String(m.id))
   const ultimo = ids.at(-1)!
-  let u = ms.length === 1 ? aTelegram(ms[0]) : { message: { chat: { id: 'whatsapp' }, text: ms.map((m) => aTelegram(m)?.message?.text ?? '').filter(Boolean).join('\n') } }
+  const fotos = ms.filter((m) => m.type === 'image')
+  let u: any = ms.length === 1 ? aTelegram(ms[0]) : fotos.length ? { message: { ...aTelegram(fotos[0]).message, album: fotos.map((m) => m.image.id), caption: ms.map((m) => { const x = aTelegram(m)?.message; return x?.text ?? x?.caption ?? '' }).filter(Boolean).join('\n') || undefined } } : { message: { chat: { id: 'whatsapp' }, text: ms.map((m) => aTelegram(m)?.message?.text ?? '').filter(Boolean).join('\n') } }
   let respondio = false
   let reaccion = false
   // Sin reacciones automáticas (le molestaban): lo que dice que está trabajando es el «escribiendo…», renovado.

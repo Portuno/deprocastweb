@@ -1119,6 +1119,52 @@ export const HERRAMIENTAS: Herramienta[] = [
     resumen: (a) => (a.tipo ? `${a.apagado === false ? 'prendió' : 'apagó'} el aviso de ${a.tipo}` : 'miró los avisos'),
   },
   {
+    // Fragua #491: el «basta» como regla, no como recuerdo.
+    nombre: 'callar_tema', familia: 'accion',
+    descripcion: 'Un tema del que no quiere que le hables más («basta con X», «no me hables más de X»): desde ahí ningún informe, encargo ni aviso automático lo nombra. Usalo en el acto; anotarlo en la memoria NO alcanza. Con volver=true, se puede volver a hablar de eso. Sin tema, dice cuáles hay. Si vuelve `programados`, son encargos suyos sobre eso: preguntale si los pausa.',
+    parametros: S({ tema: str('El tema en una a cuatro palabras, como lo nombran los informes («Gmail», «quema de audio»)'), volver: bool('true: ya se puede volver a hablar de eso') }),
+    ejecutar: async (a, { db }) => {
+      const s = await import('../silencio.ts')
+      if (a.tema && a.volver) return { devueltos: s.devolverTema(db, String(a.tema)), callados: s.temasCallados(db).map((t) => t.tema) }
+      return { ...(a.tema ? s.callarTema(db, String(a.tema)) : {}), callados: s.temasCallados(db).map((t) => t.tema) }
+    },
+    resumen: (a) => (a.tema ? `${a.volver ? 'volvió a permitir' : 'calló'} «${recorte(String(a.tema), 40)}»` : 'miró los temas callados'),
+  },
+  {
+    // Fragua #495: el control de lo que se graba.
+    nombre: 'grabaciones', familia: 'accion',
+    descripcion: 'Lo que se graba (la escucha del teléfono, las llamadas en vivo, el Directo). «ver»: qué quedó guardado, con su clave; con clave, todo lo que se dijo y a qué hora. «pausar»: desde ya no se guarda nada (con minutos, por ese rato). «reanudar».',
+    parametros: S({ que: str('ver | pausar | reanudar'), clave: str('La clave de una, para leerla entera'), minutos: int('Para pausar: cuánto (sin esto, hasta que la reanude)'), dias: int('Para ver: cuántos días para atrás (7)') }, ['que']),
+    ejecutar: async (a, { db }) => {
+      const g = await import('../grabacion.ts')
+      const hora = (n: number | null) => (n ? new Date(n).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : null)
+      if (a.que === 'pausar' || a.que === 'reanudar') { const e = a.que === 'pausar' ? g.pausarGrabacion(db, Number(a.minutos) || null) : g.reanudarGrabacion(db); return { pausada: e.pausada, hasta: hora(e.hasta) } }
+      if (a.clave) return { clave: a.clave, dichos: g.verGrabacion(db, String(a.clave)).dichos.slice(0, 200).map((d) => ({ en: d.en, hora: hora(d.en), quien: d.quien, texto: recorte(d.texto, 300) })) }
+      const e = g.estadoPausa(db)
+      return { pausada: e.pausada, hasta: hora(e.hasta), grabaciones: (await g.listarGrabaciones(db, Number(a.dias) || 7)).slice(0, 40).map((x) => ({ ...x, desde: hora(x.desde), hasta: hora(x.hasta) })) }
+    },
+    resumen: (a) => (a.que === 'pausar' ? 'pausó la grabación' : a.que === 'reanudar' ? 'reanudó la grabación' : 'miró lo grabado'),
+  },
+  {
+    nombre: 'borrar_grabacion', familia: 'accion',
+    descripcion: 'Borra una grabación entera (por su clave de «grabaciones») o un tramo (desde y hasta, los números «en» de lo que se dijo). No se deshace: primero decile cuál es y qué se borra, y llamala con confirmado=true recién cuando te diga que sí. Si algo queda en «fallo», decíselo.',
+    parametros: S({ clave: str('La clave'), desde: num('Solo un tramo: desde qué «en»'), hasta: num('Hasta qué «en»'), confirmado: bool('true solo si él ya dijo que sí a borrar esto') }, ['clave']),
+    ejecutar: async (a, { db }) => {
+      const g = await import('../grabacion.ts')
+      if (a.confirmado !== true) return { falta: 'su confirmación', se_borraria: { clave: a.clave, dichos: g.verGrabacion(db, String(a.clave)).dichos.filter((d) => (a.desde == null || d.en >= Number(a.desde)) && (a.hasta == null || d.en <= Number(a.hasta))).length }, queda: g.LO_QUE_QUEDA }
+      return g.borrarGrabacion(db, String(a.clave), { desde: a.desde == null ? null : Number(a.desde), hasta: a.hasta == null ? null : Number(a.hasta) })
+    },
+    resumen: (a) => (a.confirmado === true ? 'borró una grabación' : 'preguntó antes de borrar una grabación'),
+  },
+  {
+    // Fragua #501: lo que no se le dijo, para cuando pregunte.
+    nombre: 'ver_novedades', familia: 'lectura',
+    descripcion: 'Lo que pasó solo y no se le dijo, porque pidió que hables poco (la liga, la quema, los aportes, las rutinas): para «¿qué hay de nuevo?», «¿qué me perdí?». Contalo en pocas líneas. No lo ofrezcas ni lo traigas sin que pregunte.',
+    parametros: S({ dias: int('Cuántos días para atrás (2 por defecto)') }),
+    ejecutar: async (a, { db }) => ({ novedades: (await import('../silencio.ts')).novedades(db, { dias: Number(a.dias) || 2, limite: 25 }).map((n) => ({ de: n.origen, cuando: new Date(n.en).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }), texto: recorte(n.texto, 700) })) }),
+    resumen: () => 'miró las novedades',
+  },
+  {
     // Fragua #386: lo que estaba en pausa se reanuda desde el chat, sin salir a la app.
     nombre: 'modo_gasto', familia: 'accion',
     descripcion: 'El gasto de IA por categoría (chat, directo, liga, fondo, taller): cómo está cada una (pausa, normal, potente) y cambiarla. Si te dice «reanudá lo de fondo», «pausá la liga», «poné el Taller en potente», hacelo con esto. Sin categoría ni modo, dice cómo están.',
@@ -3786,7 +3832,7 @@ ${a.detalle ?? ''}`)
 export const NUCLEO = [
   'abrir_ficha_idea', 'dejar_orden_para_audio', 'pedir_herramientas', 'que_puede_deprocast', 'ver_superficies', 'encargar_a_artefacto', 'ver_dia', 'ver_agenda', 'ver_linea', 'archivar_evento', 'fijar_horario', 'ver_uso', 'buscar_corpus', 'leer_pieza', 'buscar_en_hilo', 'anotar_compras', 'cargar_dia', 'leer_memoria', 'recordar',
   'corregir_memoria', 'listar_entidades', 'ver_entidad', 'ver_misiones', 'crear_mision', 'actualizar_mision', 'anotar_side_quest', 'ver_run', 'traer_banda', 'preparar_run',
-  'marcar_mision', 'descartar_tarea_plan', 'mover_tarea_plan', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'anotar_en_fragua', 'cambiar_modulo_propuesta', 'silenciar_aviso', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
+  'marcar_mision', 'descartar_tarea_plan', 'mover_tarea_plan', 'registrar_salud', 'registrar_movimiento', 'proponer_mejora', 'anotar_en_fragua', 'cambiar_modulo_propuesta', 'silenciar_aviso', 'callar_tema', 'ver_novedades', 'grabaciones', 'borrar_grabacion', 'modo_gasto', 'deshacer_ultima_accion', 'ver_para_validar', 'validar', 'arrancar_bloque', 'terminar_bloque',
 ]
 export const GRUPOS: Record<string, string[]> = {
   liga: ['ver_encargos_artefactos', 'ver_run_arquetipo', 'cargar_bandas_arquetipo', 'marcar_banda_arquetipo', 'fijar_run_arquetipo', 'autoanalisis', 'crear_oficio', 'ver_juego', 'comprar_en_juego', 'ver_logos', 'forjar_logos', 'preguntar_a_logos', 'ver_rendimiento_liga', 'ver_pagina', 'instruir_pagina', 'nombrar_arquetipo', 'ficha_arquetipo', 'ver_plantel', 'crear_mision_agente', 'ver_misiones_agentes', 'instruir_agente', 'marcar_pista', 'contexto_pista', 'estado_general', 'listar_agentes', 'ver_agente', 'listar_caidos', 'ver_bus', 'ver_encargo', 'ver_cronica', 'ver_economia', 'leer_lineamientos', 'ver_taxonomia', 'listar_propuestas', 'resolver_propuestas', 'leer_bitacora_desarrollo', 'ver_banco_de_pruebas', 'correr_banco_de_pruebas', 'comparar_motores', 'forjar_agente', 'proponer_nombres', 'bautizar_agente', 'publicar_encargo', 'correr_ticks', 'hablar_con_agente', 'cambiar_estado_agente', 'retirar_agente', 'pausar_ingesta', 'reanudar_ingesta', 'forjar_mejora', 'aplicar_forja', 'descartar_forja'],

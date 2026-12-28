@@ -7,9 +7,10 @@
 import type { Db } from '../db.ts'
 import { pedirJson } from '../modelo.ts'
 import { recordar, retirarLoCorregido } from '../memoria.ts'
+import { callarTema, temaDeBasta } from '../silencio.ts'
 
-/** ¿Suena a que lo está corrigiendo? Barato: decide si vale la pena una llamada al modelo. */
-export const pareceCorreccion = (t: string): boolean =>
+/** ¿Suena a que lo está corrigiendo (o a que dice basta con un tema)? Barato: decide si vale la pena una llamada al modelo. */
+export const pareceCorreccion = (t: string): boolean => temaDeBasta(t) != null ||
   /\b(no es|no son|no era|no fue|no tengo|no voy|no estoy|no trabajo|es a las|son las|empieza a las|corrijo|eso no|en realidad|no es m[ií]o|no es m[ií]a|voy de oyente|ya pas[oó]|nunca dije|no dije)\b/i.test(t)
   || /\b(correcci|te equivoc|est[aá]s? mal|de d[oó]nde (lo )?(sac|sal))/i.test(t)
   || /^\s*no[,.!\s]/i.test(t)
@@ -23,8 +24,9 @@ const SISTEMA = `Sos el que anota las correcciones del operador a Mastropiero. T
 Si el mensaje corrige algo (un dato, una hora, un rol, una fecha, algo que Mastropiero afirmó sin fuente), anotalo como HECHO CORRECTO, en una oración autocontenida en tercera persona, con fechas concretas (YYYY-MM-DD o día y mes) y sin referencias como «mañana» o «eso». Ejemplos: «La charla del 15/10 sobre IA jurídica es a las 16:00 y él va de oyente, no la da.» · «No hay ningún dato de una reunión con Varona el 16/10: la tarea del 4/10 hablaba del viernes 9/10.»
 «duradera»: true si vale más allá de esta charla (su horario, dónde vive, qué rol tiene), false si es de este día o esta charla.
 «errado»: lo que se había dicho mal, como afirmación corta en tercera persona y en positivo («Es account manager técnico», «El estreno de El Fotógrapher se reprogramó», «Tiene pasaporte español»), o null si no hay una afirmación concreta que retirar.
+«callar»: solo si pide que no se le hable más de un tema: el tema en una a cuatro palabras, como lo nombran los informes («Gmail», «quema de audio»), sacado de lo último de la charla si dice «eso». Si no pide callar nada, vacía.
 Si el mensaje no corrige nada, la lista va vacía.
-Forma: {"correcciones": [{"texto": string, "duradera": boolean, "errado": string | null}]}`
+Forma: {"correcciones": [{"texto": string, "duradera": boolean, "errado": string | null}], "callar": [string]}`
 
 let extraer = async (db: Db, usuario: string) => (await pedirJson<any>({ db, clase: 'mastropiero', agenteId: 'correcciones' }, SISTEMA, usuario, { temperatura: 0.1, maxTokens: 800 })).datos
 export function _probarCorrecciones(f: typeof extraer) {
@@ -38,8 +40,14 @@ export function _probarCorrecciones(f: typeof extraer) {
 export async function registrarCorreccion(db: Db, cid: number, texto: string, ahora = Date.now()): Promise<string[]> {
   const ultimos = (db.prepare(`SELECT rol, texto FROM mensajes WHERE conversacion_id = ? AND rol IN ('operador', 'asistente') AND texto IS NOT NULL ORDER BY id DESC LIMIT 7`).all(cid) as { rol: string; texto: string }[])
     .reverse().map((m) => `${m.rol === 'operador' ? 'Operador' : 'Mastropiero'}: ${m.texto.replace(/\s+/g, ' ').slice(0, 1200)}`)
+  // «No me hables más de X» (Fragua #491): si dice de qué, queda como regla ya, sin depender del modelo.
+  const basta = temaDeBasta(texto)
+  const callados: string[] = []
+  const callar = (t: unknown) => { try { callados.push(callarTema(db, String(t ?? ''), ahora).tema) } catch { /* no dice de qué */ } }
+  if (basta) callar(basta)
   const d = await extraer(db, `Hoy: ${new Date(ahora).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}.\n\nLo último de la charla:\n${ultimos.join('\n')}\n\nMensaje nuevo del operador:\n${texto.slice(0, 2000)}`)
-  const out: string[] = []
+  if (basta === '') for (const t of (Array.isArray(d?.callar) ? d.callar : []).slice(0, 3)) callar(t)
+  const out: string[] = callados.map((t) => `No hablarle más de «${t}»: ya no sale en ningún informe ni aviso.`)
   const quede = pideQueQuede(texto)
   for (const c of (Array.isArray(d?.correcciones) ? d.correcciones : []).slice(0, 5)) {
     const t = String(c?.texto ?? '').trim().slice(0, 400)

@@ -96,6 +96,9 @@ export function autenticarDispositivo(db: Db, autorizacion: string | undefined, 
  */
 export async function recibirVoz(db: Db, d: Dispositivo, audio: Buffer, nombre: string, meta: MetaVoz, ahora = Date.now()): Promise<{ texto: string; destino: 'chat' | 'nota' | 'conversacion' | 'nada' | 'ajeno' | 'silencio'; piezaId?: number; hablante?: import('./hablantes.ts').Hablante | null; esEl?: boolean | null }> {
   if (!audio.length) throw new Error('El audio vino vacío')
+  // La grabación en pausa (Fragua #495): se descarta sin transcribir, según cuándo se dijo. Un mensaje que le manda a
+  // propósito (el audio apretado, el dictado) no es una grabación: ese sigue.
+  if ((meta.modo !== 'dictado' || meta.llamada) && !meta.nota && (await import('./grabacion.ts')).enPausa(db, meta.inicio ?? ahora)) return { texto: '', destino: 'nada' }
   const tr = await transcribir(db, audio, nombre || 'voz.m4a')
   const texto = (typeof tr === 'string' ? tr : tr.texto).trim()
   const segmentos = typeof tr === 'string' ? [] : tr.segmentos

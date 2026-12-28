@@ -3714,6 +3714,17 @@ a.arq-celda { color: var(--texto); text-decoration: none; }
 .vg-resumen.vg-mal { border-color: var(--mal); }
 .vg-resumen.vg-ojo { border-color: var(--aviso); }
 .vg-piezas { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.vg-control { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 10px; margin-bottom: 14px; align-items: start; }
+.vg-control .vg-pieza { gap: 10px; }
+.vg-temas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.vg-temas form { flex: 1 1 180px; margin: 0; }
+.vg-temas input { width: 100%; padding: 6px 10px; border: 1px solid var(--linea); border-radius: var(--r-pill); background: transparent; color: inherit; font: inherit; font-size: var(--t-3); }
+.vg-lista .vg-cab .fila { flex-wrap: nowrap; flex: none; }
+.vg-lista { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; max-height: 420px; overflow-y: auto; font-size: var(--t-3); }
+.vg-lista li { min-width: 0; padding-top: 8px; border-top: 1px solid var(--linea); overflow-wrap: anywhere; }
+.vg-lista li > div:not(.vg-cab) { white-space: pre-line; }
+.vg-dichos { margin-top: 6px; }
+.vg-dicho { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 4px 0; white-space: normal; }
 .vg-pieza { min-width: 0; padding: 12px 14px; border: 1px solid var(--linea); border-radius: var(--r-l); background: var(--panel); display: grid; gap: 4px; align-content: start; }
 .vg-pieza p { margin: 0; }
 .vg-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

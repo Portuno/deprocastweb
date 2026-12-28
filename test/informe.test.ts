@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 process.env.TZ = 'Europe/Madrid'
 process.env.NAN_API_KEY = 'test'
-const { abrir } = await import('../src/db.ts')
+const { abrir, fijarAjuste } = await import('../src/db.ts')
 const { _probarModelo } = await import('../src/modelo.ts')
 const inf = await import('../src/informe.ts')
 const { correrRutinas } = await import('../src/rutinas.ts')
@@ -62,6 +62,7 @@ test('Entre fechas: se guarda como reporte y pieza; con modelo, la apertura de M
 
 test('El domingo: los avisos de las rutinas van al informe (no sueltos a Hoy), el informe los junta y los marca; con el informe apagado vuelven a Hoy', async () => {
   const db = sembrar()
+  fijarAjuste(db, 'habla_poco', '0') // con «habla poco» (Fragua #501) ni volverían a Hoy
   const hoy = () => (db.prepare(`SELECT COUNT(*) AS n FROM mensajes WHERE rol = 'asistente'`).get() as { n: number }).n
   const antes = hoy()
   await correrRutinas(db, DOMINGO(21, 35), { gnosis: async () => '🜂 La semana destilada: tres patrones.' })

@@ -15,6 +15,7 @@
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { comoTexto } from '../chat/adjuntos.ts'
 import { asegurarFuente, piezaPorOrigen, retirarPieza } from '../corpus.ts'
@@ -99,10 +100,15 @@ function asegurarAdjuntos(db: Db) {
 export async function barrerAdjuntosSubidos(db: Db, ahora = Date.now()): Promise<number> {
   asegurarAdjuntos(db)
   const { dirAdjuntos } = await import('../chat/adjuntos.ts')
+  await podarPaso().catch(() => 0)
   let n = 0
   for (const r of db.prepare('SELECT archivo FROM adjuntos_drive WHERE file_id IS NOT NULL AND subido IS NOT NULL AND subido < ?').all(ahora - 3_600_000) as { archivo: string }[]) {
     const ruta = path.join(dirAdjuntos(), r.archivo)
-    if (fs.existsSync(ruta)) { fs.rmSync(ruta, { force: true }); n++ }
+    if (!fs.existsSync(ruta)) continue
+    // Antes de irse, su miniatura (la que piden las listas): así las fotos viejas no esperan a Drive (Fragua #505).
+    if (/\.(jpe?g|png|webp)$/i.test(ruta)) await (await import('../estatico.ts')).miniaturaDe(ruta, 480).catch(() => null)
+    fs.rmSync(ruta, { force: true })
+    n++
   }
   return n
 }
@@ -148,6 +154,65 @@ export async function medioDeAdjunto(db: Db, archivo: string): Promise<Buffer | 
   if (c?.file_id) return bajar(db, c.file_id)
   return c && fs.existsSync(c.archivo) ? fs.readFileSync(c.archivo) : null
 }
+
+/** Saca un archivo de la cola: si ya subió, a la papelera de Drive; si no, no sube más. Y la copia local (Fragua #495). */
+export async function borrarDeCola(db: Db, colaId: number) {
+  const c = db.prepare('SELECT archivo, file_id FROM drive_cola WHERE id = ?').get(colaId) as { archivo: string; file_id: string | null } | undefined
+  if (!c) return
+  if (c.file_id) await borrarDeDrive(db, c.file_id)
+  db.prepare('DELETE FROM drive_cola WHERE id = ?').run(colaId)
+  fs.rmSync(c.archivo, { force: true })
+}
+/** Un adjunto que se borró: ni su atadura a Drive ni su copia de paso. */
+export function olvidarAdjunto(db: Db, archivo: string) {
+  asegurarAdjuntos(db)
+  db.prepare('DELETE FROM adjuntos_drive WHERE archivo = ?').run(path.basename(archivo))
+  fs.rmSync(path.join(dirPaso(), path.basename(archivo)), { force: true })
+}
+
+// ─── la copia de paso (Fragua #505) ───
+//
+// Cada vez que alguien miraba una foto o un audio que ya vive en su Drive, se bajaba entero de Google a la memoria: 1 a 3
+// segundos por imagen, cada vez, y sin miniatura ni adelantar. Ahora queda una copia de paso en el temporal del sistema
+// (se vacía sola: nunca más de PASO_MB ni de un día) y se sirve del disco como cualquier otro adjunto.
+export const dirPaso = () => process.env.MASTRO_PASO ?? path.join(os.tmpdir(), 'deprocast-paso')
+export const PASO_MB = 300
+const bajando = new Map<string, Promise<string | null>>()
+/** El archivo local de un adjunto que vive en Drive (lo baja si hace falta; dos pedidos a la vez, una sola bajada). */
+export function adjuntoDePaso(db: Db, archivo: string): Promise<string | null> {
+  if (!enDrive(db, archivo)) return Promise.resolve(null) // de otra base, o no está: el temporal es de todos
+  const destino = path.join(dirPaso(), path.basename(archivo))
+  if (fs.existsSync(destino)) return Promise.resolve(destino)
+  const ya = bajando.get(destino)
+  if (ya) return ya
+  const p = (async () => {
+    const datos = await medioDeAdjunto(db, archivo)
+    if (!datos) return null
+    fs.mkdirSync(dirPaso(), { recursive: true })
+    const tmp = `${destino}.${process.pid}.tmp`
+    await fs.promises.writeFile(tmp, datos)
+    await fs.promises.rename(tmp, destino)
+    void podarPaso().catch(() => {})
+    return destino
+  })().finally(() => bajando.delete(destino))
+  bajando.set(destino, p)
+  return p
+}
+/** Lo más viejo primero hasta entrar en el tope; lo de más de un día, siempre. */
+export async function podarPaso(topeMb = PASO_MB, ahora = Date.now()): Promise<number> {
+  const dir = dirPaso()
+  const xs = (await Promise.all((await fs.promises.readdir(dir).catch(() => [])).map(async (n) => {
+    const st = await fs.promises.stat(path.join(dir, n)).catch(() => null)
+    return st?.isFile() ? { ruta: path.join(dir, n), peso: st.size, en: st.mtimeMs } : null
+  }))).filter((x) => !!x).sort((a, b) => b.en - a.en)
+  let suma = 0, n = 0
+  for (const x of xs) {
+    suma += x.peso
+    if (suma > topeMb * 1024 * 1024 || ahora - x.en > 86_400_000) { await fs.promises.rm(x.ruta, { force: true }).catch(() => {}); n++ }
+  }
+  return n
+}
+
 const CARPETA_DE = { audio: 'Audios', imagen: 'Imágenes', archivo: 'Archivos' } as const
 const MIME_DE: Record<string, string> = { ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', webm: 'audio/webm', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', md: 'text/markdown', json: 'application/json', zip: 'application/zip', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }
 
