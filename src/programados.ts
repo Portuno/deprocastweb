@@ -13,7 +13,25 @@ export type Cuando = { tipo: 'horas'; cada: number } | { tipo: 'diario'; hora: s
 export type Programado = {
   id: number; titulo: string; pedido: string; cuando: Cuando; cuandoTexto: string; drive: boolean; activo: boolean
   proximo: number | null; ultimo: number | null; resultado: string | null; error: string | null; conversacionId: number | null; creado: number
+  /** Lo que el pedido dejó sin llenar («[lista]»): mientras haya algo, está en pausa (Fragua #507). */
+  faltan: string[]
 }
+
+// ─── los marcadores sin llenar (Fragua #507) ────────────────────────────
+//
+// Un encargo que nació de una sugerencia podía traer «[lista]» o «[nombre de colección]» tal cual: corría cada semana
+// solo para decir que no le llegó la lista. Ahora queda en pausa hasta que se llene, y si uno así llega a su hora, avisa
+// en vez de correr.
+
+/** No son marcadores: una cita [#12], una casilla [x], un link [texto](url), ni lo que va entre comillas («[Urgente]»). */
+const MARCADOR = /(?<![«"“'`])\[(?!x\])(\p{L}[^\[\]\n]{0,79})\](?!\()/giu
+export const marcadoresDe = (pedido: string): string[] => [...new Set([...pedido.matchAll(MARCADOR)].map((m) => m[1].trim()))]
+/** Pone cada valor en su lugar. Los corchetes de un valor pasan a paréntesis: si no, contarían como otro marcador. */
+export function llenarMarcadores(pedido: string, valores: Record<string, unknown>): string {
+  const de = new Map(Object.entries(valores).map(([k, v]) => [norm(k.replace(/^\[|\]$/g, '')), String(v ?? '').trim()]))
+  return pedido.replace(MARCADOR, (todo, k: string) => de.get(norm(k))?.replace(/\[(?!#\d)/g, '(').replace(/(?<!\[#\d+)\]/g, ')') || todo)
+}
+export const textoFaltan = (faltan: string[]) => faltan.map((f) => `[${f}]`).join(', ')
 
 const DIAS: Record<string, number> = { domingo: 0, domingos: 0, lunes: 1, martes: 2, miercoles: 3, jueves: 4, viernes: 5, sabado: 6, sabados: 6 }
 const NOMBRE_DIA = ['domingos', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábados']
@@ -80,7 +98,7 @@ export function proximoDe(c: Cuando, desde: number): number {
 
 const deFila = (r: any): Programado => ({
   id: r.id, titulo: r.titulo, pedido: r.pedido, cuando: JSON.parse(r.cuando), cuandoTexto: describirCuando(JSON.parse(r.cuando)), drive: !!r.drive, activo: !!r.activo,
-  proximo: r.proximo, ultimo: r.ultimo, resultado: r.resultado, error: r.error, conversacionId: r.conversacion_id, creado: r.creado,
+  proximo: r.proximo, ultimo: r.ultimo, resultado: r.resultado, error: r.error, conversacionId: r.conversacion_id, creado: r.creado, faltan: marcadoresDe(r.pedido),
 })
 
 export function listarProgramados(db: Db): Programado[] {
@@ -96,24 +114,39 @@ export function crearProgramado(db: Db, d: { titulo?: string; pedido: string; cu
   if (!pedido || pedido.length < 8) throw new Error('¿Qué tiene que hacer? Escribilo como se lo pedirías.')
   const cuando = interpretarCuando(d.cuando)
   const titulo = (d.titulo?.trim() || pedido.split(/[.\n]/)[0]).slice(0, 80)
-  const r = db.prepare('INSERT INTO programados (titulo, pedido, cuando, drive, activo, proximo, creado) VALUES (?, ?, ?, ?, 1, ?, ?)').run(titulo, pedido.slice(0, 4000), JSON.stringify(cuando), d.drive ? 1 : 0, proximoDe(cuando, ahora), ahora)
+  const falta = marcadoresDe(pedido.slice(0, 4000)).length > 0
+  const r = db.prepare('INSERT INTO programados (titulo, pedido, cuando, drive, activo, proximo, creado) VALUES (?, ?, ?, ?, ?, ?, ?)').run(titulo, pedido.slice(0, 4000), JSON.stringify(cuando), d.drive ? 1 : 0, falta ? 0 : 1, falta ? null : proximoDe(cuando, ahora), ahora)
   return leerProgramado(db, Number(r.lastInsertRowid))!
 }
 
-export function cambiarProgramado(db: Db, id: number, c: { titulo?: string; pedido?: string; cuando?: string; drive?: boolean; activo?: boolean }, ahora = Date.now()): Programado {
+export function cambiarProgramado(db: Db, id: number, c: { titulo?: string; pedido?: string; cuando?: string; drive?: boolean; activo?: boolean; llenar?: Record<string, unknown> }, ahora = Date.now()): Programado {
   const p = leerProgramado(db, id)
   if (!p) throw new Error(`No existe el encargo programado ${id}`)
   const cuando = c.cuando ? interpretarCuando(c.cuando) : p.cuando
-  const activo = c.activo ?? p.activo
+  const pedido = llenarMarcadores(c.pedido?.trim() || p.pedido, c.llenar ?? {}).slice(0, 4000)
+  const faltan = marcadoresDe(pedido)
+  if (c.activo && faltan.length) throw new Error(`Falta llenar ${textoFaltan(faltan)}: con eso arranca.`)
+  // Al llenar lo último que faltaba, arranca solo.
+  const activo = !faltan.length && (c.activo ?? (p.activo || p.faltan.length > 0))
   db.prepare('UPDATE programados SET titulo = ?, pedido = ?, cuando = ?, drive = ?, activo = ?, proximo = ? WHERE id = ?').run(
-    (c.titulo?.trim() || p.titulo).slice(0, 80), (c.pedido?.trim() || p.pedido).slice(0, 4000), JSON.stringify(cuando), (c.drive ?? p.drive) ? 1 : 0, activo ? 1 : 0,
-    activo ? (c.cuando || (c.activo && !p.activo) ? proximoDe(cuando, ahora) : p.proximo ?? proximoDe(cuando, ahora)) : null, id)
+    (c.titulo?.trim() || p.titulo).slice(0, 80), pedido, JSON.stringify(cuando), (c.drive ?? p.drive) ? 1 : 0, activo ? 1 : 0,
+    activo ? (c.cuando || !p.activo ? proximoDe(cuando, ahora) : p.proximo ?? proximoDe(cuando, ahora)) : null, id)
   return leerProgramado(db, id)!
 }
 
 export function borrarProgramado(db: Db, id: number) {
   db.prepare('DELETE FROM programados WHERE id = ?').run(id)
   return { ok: true }
+}
+
+/** Los que están prendidos con algo sin llenar (los de antes de Fragua #507): a pausa, y se lo dice una vez. */
+export async function pausarIncompletos(db: Db, ids?: number[]): Promise<number> {
+  const xs = listarProgramados(db).filter((p) => p.faltan.length && (ids ? ids.includes(p.id) : p.activo))
+  if (!xs.length) return 0
+  for (const p of xs) db.prepare('UPDATE programados SET activo = 0, proximo = NULL WHERE id = ?').run(p.id)
+  const chat = await import('./chat/index.ts')
+  chat.mensajeDeMastropiero(db, chat.conversacionHoy(db).id, `⏰ ${xs.length === 1 ? 'Un encargo quedó' : `${xs.length} encargos quedaron`} en pausa porque le${xs.length === 1 ? '' : 's'} falta un dato:\n${xs.map((p) => `- #${p.id} ${p.titulo}: ${textoFaltan(p.faltan)}`).join('\n')}\n\nDecímelo acá o llenalo en Programados, y arranca${xs.length === 1 ? '' : 'n'}.`)
+  return xs.length
 }
 
 const INSTRUCCION = `Esto es un ENCARGO PROGRAMADO: él te lo dejó para que lo hagas solo, a esta hora, sin estar presente.
@@ -128,6 +161,7 @@ let corriendo = false
 export async function correrProgramado(db: Db, id: number, ahora = Date.now()): Promise<Programado> {
   const p = leerProgramado(db, id)
   if (!p) throw new Error(`No existe el encargo programado ${id}`)
+  if (p.faltan.length) throw new Error(`Falta llenar ${textoFaltan(p.faltan)}: no lo corrí.`)
   const chat = await import('./chat/index.ts')
   const S = await import('./silencio.ts')
   let cid = p.conversacionId && chat.leerConversacion(db, p.conversacionId) ? p.conversacionId : null
@@ -169,6 +203,7 @@ export async function latidoProgramados(db: Db, ahora = Date.now()): Promise<num
   corriendo = true
   let n = 0
   try {
+    await pausarIncompletos(db)
     const { topeAlcanzado } = await import('./nan.ts')
     const toca = db.prepare('SELECT id FROM programados WHERE activo = 1 AND proximo IS NOT NULL AND proximo <= ? ORDER BY proximo LIMIT 3').all(ahora) as { id: number }[]
     for (const { id } of toca) {

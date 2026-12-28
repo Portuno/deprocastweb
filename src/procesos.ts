@@ -39,7 +39,7 @@ const SISTEMA = `Hacés el discovery del trabajo del jugador con sus propios log
 Para cada uno:
 - "nombre", "minutos_semana" (estimado desde los logs), "evidencia" (qué en los logs lo muestra, una frase).
 - "pasos": el as-is, 3 a 8 pasos: {"paso", "sistema" (app o herramienta, o null), "minutos" (por vez, estimado)}.
-- "tobe": por paso, en el mismo orden: {"destino": "borrar" | "codigo" | "agente" | "persona", "por_que": una frase, "como": si es código o agente, cómo se haría, o null, "encargo": si Mastropiero lo puede hacer solo y cada tanto (buscar, leer su correo o su Drive, resumir, preparar un borrador), {"pedido": el pedido tal cual se lo harías, completo, "cuando": cada cuánto en castellano, como «todos los lunes a las 9» o «de lunes a viernes a las 8»}; si no, null}. Borrá primero: no automatices lo que no hace falta.
+- "tobe": por paso, en el mismo orden: {"destino": "borrar" | "codigo" | "agente" | "persona", "por_que": una frase, "como": si es código o agente, cómo se haría, o null, "encargo": si Mastropiero lo puede hacer solo y cada tanto (buscar, leer su correo o su Drive, resumir, preparar un borrador), {"pedido": el pedido tal cual se lo harías, completo y sin marcadores entre corchetes como [lista] (si depende de un dato que cambia cada vez, no es un encargo: null), "cuando": cada cuánto en castellano, como «todos los lunes a las 9» o «de lunes a viernes a las 8»}; si no, null}. Borrá primero: no automatices lo que no hace falta.
 - "minutos_despues": cuánto quedaría por semana.
 No inventes procesos sin base en los logs. Si hay poco material, menos procesos. Forma: {"procesos": [...]}`
 

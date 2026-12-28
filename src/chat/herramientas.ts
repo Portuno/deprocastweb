@@ -336,21 +336,21 @@ export const HERRAMIENTAS: Herramienta[] = [
   {
     nombre: 'programar_encargo', familia: 'accion',
     descripcion: 'Deja un encargo que hacés SOLO, cada tanto, y del que le mandás el informe (a Hoy, Telegram o WhatsApp; y a su Drive si quiere): «cada lunes a las 9 revisá qué salió sobre X», «todos los días a las 8 resumime los mails importantes», «el 1 de cada mes mirá mis gastos». El pedido, tal como lo harías; el cuándo en castellano («todos los días a las 8», «los lunes y jueves 9:30», «de lunes a viernes a las 8», «cada 6 horas», «el 1 de cada mes a las 10»).',
-    parametros: S({ pedido: str('Qué hacer, completo y concreto'), cuando: str('Cuándo, en castellano'), titulo: str('Un nombre corto'), drive: { type: 'boolean', description: 'Guardar también cada informe en su Drive (Mastropiero/Informes)' } }, ['pedido', 'cuando']),
-    ejecutar: async (a, { db }) => { const p = await (await import('../programados.ts')).crearProgramado(db, { pedido: a.pedido, cuando: a.cuando, titulo: a.titulo, drive: !!a.drive }); return { id: p.id, titulo: p.titulo, cuando: p.cuandoTexto, proximo: p.proximo ? new Date(p.proximo).toLocaleString('es-AR') : null } },
+    parametros: S({ pedido: str('Qué hacer, completo y concreto. Sin marcadores como [lista] o [nombre]: si falta un dato, pedíselo antes'), cuando: str('Cuándo, en castellano'), titulo: str('Un nombre corto'), drive: { type: 'boolean', description: 'Guardar también cada informe en su Drive (Mastropiero/Informes)' } }, ['pedido', 'cuando']),
+    ejecutar: async (a, { db }) => { const p = await (await import('../programados.ts')).crearProgramado(db, { pedido: a.pedido, cuando: a.cuando, titulo: a.titulo, drive: !!a.drive }); return { id: p.id, titulo: p.titulo, ...(p.faltan.length ? { en_pausa: `Falta llenar ${p.faltan.map((f) => `[${f}]`).join(', ')}: pedíselo y pasalo en «llenar» de cambiar_programado` } : {}), cuando: p.cuandoTexto, proximo: p.proximo ? new Date(p.proximo).toLocaleString('es-AR') : null } },
     resumen: (_, r) => `programó «${r?.titulo ?? ''}» (${r?.cuando ?? ''})`,
   },
   {
     nombre: 'ver_programados', familia: 'lectura',
     descripcion: 'Sus encargos programados: qué hacen, cuándo, cuándo es el próximo y el último informe (recortado).',
     parametros: S({}),
-    ejecutar: async (_, { db }) => (await import('../programados.ts')).listarProgramados(db).map((p) => ({ id: p.id, titulo: p.titulo, pedido: recorte(p.pedido, 300), cuando: p.cuandoTexto, activo: p.activo, proximo: p.proximo ? new Date(p.proximo).toLocaleString('es-AR') : null, ultimo: p.ultimo ? new Date(p.ultimo).toLocaleString('es-AR') : null, ultimo_informe: p.resultado ? recorte(p.resultado, 800) : null, error: p.error })),
+    ejecutar: async (_, { db }) => (await import('../programados.ts')).listarProgramados(db).map((p) => ({ id: p.id, titulo: p.titulo, pedido: recorte(p.pedido, 300), cuando: p.cuandoTexto, activo: p.activo, ...(p.faltan.length ? { falta_llenar: p.faltan } : {}), proximo: p.proximo ? new Date(p.proximo).toLocaleString('es-AR') : null, ultimo: p.ultimo ? new Date(p.ultimo).toLocaleString('es-AR') : null, ultimo_informe: p.resultado ? recorte(p.resultado, 800) : null, error: p.error })),
   },
   {
     nombre: 'cambiar_programado', familia: 'accion',
-    descripcion: 'Cambia un encargo programado (por id): pausarlo o reanudarlo (activo), otro pedido, otro cuándo, o guardar los informes en Drive.',
-    parametros: S({ id: int('id del encargo'), activo: { type: 'boolean', description: 'false = pausado' }, pedido: str('El pedido nuevo'), cuando: str('El cuándo nuevo'), drive: { type: 'boolean', description: 'Informes también a su Drive' } }, ['id']),
-    ejecutar: async (a, { db }) => { const p = (await import('../programados.ts')).cambiarProgramado(db, a.id, { activo: a.activo, pedido: a.pedido, cuando: a.cuando, drive: a.drive }); return { id: p.id, titulo: p.titulo, cuando: p.cuandoTexto, activo: p.activo } },
+    descripcion: 'Cambia un encargo programado (por id): pausarlo o reanudarlo (activo), otro pedido, otro cuándo, guardar los informes en Drive, o darle los datos que le faltaban ([lista]…): con eso arranca solo.',
+    parametros: S({ id: int('id del encargo'), llenar: { type: 'array', items: { type: 'object', properties: { marcador: str('Lo que decía entre corchetes'), valor: str('Lo que va ahí, completo') } }, description: 'Los datos que faltaban' }, activo: { type: 'boolean', description: 'false = pausado' }, pedido: str('El pedido nuevo'), cuando: str('El cuándo nuevo'), drive: { type: 'boolean', description: 'Informes también a su Drive' } }, ['id']),
+    ejecutar: async (a, { db }) => { const p = (await import('../programados.ts')).cambiarProgramado(db, a.id, { activo: a.activo, pedido: a.pedido, cuando: a.cuando, drive: a.drive, llenar: Array.isArray(a.llenar) ? Object.fromEntries(a.llenar.map((x: any) => [String(x?.marcador ?? ''), x?.valor])) : undefined }); return { id: p.id, titulo: p.titulo, cuando: p.cuandoTexto, activo: p.activo, ...(p.faltan.length ? { falta_llenar: p.faltan } : {}) } },
     resumen: (_, r) => `cambió «${r?.titulo ?? ''}»`,
   },
   // ─── Gmail (plan v35): leer, buscar y dejar borradores (nunca envía) ───

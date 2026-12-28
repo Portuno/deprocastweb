@@ -1082,7 +1082,7 @@ const rutas: [string, RegExp, Ruta][] = [
   ['GET', /^\/api\/programados$/, async () => (await import('./programados.ts')).listarProgramados(db)],
   ['POST', /^\/api\/programados$/, async (b) => (await import('./programados.ts')).crearProgramado(db, { titulo: b.titulo, pedido: String(b.pedido ?? ''), cuando: String(b.cuando ?? ''), drive: !!b.drive })],
   ['POST', /^\/api\/programados\/interpretar$/, async (b) => { const p = await import('./programados.ts'); const c = p.interpretarCuando(String(b.cuando ?? '')); return { cuando: p.describirCuando(c), proximo: p.proximoDe(c, Date.now()) } }],
-  ['POST', /^\/api\/programados\/(\d+)$/, async (b, [x]) => (await import('./programados.ts')).cambiarProgramado(db, id(x), { titulo: b.titulo, pedido: b.pedido, cuando: b.cuando, drive: b.drive, activo: b.activo })],
+  ['POST', /^\/api\/programados\/(\d+)$/, async (b, [x]) => (await import('./programados.ts')).cambiarProgramado(db, id(x), { titulo: b.titulo, pedido: b.pedido, cuando: b.cuando, drive: b.drive, activo: b.activo, llenar: b.llenar && typeof b.llenar === 'object' ? b.llenar : undefined })],
   ['POST', /^\/api\/programados\/(\d+)\/correr$/, async (_, [x]) => {
     const p = await import('./programados.ts')
     // De fondo: un informe puede tardar minutos (la pantalla pregunta después).

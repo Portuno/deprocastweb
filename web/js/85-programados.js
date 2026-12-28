@@ -32,7 +32,7 @@ async function montarProgramados() {
   f.onsubmit = async (ev) => {
     ev.preventDefault()
     const d = Object.fromEntries(new FormData(f))
-    try { const p = await api('/programados', { ...d, drive: !!d.drive }); toast(`Programado<small>${esc(p.cuandoTexto)}</small>`, 'suave'); f.reset(); $('#prg-cuando').textContent = ''; pintarProgramados() } catch (e) { error(e) }
+    try { const p = await api('/programados', { ...d, drive: !!d.drive }); toast(p.faltan.length ? `Guardado, en pausa<small>Falta: ${esc(p.faltan.join(', '))}</small>` : `Programado<small>${esc(p.cuandoTexto)}</small>`, 'suave'); f.reset(); $('#prg-cuando').textContent = ''; pintarProgramados() } catch (e) { error(e) }
   }
   pintarProgramados()
 }
@@ -44,21 +44,29 @@ async function pintarProgramados() {
   try { ps = await api('/programados') } catch (e) { return error(e) }
   const fecha = (ms) => (ms ? new Date(ms).toLocaleString('es-AR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
   cont.innerHTML = ps.length ? ps.map((p) => `<article class="tarjeta prg-item ${p.activo ? '' : 'pausado'}" data-prg="${p.id}">
-      <header class="fila entre"><h3>${esc(p.titulo)}</h3><span class="chip">${p.activo ? esc(p.cuandoTexto) : 'en pausa'}</span></header>
+      <header class="fila entre"><h3>${esc(p.titulo)}</h3><span class="chip">${p.activo ? esc(p.cuandoTexto) : p.faltan.length ? 'falta un dato' : 'en pausa'}</span></header>
       <p class="tenue chico">${esc(p.pedido)}</p>
       <p class="chico">${p.activo ? `Próximo: <b>${fecha(p.proximo)}</b> · ` : ''}Último: ${fecha(p.ultimo)}${p.drive ? ' · también a tu Drive' : ''}${p.error ? ` · <span class="mal">falló: ${esc(p.error)}</span>` : ''}</p>
       ${p.resultado ? `<details class="prg-informe"><summary>El último informe</summary><div class="prg-texto">${esc(p.resultado)}</div></details>` : ''}
-      <div class="fila"><button class="btn btn-chico" data-prg-correr>▶ Correr ahora</button><button class="btn btn-chico" data-prg-pausa>${p.activo ? 'Pausar' : 'Reanudar'}</button><button class="btn btn-chico btn-peligro" data-prg-borrar>Borrar</button></div>
+      ${p.faltan.length ? `<form class="prg-llenar" data-prg-llenar>${p.faltan.map((f) => `<label class="campo">${esc(f)}<textarea name="${esc(f)}" rows="2" required></textarea></label>`).join('')}<button class="btn btn-primario btn-chico">Guardar y activar</button></form>` : ''}
+      <div class="fila">${p.faltan.length ? '' : `<button class="btn btn-chico" data-prg-correr>▶ Correr ahora</button><button class="btn btn-chico" data-prg-pausa>${p.activo ? 'Pausar' : 'Reanudar'}</button>`}<button class="btn btn-chico btn-peligro" data-prg-borrar>Borrar</button></div>
     </article>`).join('') : '<div class="vacio"><p>Todavía no hay encargos programados. Probá con una de las ideas de arriba.</p></div>'
   $$('[data-prg]', cont).forEach((el) => {
     const id = Number(el.dataset.prg)
     const p = ps.find((x) => x.id === id)
+    if (p.faltan.length) {
+      $('[data-prg-llenar]', el).onsubmit = async (e) => {
+        e.preventDefault()
+        try { const x = await api(`/programados/${id}`, { llenar: Object.fromEntries(new FormData(e.target)) }); if (x.activo) toast(`Activado<small>${esc(x.cuandoTexto)}</small>`, 'suave'); pintarProgramados() } catch (y) { error(y) }
+      }
+    } else {
     $('[data-prg-correr]', el).onclick = async (e) => {
       e.target.disabled = true
       e.target.textContent = 'Corriendo…'
       try { await api(`/programados/${id}/correr`, {}); toast('Lo estoy haciendo<small>El informe llega a Hoy en unos minutos.</small>') ; esperarProgramado(id, p.ultimo) } catch (x) { error(x); e.target.disabled = false }
     }
     $('[data-prg-pausa]', el).onclick = async () => { try { await api(`/programados/${id}`, { activo: !p.activo }); pintarProgramados() } catch (x) { error(x) } }
+    }
     $('[data-prg-borrar]', el).onclick = async () => { if (!(await confirmar(`¿Borrar «${p.titulo}»?`, { si: 'Borrar', peligro: true }))) return; try { await api(`/programados/${id}/borrar`, {}); pintarProgramados() } catch (x) { error(x) } }
   })
 }

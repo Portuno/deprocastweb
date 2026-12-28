@@ -3144,7 +3144,9 @@ span.ej-chip { cursor: default; }
 .prg-item { display: grid; gap: var(--e-2); padding: var(--e-4); }
 .prg-item h3 { margin: 0; font-size: var(--t-5); }
 .prg-item p { margin: 0; }
-.prg-item.pausado { opacity: .7; }
+.prg-item.pausado:not(:has(.prg-llenar)) { opacity: .7; }
+.prg-llenar { display: grid; gap: var(--e-2); justify-items: start; }
+.prg-llenar .campo, .prg-llenar textarea { width: 100%; }
 .prg-item .mal { color: var(--mal); }
 .prg-informe summary { cursor: pointer; font-size: var(--t-3); color: var(--acento-texto); }
 .prg-texto { white-space: pre-wrap; line-height: 1.55; font-size: var(--t-3); margin-top: var(--e-2); max-height: 420px; overflow-y: auto; }

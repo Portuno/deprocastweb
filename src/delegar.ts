@@ -36,7 +36,10 @@ export async function resolverEncargoSugerido(db: Db, id: number, accion: 'acept
   const e = deFila(r)
   db.prepare('UPDATE encargos_sugeridos SET estado = ? WHERE id = ?').run(accion === 'aceptar' ? 'aceptado' : 'descartado', id)
   if (accion === 'descartar') return { ok: true }
-  return (await import('./programados.ts')).crearProgramado(db, { titulo: e.titulo, pedido: cambios.pedido?.trim() || e.pedido, cuando: cambios.cuando?.trim() || e.cuando }, ahora)
+  const P = await import('./programados.ts')
+  const p = P.crearProgramado(db, { titulo: e.titulo, pedido: cambios.pedido?.trim() || e.pedido, cuando: cambios.cuando?.trim() || e.cuando }, ahora)
+  if (p.faltan.length) await P.pausarIncompletos(db, [p.id]) // le pide el dato (Fragua #507)
+  return p
 }
 
 /**
