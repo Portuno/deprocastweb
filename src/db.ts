@@ -2813,6 +2813,9 @@ CREATE INDEX IF NOT EXISTS corpus_nivel ON corpus(nivel, fecha);
 -- Lo propio con su fecha, sin leer la fila (el contenido): Personas cuenta desde acá la última pieza propia de cada uno.
 CREATE INDEX IF NOT EXISTS corpus_propia ON corpus(nivel, id, fecha, creado_en);
 CREATE INDEX IF NOT EXISTS corpus_estado ON corpus(estado);
+-- Fragua #388: lo que ordena una búsqueda (y la fecha), sin leer la fila: en la fila, estas columnas van después del texto
+-- entero, y cada coincidencia del FTS lo leía del disco.
+CREATE INDEX IF NOT EXISTS corpus_orden ON corpus(id, nivel, estado, peso, fecha);
 -- Fragua #324: el OCR busca sus pendientes cada 10 min sin recorrer todo el corpus.
 CREATE INDEX IF NOT EXISTS corpus_ocr ON corpus(json_extract(meta, '$.ocr'));
 -- El recuento por nivel del estado (cada 7 s): sin esto leía cada pieza entera (235 ms a la escala de la nube).

@@ -3355,9 +3355,15 @@ ${a.detalle ?? ''}`)
     descripcion: 'Lee cualquier link en Markdown limpio (sin menús ni pies): páginas comunes y las que se arman con JavaScript, Google Docs/Sheets/Slides, PDF, Wikipedia, un hilo de Reddit con comentarios, un video de YouTube con su transcripción, un repo de GitHub con su README o un issue con sus comentarios, un tweet, una empresa o artículo de LinkedIn, la vista previa de Instagram o Facebook. De a tramos de unos 10.000 caracteres. Si la respuesta trae `sigue`, hay más: pedí el tramo siguiente con desde=sigue hasta llegar al final (no le digas que se corta: seguí leyendo). Si el link ya está guardado en el corpus (los que él manda se guardan enteros solos), lee lo guardado, completo.',
     parametros: S({ url: str('URL'), desde: int('Desde qué carácter seguir (el `sigue` del tramo anterior); vacío = desde el principio') }, ['url']),
     ejecutar: async (a, { db }) => {
-      const { leer, normalizarUrl, tramo } = await import('../lector/index.ts')
+      const { leer, leerEntero, normalizarUrl, tramo } = await import('../lector/index.ts')
       const guardada = db.prepare('SELECT id, titulo, contenido FROM corpus WHERE origen_id = ?').get(`url:${normalizarUrl(a.url)}`) as { id: number; titulo: string; contenido: string } | undefined
       if (guardada?.contenido?.trim()) return { titulo: guardada.titulo, pieza: guardada.id, ...tramo(guardada.contenido, a.desde ?? 0) }
+      // Un post de Instagram dice lo suyo adentro de las imágenes: se leen todas sus láminas (Fragua #481).
+      const { ES_POST_INSTAGRAM } = await import('../lector/instagram.ts')
+      if (ES_POST_INSTAGRAM.test(a.url)) {
+        const x = await leerEntero(db, a.url).catch(() => null)
+        if (x?.fuente === 'instagram') return { titulo: x.titulo, ...tramo(x.markdown, a.desde ?? 0), aviso: x.aviso, via: 'el embed de Instagram' }
+      }
       // Por explorar (plan v31): elige el canal por el sitio y, si uno falla, prueba el siguiente (Jina, Exa…).
       const ex = await import('../explorar/index.ts')
       const { errorEnRespuesta, parametroRechazado, consultaMalArmada } = await import('../fallos.ts')
@@ -3586,7 +3592,7 @@ ${a.detalle ?? ''}`)
   },
   {
     nombre: 'crear_en_taller', familia: 'accion',
-    descripcion: `El Taller crea cosas: un juego (HTML jugable), una imagen (con aspecto, estilo y variantes), una voz (texto leído), una charla a dos voces (corta, sobre un tema de su archivo; o un podcast con los minutos que pida, desde sus temas y su contexto, en capítulos), un personaje (ficha + retrato + voz; puede salir de alguien de su mundo), un video corto (guion, imágenes, voz, montaje), o un visual para entender un concepto (diagrama: piezas y relaciones como un circuito; simulacion: algo que se mueve, como una proteína; movimiento: un ejercicio del cuerpo). Todo pasa por la cola del Taller, de a uno: decile que lo va a ver en Taller (o en su clase). Voces: ${Object.entries(VOCES).map(([k, v]) => `${k} (${v})`).join(', ')}.`,
+    descripcion: `El Taller crea cosas: un juego (HTML jugable), una imagen (con aspecto, estilo y variantes), una voz (texto leído), una charla a dos voces (corta, sobre un tema de su archivo; un podcast con los minutos que pida, desde sus temas y su contexto, en capítulos; una clase de su Academia en audio, al nivel que pida, con «dominio»; o un debate sobre un cuaderno, con «cuaderno»: esos dos le llegan solos a su canal), un personaje (ficha + retrato + voz; puede salir de alguien de su mundo), un video corto (guion, imágenes, voz, montaje), o un visual para entender un concepto (diagrama: piezas y relaciones como un circuito; simulacion: algo que se mueve, como una proteína; movimiento: un ejercicio del cuerpo). Todo pasa por la cola del Taller, de a uno: decile que lo va a ver en Taller (o en su clase). Voces: ${Object.entries(VOCES).map(([k, v]) => `${k} (${v})`).join(', ')}.`,
     parametros: S({
       tipo: str('Qué crear', { enum: ['juego', 'imagen', 'voz', 'charla', 'personaje', 'video', 'visual'] }), pedido: str('Lo que pide, con todo el detalle que dio (para una charla: el tema; para un visual: qué tiene que mostrar)'), voz: str('Voz (para voz, video)'),
       personaje: int('id de un personaje del Taller (para un video o un juego)'), entidad: int('id de una persona, proyecto o entidad de su mundo (para un personaje o un juego que salga de ahí)'),
@@ -3594,13 +3600,20 @@ ${a.detalle ?? ''}`)
       formato: str('Video: 16:9, 9:16 (vertical, para reels) o 1:1', { enum: ['16:9', '9:16', '1:1'] }), escenas: int('Video: cuántas escenas (3 a 8)'),
       clase: str('Visual: qué clase', { enum: Object.keys(CLASES_VISUAL) }), concepto: str('Visual: el concepto, corto («ley de Ohm», «plegado de una proteína», «sentadilla»)'),
       minutos: int('Charla: cuántos minutos tiene que durar (formato podcast, de 1 a 40). Con esto el guion sale de los temas y el contexto que él da, en capítulos, con el largo respetado'), contexto: str('Charla con minutos: el contexto que dio (datos, enfoque, a quién va dirigido), tal cual'), usar_archivo: bool('Charla con minutos: false si quiere que salga solo de lo que dio, sin su archivo'),
+      dominio: str('Charla: qué dominio de su Academia dar en clase (nombre o id); por defecto, 10 minutos'), nivel: int('Clase: 1 Niño de 10, 2 Instituto, 3 Universitario, 4 Aplicado, 5 Experto, 6 Frontera; vacío = el suyo'), cuaderno: str('Charla: el cuaderno a debatir (nombre o id); por defecto, 30 minutos'),
     }, ['tipo', 'pedido']),
-    ejecutar: (a, { db }) => {
+    ejecutar: async (a, { db }) => {
       if (a.tipo === 'visual') {
         const r = pedirVisual(db, { clase: a.clase ?? 'diagrama', pedido: a.pedido, concepto: a.concepto ?? a.pedido.slice(0, 80), origen: 'chat', prioridad: 8 })
         return r.degradado ? { error: `No lo puedo dibujar ahora: ${r.degradado}` } : { artefacto: r.artefactoId, yaExistia: r.desdeCache, donde: 'Taller' }
       }
       if (!['juego', 'imagen', 'voz', 'charla', 'personaje', 'video'].includes(a.tipo)) return { error: 'Tipo inválido' }
+      if (a.tipo === 'charla' && (a.dominio || a.cuaderno)) {
+        const { pedirAudio } = await import('../audio-demanda.ts')
+        let p: ReturnType<typeof pedirAudio>
+        try { p = pedirAudio(db, a) } catch (e) { return { error: e instanceof Error ? e.message : String(e) } }
+        return { encolado: encolarTaller(db, { tipo: 'crear', args: p.args, titulo: p.titulo, prioridad: 9, origen: 'chat' }).id, titulo: p.titulo, minutos: p.args.minutos, llega: 'a su canal, solo, cuando termine de grabarse' }
+      }
       const t = encolarTaller(db, { tipo: 'crear', args: a, titulo: String(a.pedido).slice(0, 80), prioridad: 8, origen: 'chat' })
       return { encolado: t.id, donde: 'Taller' }
     },

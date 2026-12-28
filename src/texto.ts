@@ -20,3 +20,15 @@ export function numerosDeLista(texto: string): number[] {
   }
   return ns
 }
+
+/**
+ * Corta un texto a lo sumo en `max` caracteres, en un espacio (nunca a mitad de una palabra) y diciendo que sigue. Un
+ * slice pelado dejaba «Whats · (1) G» como si eso fuera todo (Fragua #506). marca: '' para no decirlo.
+ */
+export function cortar(texto: string, max: number, marca = ' […sigue]'): string {
+  const t = String(texto ?? '').trim()
+  if (t.length <= max) return t
+  const s = t.slice(0, max)
+  const i = s.search(/\s\S*$/)
+  return `${(i > max * 0.6 ? s.slice(0, i) : s).trimEnd()}${marca}`
+}

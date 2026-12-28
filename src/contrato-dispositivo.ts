@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 26
+export const VERSION = 27
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -114,7 +114,7 @@ export const RUTAS: Ruta[] = [
   { ruta: 'voces', metodo: 'GET', para: 'Las voces de los agentes (Fragua #458): una tarjeta por agente con su voz asignada, y las voces de la nube', da: '{ agentes[{clave, nombre, para, input, proceso, output, hoy, voz{telefono, nube, vivo, velocidad, tono, idioma, citas, timbre, intensidad}}], nube{id: nombre}, vivo[{id, nombre, genero, tono, descripcion}], timbres[{id, nombre, para}] (2.27) }', desde: '2.23' },
   { ruta: 'voces', metodo: 'POST', para: 'Asignar (o cambiar) la voz de un agente; queda en la nube', pide: '{ clave, voz{telefono?, nube?, vivo?, velocidad?, tono?, idioma?, citas?, timbre?, intensidad? (2.27)} }', da: '{ clave, voz } (422: agente o voz que no existe)', desde: '2.23' },
   { ruta: 'voces/probar', metodo: 'POST', para: 'Probar una voz de la nube antes de asignarla: el mp3 de una frase corta', pide: '{ nube | vivo, texto?, timbre?, intensidad? (2.27: con el timbre, Fragua #477) }', da: '{ audio: base64, tipo: mp3|wav }', desde: '2.23' },
-  { ruta: 'llamada', metodo: 'POST', para: 'Una llamada en vivo con un agente (Fragua #457): empezar (o retomar si cortó hace menos de 10 min) y terminar (queda en el Diario y, si habló, como pieza suya)', pide: '{ que: empezar|terminar|token, id?, agente?, vivo?: true (2.24: tiempo real), turnos?[{quien: el|agente, texto, en}], uso?{entrada, salida, ms, modelo} }', da: '{ id, agente, inicio, fin, cortes, piezaId, retomada?, vivo?{url, token, modelo, voz, idioma, silencioMs, instrucciones, timbre?, intensidad? (2.27: el teléfono aplica el timbre con src/timbres.ts)}, sinVivo? | minutos, turnos | token }', desde: '2.23' },
+  { ruta: 'llamada', metodo: 'POST', para: 'Una llamada en vivo con un agente (Fragua #457): empezar (o retomar si cortó hace menos de 10 min) y terminar (queda en el Diario y, si habló, como pieza suya)', pide: '{ que: empezar|terminar|token, id?, agente?, vivo?: true (2.24: tiempo real), turnos?[{quien: el|agente, texto, en}], uso?{entrada, salida, ms, modelo}, eventos?[{en, que: silencio|vacia|reconexion|volvio|error, detalle}] (2.29: cómo anduvo el canal, Fragua #493) }', da: '{ id, agente, inicio, fin, cortes, piezaId, retomada?, vivo?{url, token, modelo, voz, idioma, silencioMs, instrucciones, timbre?, intensidad? (2.27: el teléfono aplica el timbre con src/timbres.ts)}, sinVivo? | minutos, turnos | token }', desde: '2.23' },
   { ruta: 'marca', metodo: 'POST', para: 'Marcar un momento mientras graba (Fragua #460): queda la hora y, si hay, una nota; aparece en el Diario', pide: '{ en?, nota? }', da: '{ id, en, nota }', desde: '2.23' },
   { ruta: 'academia', metodo: 'GET', para: 'La práctica de la Academia: una tanda de 12 preguntas de un dominio y nivel (las mismas de la web); sin dom, el que toca. Si faltan preguntas, se preparan en la nube y vuelve preparando', pide: '?dom=&n= | ?azar=1', da: '{ tema{dom, n, nombre, casa, nivel, verificado, mejor}, preguntas[{id, q, ops[], c, ex}], preparando, aprueba }', desde: '2.25' },
   { ruta: 'academia', metodo: 'POST', para: 'Anotar una tanda de la práctica en el perfil de la Academia (lo ve la web) y, si pasó y lo pide, dar el nivel por aprobado', pide: '{ dom, n, respuestas?[{id, ok}], aprobar? }', da: '{ ok, tot, paso, minimo, tema }', desde: '2.25' },

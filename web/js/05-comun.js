@@ -72,3 +72,27 @@ function valorDeTecla(e, { conDescartar = true } = {}) {
   return v === 0 && !conDescartar ? null : v
 }
 const TECLA_DE = (n) => (n === 10 ? '0' : n === 11 ? '. (o q)' : n === 12 ? 'Enter (o w)' : String(n))
+
+// ─── audio a demanda (Fragua #484) ───
+const NIVELES_AUDIO = ['Niño de 10', 'Instituto', 'Universitario', 'Aplicado', 'Experto', 'Frontera']
+/** Una clase o un debate en audio, que llega solo a su canal. de: { sesion } o { cuaderno }. */
+function pedirAudioA(titulo, de, { minutos, nivel, alPedir } = {}) {
+  const largos = [...new Set([5, 10, 20, 30, 40, minutos])].sort((a, b) => a - b)
+  abrirModal(`<button class="btn btn-chico cerrar" data-cerrar>✕</button><h2>${esc(titulo)}</h2>
+    <form id="audio-form">
+      ${nivel ? `<label class="campo">Nivel<select name="nivel">${NIVELES_AUDIO.map((n, i) => `<option value="${i + 1}" ${i + 1 === nivel ? 'selected' : ''}>${i + 1} · ${n}</option>`).join('')}</select></label>` : ''}
+      <label class="campo">Dura<select name="minutos">${largos.map((m) => `<option value="${m}" ${m === minutos ? 'selected' : ''}>${m} minutos</option>`).join('')}</select></label>
+      <div class="fila mt-3"><button class="btn btn-primario">📨 Mandámelo</button></div>
+    </form>`)
+  $('#audio-form').onsubmit = async (ev) => {
+    ev.preventDefault()
+    const b = $('button.btn-primario', ev.target)
+    b.disabled = true
+    try {
+      await api('/audio', { ...de, ...Object.fromEntries(new FormData(ev.target)) })
+      cerrarModal()
+      toast('Grabándolo<small>Te llega cuando esté. También queda en el Taller.</small>', 'suave')
+      alPedir?.()
+    } catch (e) { b.disabled = false; error(e) }
+  }
+}

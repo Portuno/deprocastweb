@@ -1,5 +1,5 @@
 {
-  "version": 26,
+  "version": 27,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -674,7 +674,7 @@
       "ruta": "llamada",
       "metodo": "POST",
       "para": "Una llamada en vivo con un agente (Fragua #457): empezar (o retomar si cortó hace menos de 10 min) y terminar (queda en el Diario y, si habló, como pieza suya)",
-      "pide": "{ que: empezar|terminar|token, id?, agente?, vivo?: true (2.24: tiempo real), turnos?[{quien: el|agente, texto, en}], uso?{entrada, salida, ms, modelo} }",
+      "pide": "{ que: empezar|terminar|token, id?, agente?, vivo?: true (2.24: tiempo real), turnos?[{quien: el|agente, texto, en}], uso?{entrada, salida, ms, modelo}, eventos?[{en, que: silencio|vacia|reconexion|volvio|error, detalle}] (2.29: cómo anduvo el canal, Fragua #493) }",
       "da": "{ id, agente, inicio, fin, cortes, piezaId, retomada?, vivo?{url, token, modelo, voz, idioma, silencioMs, instrucciones, timbre?, intensidad? (2.27: el teléfono aplica el timbre con src/timbres.ts)}, sinVivo? | minutos, turnos | token }",
       "desde": "2.23"
     },

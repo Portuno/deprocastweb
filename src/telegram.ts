@@ -14,7 +14,7 @@ import { asegurarFuente, corregirPieza, insertar } from './corpus.ts'
 import { escribaDeMemoria } from './memoria.ts'
 import fs from 'node:fs'
 import { ajuste, fechaLocal, fijarAjuste, type Db } from './db.ts'
-import { conversacionHoy, enviar, esperarFinDeTurno, estaPensando, mensajeDeMastropiero, mensajes } from './chat/index.ts'
+import { conversacionHoy, enviar, esperarFinDeTurno, estaPensando, mensajeDeMastropiero, mensajes, ultimoMensajeId } from './chat/index.ts'
 import { HERRAMIENTAS as herramientasLista } from './chat/herramientas.ts'
 import { nanTranscribir } from './nan.ts'
 import { arrancarRun, arranqueDeRun, conAvance, descartarRun, enCurso, listarMisiones, listarRuns, marcarSecundaria, misionesDeRun, runActual, semanaDe } from './misiones.ts'
@@ -709,7 +709,7 @@ async function conversar(db: Db, texto: string, o: { porVoz?: boolean; pedido?: 
   const enviarAca = () => (otroCanal() ? enviar(db, c.id, texto, opc) : turnoTelegram.run(true, () => enviar(db, c.id, texto, opc)))
   if (estaPensando(c.id)) {
     await escribiendo()?.catch(() => {})
-    const antes = mensajes(db, c.id).at(-1)?.id ?? 0
+    const antes = ultimoMensajeId(db, c.id)
     const p = enviarAca()
     canal?.entregado?.()
     const r = await p
@@ -720,7 +720,7 @@ async function conversar(db: Db, texto: string, o: { porVoz?: boolean; pedido?: 
     if (duenoDelTurno.get(c.id) !== nombreCanal()) void entregarAlTerminar(db, c.id, antes).catch((e) => console.error(`  ${nombreCanal().toLowerCase()}: no pude entregar la respuesta: ${e instanceof Error ? e.message : e}`))
     return
   }
-  const desde = mensajes(db, c.id).at(-1)?.id ?? 0
+  const desde = ultimoMensajeId(db, c.id)
   await escribiendo()?.catch(() => {})
   duenoDelTurno.set(c.id, nombreCanal())
   const p = enviarAca()

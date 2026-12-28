@@ -7,6 +7,7 @@
  * - El estado de la captura visto desde acá (la última vez que llegó cada cosa) y los errores que reporta la app.
  */
 import { fechaLocal, type Db } from './db.ts'
+import { registrarFallo } from './fallos.ts'
 
 const hm = (t: number) => new Date(t).toTimeString().slice(0, 5)
 const aMin = (h: string) => { const [a, b] = h.split(':').map(Number); return a * 60 + b }
@@ -114,6 +115,8 @@ export function anotarError(db: Db, dispId: number, e: any, ahora = Date.now()):
   db.prepare('INSERT INTO errores_telefono (dispositivo_id, en, donde, mensaje, pila, version, recibido) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(dispId, en, e?.donde ? String(e.donde).slice(0, 80) : null, mensaje, e?.pila ? String(e.pila).slice(0, 4000) : null, e?.version ? String(e.version).slice(0, 40) : null, ahora)
   db.prepare('DELETE FROM errores_telefono WHERE recibido < ?').run(ahora - 30 * 86_400_000)
+  // También con los demás errores: el Estado y el centinela los ven (Fragua #492).
+  registrarFallo(db, { origen: 'telefono', mensaje, donde: e?.donde ? String(e.donde).slice(0, 80) : null }, ahora)
   return true
 }
 

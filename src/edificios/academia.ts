@@ -71,7 +71,7 @@ export type DominioG = {
 type Obra = { tipo: string; titulo: string; autor?: string; url?: string; nivel?: number; porque?: string }
 export type CorpusG = { formato: string; version: string; casas: { id: string; nombre: string; dominios: string[] }[]; dominios: DominioG[]; escala: { nivel: number; nombre: string }[]; biblioteca?: Record<string, { obras?: Obra[] }> }
 
-type Indice = { docs: { dominio: string; nivel: number; tema: string | null; tf: Map<string, number>; largo: number }[]; df: Map<string, number>; medio: number; nombres: Map<string, Set<string>> }
+type Indice = { docs: { dominio: string; nivel: number; tema: string | null; tf: Map<string, number>; largo: number }[]; porRaiz: Map<string, { doc: number; f: number }[]>; df: Map<string, number>; medio: number; nombres: Map<string, Set<string>> }
 let cacheCorpus: { mtime: number; c: CorpusG; idx: Indice } | null = null
 
 /** El corpus cargado (o null si todavía no se subió). Se relee solo si el archivo cambió. */
@@ -113,7 +113,10 @@ function indexar(c: CorpusG): Indice {
   }
   const df = new Map<string, number>()
   for (const x of docs) for (const w of x.tf.keys()) df.set(w, (df.get(w) ?? 0) + 1)
-  return { docs, df, medio: docs.reduce((s, x) => s + x.largo, 0) / Math.max(1, docs.length), nombres }
+  // Fragua #388: en qué temas está cada raíz. Clasificar miraba cada palabra contra los ~2.200 temas, por cada texto.
+  const porRaiz: Indice['porRaiz'] = new Map()
+  for (const [i, x] of docs.entries()) for (const [w, f] of x.tf) { const xs = porRaiz.get(w); if (xs) xs.push({ doc: i, f }); else porRaiz.set(w, [{ doc: i, f }]) }
+  return { docs, porRaiz, df, medio: docs.reduce((s, x) => s + x.largo, 0) / Math.max(1, docs.length), nombres }
 }
 
 export type Coincidencia = { dominio: string; nombre: string; nivel: number; tema: string | null; temaTexto: string | null; puntaje: number; palabras: number }
@@ -130,20 +133,30 @@ export function clasificar(texto: string, o: { min?: number; max?: number; nivel
   if (!q.length) return []
   const N = idx.docs.length
   const mejor = new Map<string, Coincidencia>()
-  for (const d of idx.docs) {
-    let s = 0
-    let n = 0
-    for (const w of q) {
-      const f = d.tf.get(w)
-      if (!f) continue
-      n++
-      const idf = Math.log(1 + (N - (idx.df.get(w) ?? 0) + 0.5) / ((idx.df.get(w) ?? 0) + 0.5))
-      s += idf * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * d.largo / idx.medio))
+  const puntos = new Float64Array(N)
+  const comunes = new Uint16Array(N)
+  for (const w of q) {
+    const df = idx.df.get(w) ?? 0
+    const idf = Math.log(1 + (N - df + 0.5) / (df + 0.5))
+    for (const { doc, f } of idx.porRaiz.get(w) ?? []) {
+      comunes[doc]++
+      puntos[doc] += idf * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * idx.docs[doc].largo / idx.medio))
     }
-    const nombra = q.some((w) => idx.nombres.get(d.dominio)?.has(w))
+  }
+  // Lo que depende del dominio (si el texto lo nombra, en qué nivel está él) se averigua una vez por dominio.
+  const nombrados = new Map<string, boolean>()
+  const niveles = new Map<string, number | null>()
+  for (let i = 0; i < N; i++) {
+    const n = comunes[i]
+    if (!n) continue
+    const d = idx.docs[i]
+    let s = puntos[i]
+    let nombra = nombrados.get(d.dominio)
+    if (nombra === undefined) nombrados.set(d.dominio, nombra = q.some((w) => idx.nombres.get(d.dominio)?.has(w)))
     if (n < 2 && !nombra) continue
     // Cerca del nivel en que está (si se sabe): el tema de su nivel gana a uno igual de parecido tres niveles arriba.
-    const cerca = o.nivelCerca?.(d.dominio)
+    let cerca = niveles.get(d.dominio)
+    if (cerca === undefined) niveles.set(d.dominio, cerca = o.nivelCerca?.(d.dominio) ?? null)
     if (cerca != null) s *= 1 - Math.min(0.3, Math.abs(d.nivel - cerca) * 0.08)
     const ya = mejor.get(d.dominio)
     if (!ya || s > ya.puntaje) mejor.set(d.dominio, { dominio: d.dominio, nombre: '', nivel: d.nivel, tema: d.tema, temaTexto: null, puntaje: s, palabras: n })

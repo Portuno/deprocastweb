@@ -11,7 +11,7 @@ import { horarioParaPrompt } from '../horario.ts'
 import { yoParaPrompt } from '../yo.ts'
 import { anotarUso } from '../uso.ts'
 import { afirmaAccion, correccionesParaPrompt, pareceCorreccion, registrarCorreccion } from './correcciones.ts'
-import { armarHistorial } from './historial.ts'
+import { armarHistorial, leerDesde } from './historial.ts'
 import { marcarErrorDesdeElChat } from '../registro-turnos.ts'
 import { comoTexto } from './adjuntos.ts'
 import { ajuste, fechaLocal, type Db } from '../db.ts'
@@ -175,6 +175,9 @@ export function archivarConversacion(db: Db, id: number) {
 export function mensajes(db: Db, id: number, desde = 0): Mensaje[] {
   return db.prepare(`${CON_FB} WHERE m.conversacion_id = ? AND m.id > ? ORDER BY m.id`).all(id, desde).map(msj)
 }
+
+/** El id del último mensaje (0 si no hay), sin leer la conversación. */
+export const ultimoMensajeId = (db: Db, id: number) => (db.prepare('SELECT MAX(id) AS n FROM mensajes WHERE conversacion_id = ?').get(id) as { n: number | null }).n ?? 0
 
 /**
  * Para la pantalla: los últimos n mensajes (o los n anteriores a «antes»), empezando en un mensaje suyo para no cortar un
@@ -805,7 +808,8 @@ async function turno(db: Db, cid: number, c: Conversacion, texto: string, o: Opc
   const vivo: EnVivo = { borrador: '', herramienta: null, argumentos: null }
   enVivo.set(cid, vivo)
   try {
-    const historial = mensajes(db, cid)
+    // Fragua #388: lo que ya cubre el resumen no se lee (la charla de Hoy junta miles). El diario no usa resumen.
+    const historial = mensajes(db, cid, c.con === MASTROPIERO && c.modo === 'diario' ? 0 : leerDesde(db, cid))
     visto.set(cid, Math.max(hasta, ...historial.filter((m) => m.rol === 'operador').map((m) => m.id)))
     // Con Mastropiero (fuera del diario), el tipo de turno decide cuánto contexto se arma; el historial y lo de su archivo
     // se buscan a la vez (antes, uno después del otro).

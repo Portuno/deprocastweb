@@ -260,6 +260,9 @@ Forma: {"titulo": string, "turnos": [{"quien": "A" | "B", "texto": string}]}
 - Entre 14 y 24 turnos, cada uno de 1 a 4 oraciones. Arranca enganchando y cierra con una idea para llevarse.
 - Solo lo que está en las fuentes.`
 
+/** El debate que grabó el Taller (Fragua #484) queda también en el cuaderno, con su transcripción. */
+export const notaDeAudio = (db: Db, id: number, texto: string, artefactoId: number, ahora = Date.now()): Nota => guardar(db, id, { tipo: 'audio', texto, artefactoId }, ahora)
+
 /** Lo que se está haciendo en segundo plano, por cuaderno (la charla tarda minutos). */
 export const haciendo = new Map<number, string>()
 

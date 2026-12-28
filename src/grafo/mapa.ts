@@ -77,11 +77,13 @@ export async function resumir(db: Db, g: Grafo, f: Foto, o: { max?: number; ahor
   const { topeAlcanzado } = await import('../nan.ts')
   const tope = topeAlcanzado(db, o.ahora ?? Date.now())
   if (tope) return { zonas: zonas(db, g, f, max), nuevas: 0, aviso: tope }
-  const bloques = faltan.map((z, k) => {
+  const bloques: string[] = []
+  for (const [k, z] of faltan.entries()) {
     const [a, b] = centrales(f, z.com)
     const fs = a ? fragmentos(db, g.id, f.id, a, b ?? null, 3) : []
-    return `Grupo ${k + 1}: ${z.top.join(', ')}\n${fs.map((x) => `- ${x.texto.replace(/[«»]/g, '').slice(0, 360)}`).join('\n')}`
-  })
+    bloques.push(`Grupo ${k + 1}: ${z.top.join(', ')}\n${fs.map((x) => `- ${x.texto.replace(/[«»]/g, '').slice(0, 360)}`).join('\n')}`)
+    await new Promise<void>((ok) => setImmediate(ok)) // Fragua #388: una búsqueda por zona; entre una y otra, el servidor atiende
+  }
   const r = await modelo(db, SISTEMA_ZONAS, bloques.join('\n\n'))
   const ins = db.prepare(`INSERT INTO grafo_resumenes (grafo_id, firma, top, titulo, resumen, en) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(grafo_id, firma) DO UPDATE SET titulo = excluded.titulo, resumen = excluded.resumen, en = excluded.en`)

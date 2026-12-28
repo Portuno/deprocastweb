@@ -14,6 +14,7 @@ import crypto from 'node:crypto'
 import { resolverRuta, type Db } from '../db.ts'
 import { guardarLectura, leerImagen, type LecturaImagen } from '../lectura-imagen.ts'
 import { aJpeg } from '../tandas.ts'
+import { cortar } from '../texto.ts'
 
 export const dirAdjuntos = () => path.resolve(process.env.MASTRO_ADJUNTOS ?? path.join(path.dirname(resolverRuta()), 'adjuntos'))
 export const MARCA = /\[imagen:(\/adjuntos\/[^\]|\s]+)\|([^\]]*)\]/g
@@ -51,7 +52,8 @@ export function _probarAdjuntos(f: typeof describir) {
   describir = f
 }
 
-const limpia = (d: string) => d.replace(/[[\]|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 700)
+// La marca es un resumen (la lectura entera está en su pieza): si no entra, se corta en una palabra y se dice (Fragua #506).
+const limpia = (d: string, max = 700) => { const t = d.replace(/[[\]|]/g, ' ').replace(/\s+/g, ' ').trim(); return t.length > max ? `${cortar(t, max, '')}… (sigue)` : t }
 
 /** Guarda una imagen en data/adjuntos (achicada a JPEG si hace falta). La usan el chat y la captura (comidas, tickets). */
 export function guardarFoto(nombre: string, datos: Buffer, ahora = Date.now()): { url: string; datos: Buffer; mime: string } {
@@ -99,8 +101,8 @@ export async function guardarImagen(db: Db, nombre: string, datos: Buffer, ahora
   if (lectura) {
     try { pieza = guardarLectura(db, lectura, { datos: jpeg, url, canal: 'chat' }, ahora) } catch (e) { aviso = `No pude guardar la lectura en tu corpus: ${(e as Error).message}` }
     const estructura = lectura.grupos.length ? ` Estructura: ${lectura.grupos.map((g) => `${g.nombre}: ${g.items.join(', ')}`).join('; ')}.` : ''
-    descripcion = limpia(`${lectura.descripcion || lectura.titulo}${estructura}${!estructura && lectura.texto ? ` Texto: ${lectura.texto}` : ''}`)
-    if (pieza) descripcion = `${descripcion.slice(0, 640)} (lectura entera: pieza #${pieza})`
+    descripcion = limpia(`${lectura.descripcion || lectura.titulo}${estructura}${!estructura && lectura.texto ? ` Texto: ${lectura.texto}` : ''}`, 640)
+    if (pieza) descripcion = `${descripcion} (lectura entera: pieza #${pieza})`
   }
   const { alDrive, guardaMedios } = await import('../google/drive.ts')
   const drive = guardaMedios(db)

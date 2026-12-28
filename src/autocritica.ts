@@ -8,6 +8,7 @@ import { areaOPorOrigen } from './fragua-areas.ts'
 import { registrarFallo } from './fallos.ts'
 import { abiertaParecida, sumarAPropuesta } from './fragua-grupos.ts'
 import { pedirJson } from './modelo.ts'
+import { conCuenta, type Cuenta } from './espera-red.ts'
 
 const DIA = 86_400_000
 
@@ -157,15 +158,21 @@ export function enPaso(nombre: string): () => void {
   }
 }
 
+/** Desde cuánto una espera al modelo, sola, vale anotarla. */
+const ESPERA_LARGA_MS = 120_000
 export async function medirPaso<T>(db: Db, nombre: string, f: () => T | Promise<T>, umbralMs = 1000): Promise<T> {
   const t0 = performance.now()
   pasosEnMarcha.set(nombre, (pasosEnMarcha.get(nombre) ?? 0) + 1)
-  try { return await f() } finally {
+  let cuenta: Cuenta | null = null
+  try { const c = conCuenta(f); cuenta = c.cuenta; return await c.r } finally {
     const n = (pasosEnMarcha.get(nombre) ?? 1) - 1
     if (n > 0) pasosEnMarcha.set(nombre, n)
     else pasosEnMarcha.delete(nombre)
-    const ms = performance.now() - t0
-    if (ms > umbralMs) registrarError(db, 'lento', `paso ${nombre} tardó ${Math.round(ms)} ms`)
+    // Fragua #499: lento es lo propio. Lo que esperó al modelo se dice aparte, y solo si fue muchísimo.
+    const red = cuenta?.ms ?? 0
+    const ms = performance.now() - t0 - red
+    if (ms > umbralMs) registrarError(db, 'lento', `paso ${nombre} tardó ${Math.round(ms)} ms${red > 1000 ? ` (sin contar ${Math.round(red)} ms esperando al modelo)` : ''}`)
+    else if (red > ESPERA_LARGA_MS) registrarError(db, 'lento', `paso ${nombre} esperó al modelo ${Math.round(red)} ms`)
   }
 }
 

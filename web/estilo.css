@@ -175,6 +175,11 @@ body.jugando .mercurio { animation: pulso 1.2s ease-in-out infinite; }
 .stat b { font: 500 var(--t-4) var(--mono); }
 .stat em { font-style: normal; color: var(--tenue); font-size: var(--t-2); margin-left: 5px; }
 .hud-acciones { display: flex; gap: 6px; }
+/* En una pantalla de ~1100 los números de La máquina no entran al lado del buscador: van en su renglón (se apilaban de a uno). */
+@media (min-width: 761px) and (max-width: 1500px) {
+  body.en-maquina .hud { flex-wrap: wrap; row-gap: 8px; }
+  body.en-maquina .hud-stats { order: 9; flex: 1 0 100%; }
+}
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--toque);

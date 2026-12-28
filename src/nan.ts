@@ -9,6 +9,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { ClaseId } from './clases.ts'
 import type { Db } from './db.ts'
 import { categoriaDe, modoDe, puerta } from './gasto.ts'
+import { esperandoRed } from './espera-red.ts'
 
 /**
  * Lo que corre solo (las rutinas, la Fragua de noche) marca sus llamadas: cuentan para el tope diario igual que la
@@ -317,7 +318,9 @@ function anotar(l: Llamada, modelo: string, r: Respuesta, ms: number) {
   ).run(modelo, l.clase, l.agenteId, entrada, salida, ms, r.status, Date.now(), fondo(), cache, entrada != null ? creditosDe(modelo, entrada, cache ?? 0, salida ?? 0) : null)
 }
 
-async function recorrer(l: Llamada, modelos: string[], llamar: (modelo: string, razonarPoco: boolean, masLargo: boolean) => Promise<Respuesta>) {
+/** Fragua #499: la espera al modelo (con sus reintentos) no cuenta como tiempo propio del paso que lo pidió. */
+const recorrer = (...a: Parameters<typeof recorrerCadena>) => esperandoRed(() => recorrerCadena(...a))
+async function recorrerCadena(l: Llamada, modelos: string[], llamar: (modelo: string, razonarPoco: boolean, masLargo: boolean) => Promise<Respuesta>) {
   if (!modelos.length) throw new Error(`La clase ${l.clase} no tiene cadena NaN`)
   // El panel de gasto: si su categoría está en pausa, el pedido no sale.
   const categoria = categoriaDe({ modelo: modelos[0], clase: l.clase, agenteId: l.agenteId, fondo: fondo() })

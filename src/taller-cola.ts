@@ -74,6 +74,15 @@ export function pedirVisual(db: Db, v: { clase: string; pedido: string; concepto
 
 let corriendo = 0
 
+/** Lo que se prometió mandar a su canal (una clase, un debate: Fragua #484) y falló, se le dice: si no, lo espera en vano. */
+async function avisarQueNoSalio(db: Db, t: Trabajo, por: string) {
+  if (!t.args.de) return
+  try {
+    const { conversacionHoy, mensajeDeMastropiero } = await import('./chat/index.ts')
+    mensajeDeMastropiero(db, conversacionHoy(db).id, `No pude grabar «${t.titulo}»: ${por}`)
+  } catch { /* queda en el Taller, con su error */ }
+}
+
 /** El trabajador: toma lo de más prioridad (y más viejo) mientras haya lugar. Lo automático cuenta como de fondo. */
 export async function trabajarTaller(db: Db): Promise<void> {
   while (corriendo < paralelo(db)) {
@@ -92,8 +101,10 @@ export async function trabajarTaller(db: Db): Promise<void> {
         const tokens = (db.prepare(`SELECT COALESCE(SUM(tokens_in), 0) + COALESCE(SUM(tokens_out), 0) AS t FROM llamadas WHERE agente_id = 'taller' AND en >= ?`).get(desde) as { t: number }).t
         db.prepare(`UPDATE taller_cola SET estado = ?, error = ?, artefacto_id = COALESCE(artefacto_id, ?), tokens = ?, terminado_en = ? WHERE id = ?`)
           .run(fallo ? 'fallo' : 'listo', fallo, a?.id ?? null, tokens || null, Date.now(), t.id)
+        if (fallo) await avisarQueNoSalio(db, t, fallo)
       } catch (e) {
         db.prepare(`UPDATE taller_cola SET estado = 'fallo', error = ?, terminado_en = ? WHERE id = ?`).run(e instanceof Error ? e.message : String(e), Date.now(), t.id)
+        await avisarQueNoSalio(db, t, e instanceof Error ? e.message : String(e))
       } finally {
         corriendo--
         void trabajarTaller(db)

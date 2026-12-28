@@ -402,7 +402,7 @@ function pintarClase(r) {
   const aclaraciones = (i) => (r.aclaraciones ?? []).filter((a) => a.i === i).map((a) => `<div class="aca-aclaracion">🤔 ${citas(esc(a.texto))}</div>`).join('')
   cont.innerHTML = `<div class="aca-clase">
     <header class="aca-dom-cab"><button class="btn btn-chico" id="aca-volver">←</button><div class="f1"><h2>${s.tipo === 'examen' ? '📝 ' : s.tipo === 'diagnostico' ? '📏 ' : ''}${esc(p.tema)}</h2><small class="tenue">${s.tipo === 'diagnostico' ? 'Una pregunta por nivel' : `Nivel ${s.nivel}${s.tipo === 'examen' ? ' · aprobás con 4 de 5' : ''}`}</small></div>
-      ${abierta ? '<button class="btn btn-chico" id="aca-audio" title="Te leo la explicación y después cada pregunta; respondés hablando">🎧 Clase en audio</button>' : ''}</header>
+      ${abierta ? '<button class="btn btn-chico" id="aca-audio" title="Te leo la explicación y después cada pregunta; respondés hablando">🎧 Clase en audio</button>' : ''}${clase ? '<button class="btn btn-chico" id="aca-mandar" title="Esta clase grabada, al nivel que quieras: te llega a tu canal">📨 Mandámela en audio</button>' : ''}</header>
     <div class="aca-clase-cuerpo ${r.visual ? 'con-visual' : ''}">
       <section class="aca-expl">
         <div class="fila aca-expl-acc"><button class="btn btn-chico" data-oir-parte="explicacion" title="Escuchar la explicación">🔊 Escuchar</button>${abierta && clase ? '<button class="btn btn-chico" data-aclarar="-1" title="Te lo explico de otra forma, un nivel más simple">🤔 No entendí</button>' : ''}</div>
@@ -489,6 +489,7 @@ function pintarClase(r) {
   }))
   $$('.aca-pregunta textarea', cont).forEach((t) => t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); t.form.requestSubmit() } }))
   // La clase en audio: la explicación, y pregunta por pregunta (te escucha, te devuelve en voz alta, sigue).
+  if ($('#aca-mandar')) $('#aca-mandar').onclick = () => pedirAudioA(p.tema, { sesion: s.id }, { minutos: 10, nivel: s.nivel })
   const audio = $('#aca-audio')
   if (audio) audio.onclick = async () => {
     if (aca.enAudio) { pararAudio(); return }

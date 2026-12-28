@@ -9,6 +9,7 @@
  */
 import type { Canal } from './index.ts'
 import { ErrorExplorar, type Ctx, type Leido } from './tipos.ts'
+import { leerPost, tituloDePost } from '../lector/instagram.ts'
 import { buscadorEnSitio, exaEnSitio, exaLeer, firecrawlEnSitio, jinaLeer, sinTags, vistaPreviaDe } from './comun.ts'
 
 async function tweet({ url }: { url: string }, ctx: Ctx): Promise<Leido> {
@@ -74,10 +75,18 @@ export function canalesRedes(): Canal[] {
     },
     {
       id: 'instagram', nombre: 'Instagram', hosts: /^https?:\/\/(www\.)?instagram\.com\//i,
-      puede: 'Buscar perfiles y posts públicos (a través de buscadores) y ver la vista previa de un perfil o un post (nombre, seguidores, texto del post).',
+      puede: 'Buscar perfiles y posts públicos (a través de buscadores) leer un post con su texto entero y todas las láminas del carrusel, y ver la vista previa de un perfil.',
       noPuede: 'los posts de un perfil, los comentarios y las historias: Instagram pide cuenta',
       buscar: [exaEnSitio('instagram.com', IG), firecrawlEnSitio(['instagram.com'], IG), buscadorEnSitio('instagram.com', IG)],
-      leer: [vistaPreviaDe('Sin cuenta, Instagram muestra solo la vista previa (nombre, seguidores, el texto del post).'), exaLeer],
+      leer: [{
+        id: 'embed', nombre: 'el embed de Instagram',
+        correr: async ({ url }, ctx) => {
+          const p = await leerPost(url, ctx.pedir)
+          if (!p) throw new ErrorExplorar('ROTO', 'No es un post, o Instagram no lo muestra')
+          const titulo = tituloDePost(p)
+          return { url, titulo, autor: p.autor ?? undefined, markdown: [`# ${titulo}`, p.texto, ...p.laminas.map((l, i) => `![Lámina ${i + 1}${l.video ? ' (video)' : ''}](${l.url})`)].filter(Boolean).join('\n\n') }
+        },
+      }, vistaPreviaDe('Sin cuenta, Instagram muestra solo la vista previa (nombre, seguidores, el texto del post).'), exaLeer],
     },
     {
       id: 'facebook', nombre: 'Facebook', hosts: /^https?:\/\/([\w-]+\.)?(facebook\.com|fb\.com|fb\.watch)\//i,

@@ -105,6 +105,25 @@ const comoTexto = (bs: Bloque[]) => bs.flatMap((b) => b.mensajes).map((m) => {
   return `MASTROPIERO: ${m.texto ?? ''}${m.llamadas?.length ? ` (usó ${m.llamadas.map((l) => l.nombre).join(', ')})` : ''}`
 }).join('\n')
 
+/**
+ * Lo que entra en UN pedido de resumen. Sin este tope, una conversación de miles de mensajes sin resumir se mandaba entera:
+ * el modelo la rechazaba (400), el resumen no quedaba nunca y cada turno volvía a armar el historial completo (Fragua
+ * #388: 2 s trabado por turno). Lo más viejo que no entra no se resume, y se dice.
+ */
+export const TOPE_RESUMEN = 100_000
+const paraResumir = (bs: Bloque[]) => {
+  let desde = bs.length
+  for (let peso = 0; desde > 0; desde--) {
+    peso += comoTexto([bs[desde - 1]]).length + 1
+    if (peso > TOPE_RESUMEN && desde < bs.length) break
+  }
+  const texto = comoTexto(bs.slice(desde))
+  return `${desde > 0 ? '[Lo anterior a esto es más viejo y no entra acá.]\n' : ''}${texto.length > TOPE_RESUMEN ? texto.slice(-TOPE_RESUMEN) : texto}`
+}
+
+/** Desde qué mensaje hace falta leer para armar el historial: lo que ya cubre el resumen no viaja (0: todo). */
+export const leerDesde = (db: Db, cid: number) => (db.prepare('SELECT hasta_id FROM chat_resumenes WHERE conversacion_id = ?').get(cid) as { hasta_id: number } | undefined)?.hasta_id ?? 0
+
 /** Conversaciones con un resumen armándose detrás (esperarResumen: false). */
 const resumiendo = new WeakMap<Db, Set<number>>()
 
@@ -139,26 +158,48 @@ export async function armarHistorial(db: Db, ms: Mensaje[], o: { cid?: number | 
       return [...marca, ...x]
     })
   }
-  const armar = (resumen: string | null) => [
+  // Cada bloque del medio se arma y se pesa una sola vez, y solo si hace falta mirarlo.
+  const armados = new Map<Bloque, { ms: MsjModelo[]; peso: number }>()
+  const armado = (b: Bloque) => {
+    let x = armados.get(b)
+    if (!x) { const ms = aModelo(b, { reciente: false, turnoEnCurso: false, hoy }); armados.set(b, x = { ms, peso: pesoTotal(ms) }) }
+    return x
+  }
+  const pesoReciente = reciente.reduce((s, x) => s + pesoTotal(x), 0)
+  const armar = (resumen: string | null, desde = 0) => [
     ...(resumen ? [{ role: 'system', content: `Resumen de lo anterior de esta conversación (lo armaste vos para no perder el hilo):\n${resumen}` }] : []),
-    ...conDias([...medio.map((b) => ({ b, ms: aModelo(b, { reciente: false, turnoEnCurso: false, hoy }) })), ...ventana.map((b, k) => ({ b, ms: reciente[k] }))]),
+    ...conDias([...medio.slice(desde).map((b) => ({ b, ms: armado(b).ms })), ...ventana.map((b, k) => ({ b, ms: reciente[k] }))]),
   ]
+  /**
+   * Desde qué bloque del medio entra todo en el límite (0: entero; medio.length: nada). Se suma desde el final y se para
+   * al pasarse: antes se rearmaba y pesaba la conversación completa por cada bloque que se sacaba (Fragua #388).
+   */
+  const desdeCual = (resumen: string | null, limite: number) => {
+    let k = medio.length
+    for (let peso = pesoReciente; k > 0; k--) { peso += armado(medio[k - 1]).peso; if (peso > limite) break }
+    // Las marcas de día y el resumen también pesan: de acá, los pocos que falten.
+    while (k < medio.length && pesoTotal(armar(resumen, k)) > limite) k++
+    return k
+  }
   let resumen: string | null = null
   // Un resumen ya hecho: lo que cubre sale del medio.
   const guardado = o.cid != null ? (db.prepare('SELECT hasta_id, texto FROM chat_resumenes WHERE conversacion_id = ?').get(o.cid) as { hasta_id: number; texto: string } | undefined) : undefined
   if (guardado && o.resumirViejo !== false) {
     const cubiertos = medio.filter((b) => b.hastaId <= guardado.hasta_id).length
-    if (cubiertos) { medio = medio.slice(cubiertos); resumen = guardado.texto }
+    // Si lo que cubre ni se leyó (leerDesde), el resumen va igual.
+    if (cubiertos || (ms.length && ms[0].id > guardado.hasta_id)) { medio = medio.slice(cubiertos); resumen = guardado.texto }
   }
-  if (pesoTotal(armar(resumen)) <= TOPE_BLANDO) return armar(resumen)
+  if (desdeCual(resumen, TOPE_BLANDO) === 0) { const todo = armar(resumen); if (pesoTotal(todo) <= TOPE_BLANDO) return todo }
 
   // Tope blando: resumir lo más viejo del medio hasta que lo que queda entre con holgura.
   if (o.resumirViejo !== false && medio.length) {
-    const aResumir: Bloque[] = []
-    const sinResumir = [...medio]
-    while (medio.length && pesoTotal(armar(resumen)) > TOPE_BLANDO * 0.7) aResumir.push(medio.shift()!)
+    const sinResumir = medio
+    const corte = desdeCual(resumen, TOPE_BLANDO * 0.7)
+    const aResumir = medio.slice(0, corte)
+    medio = medio.slice(corte)
     const hacer = async (previo: string | null) => {
-      const r = await resumir(db, previo, comoTexto(aResumir))
+      if (!aResumir.length) return previo ?? ''
+      const r = await resumir(db, previo, paraResumir(aResumir))
       if (o.cid != null && r) {
         db.prepare('INSERT OR REPLACE INTO chat_resumenes (conversacion_id, hasta_id, texto, en) VALUES (?, ?, ?, ?)').run(o.cid, aResumir.at(-1)!.hastaId, r, Date.now())
       }
@@ -184,6 +225,5 @@ export async function armarHistorial(db: Db, ms: Mensaje[], o: { cid?: number | 
     }
   }
   // Tope duro: descartar lo más viejo del medio, sin modelo. La ventana reciente no se toca.
-  while (medio.length && pesoTotal(armar(resumen)) > TOPE_DURO) medio.shift()
-  return armar(resumen)
+  return armar(resumen, desdeCual(resumen, TOPE_DURO))
 }

@@ -201,7 +201,7 @@ export async function mensajeDeApp(db: Db, app: App, b: { texto?: unknown; id?: 
   const c = ch.conversacionHoy(db)
   if (ch.estaPensando(c.id)) return { estado: 'ocupado' as const }
   if (clave) recientes.set(clave, ahora)
-  const desde = ch.mensajes(db, c.id).at(-1)?.id ?? 0
+  const desde = ch.ultimoMensajeId(db, c.id)
   desdesDados.set(`${app.id}:${desde}`, ahora)
   const estilo = `Este mensaje llega por la API, de la app «${app.nombre}» (un agente que usa esta cuenta), no por la pantalla. Contestá en texto llano y corto: qué hiciste, con los ids de lo que creaste o cambiaste; si falta un dato, pedilo en una línea.`
   const turno = ch.enviar(db, c.id, texto, { canal: estilo })

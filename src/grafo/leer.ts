@@ -68,11 +68,15 @@ export function fragmentos(db: Db, grafoId: number, fotoId: number, a: { lema: s
   const out: Fragmento[] = []
   // Las piezas: por el FTS (las dos palabras), y que estén en el grafo.
   const q = pb ? `${pa}* AND ${pb}*` : `${pa}*`
-  let filas: any[] = []
-  try { filas = db.prepare(`SELECT c.id, c.titulo, c.fecha, c.contenido FROM corpus_fts f JOIN corpus c ON c.id = f.rowid WHERE corpus_fts MATCH ? ORDER BY c.fecha DESC LIMIT 400`).all(q) as any[] } catch { /* consulta rara */ }
-  for (const r of filas) {
+  // Fragua #388: los ids por fecha (con el índice que cubre) y el texto de a uno, hasta juntar los que se muestran.
+  let filas: { id: number }[] = []
+  try { filas = db.prepare(`SELECT c.id FROM corpus_fts f CROSS JOIN corpus c INDEXED BY corpus_orden ON c.id = f.rowid WHERE corpus_fts MATCH ? ORDER BY c.fecha DESC LIMIT 400`).all(q) as { id: number }[] } catch { /* consulta rara */ }
+  const leer = db.prepare('SELECT id, titulo, fecha, contenido FROM corpus WHERE id = ?')
+  for (const { id } of filas) {
     if (out.length >= max) break
-    if (!ids.has(r.id)) continue
+    if (!ids.has(id)) continue
+    const r = leer.get(id) as any
+    if (!r) continue
     const texto = recorte(`${r.titulo ?? ''}\n${r.contenido ?? ''}`, pa, pb)
     if (texto) out.push({ pieza: r.id, quantomo: null, titulo: r.titulo ?? '(sin título)', fecha: r.fecha, texto })
   }

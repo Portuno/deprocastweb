@@ -232,12 +232,16 @@ function consultaFts(texto: string): string | null {
 export function buscar(db: Db, consulta: string, limite: number, dominio?: string | null, niveles?: Nivel[]): Pieza[] {
   const q = consultaFts(consulta)
   const filtroNivel = niveles?.length ? `AND c.nivel IN (${niveles.map(() => '?').join(',')})` : ''
-  const filas = q
+  // Fragua #388: primero los ids, ordenados con el índice que cubre (sin leer el texto de cada coincidencia), y después las
+  // filas de los pocos que quedaron. Con c.* en la misma consulta, el orden cargaba el texto de todo lo que coincidía.
+  const ids = q
     ? db.prepare(
-      `SELECT c.* FROM corpus_fts JOIN corpus c ON c.id = corpus_fts.rowid
+      `SELECT c.id FROM corpus_fts CROSS JOIN corpus c INDEXED BY corpus_orden ON c.id = corpus_fts.rowid
        WHERE corpus_fts MATCH ? AND c.estado != 'retirada' ${filtroNivel} ORDER BY c.nivel = 'generada', c.peso IS 0, c.estado = 'disponible' DESC, bm25(corpus_fts, 3.0, 1.0, 2.0, 1.0) - COALESCE(c.peso, 0) * 0.15 LIMIT ?`,
-    ).all(q, ...(niveles ?? []), limite * 3)
+    ).all(q, ...(niveles ?? []), limite * 3) as { id: number }[]
     : []
+  const una = db.prepare('SELECT * FROM corpus WHERE id = ?')
+  const filas = ids.map((r) => una.get(r.id)).filter(Boolean)
   return (filas as any[])
     .map((r, i) => ({ p: deFila(r), orden: i - (dominio && json<string[]>(r.etiquetas, []).includes(dominio) ? limite : 0) }))
     .sort((a, b) => a.orden - b.orden)

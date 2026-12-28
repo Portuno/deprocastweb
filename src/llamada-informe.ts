@@ -8,9 +8,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Db } from './db.ts'
-import type { Turno } from './llamadas-vivo.ts'
+import type { EventoCanal, Turno } from './llamadas-vivo.ts'
 
-type Datos = { id: number; agente: string; inicio: number; fin: number; cortes: number; timbre?: string | null }
+type Datos = { id: number; agente: string; inicio: number; fin: number; cortes: number; timbre?: string | null; eventos?: EventoCanal[] }
 
 const hms = (ms: number) => new Date(ms).toTimeString().slice(0, 8)
 const nombreAgente = (a: string) => (a === 'mastropiero' ? 'Mastropiero' : a)
@@ -44,6 +44,7 @@ export function informeMarkdown(l: Datos, turnos: Turno[]): string {
     `- Horario: ${hms(l.inicio)} a ${hms(l.fin)} (${duracion(l.fin - l.inicio)})`,
     `- Mensajes: ${xs.length} (${tuyos} tuyos, ${xs.length - tuyos} de ${agente})`,
     ...(l.cortes ? [`- Cortes: ${l.cortes} (se retomó dentro de los 10 minutos)`] : []),
+    ...(l.eventos?.some((e) => e.que !== 'volvio') ? [`- Se trabó: ${l.eventos.filter((e) => e.que !== 'volvio').slice(0, 8).map((e) => `${hms(e.en)} (${plano(e.detalle)})`).join(', ')}`] : []),
     ...(l.timbre && l.timbre !== 'Natural' ? [`- Voz: ${l.timbre}`] : []),
     '',
     '---',

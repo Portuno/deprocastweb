@@ -108,9 +108,10 @@ export function examenHabilitado(db: Db, id: number, ahora = Date.now()): boolea
 }
 
 /** Los dominios de la Academia, con su nivel, por dónde van y lo que tienen para hoy. Idiomas se marca (tiene su pantalla). */
-export function listarDominios(db: Db, ahora = Date.now()) {
+export function listarDominios(db: Db, ahora = Date.now(), solo: number | null = null) {
   const idiomas = new Set((db.prepare('SELECT aprendizaje_id FROM idiomas').all() as { aprendizaje_id: number }[]).map((r) => r.aprendizaje_id))
-  return listarAprendizajes(db, {}, ahora).map((a) => {
+  // solo: un dominio nomás (Fragua #388: cada página de dominio armaba la lista entera para quedarse con uno).
+  return listarAprendizajes(db, {}, ahora).filter((a) => solo == null || a.id === solo).map((a) => {
     const d = leerDominio(db, a.id)!
     const temas = d.temario[String(d.tutorNivel)] ?? []
     const lista = sesionLista(db, a.id)

@@ -4,10 +4,12 @@
  *   con su estado: bien, ojo o mal, y lo que pasa en una línea.
  * - Cada 15 minutos revisa lo que está «mal» y lo avisa por WhatsApp, si él lo quiere (ajuste vigia_whatsapp) y la
  *   ventana de 24 horas está abierta. Cada problema, una vez cada 12 horas: no se repite mientras sigue igual.
+ * Lo urgente (errores en ráfaga y silencios) lo mira el centinela, cada minuto (centinela.ts); acá se ve con lo demás.
  * Solo lee; no arregla nada solo.
  */
 import type { DatabaseSync } from 'node:sqlite'
 import { ajuste, fechaLocal, fijarAjuste, json } from './db.ts'
+import type { Proceso } from './centinela.ts'
 
 type Db = DatabaseSync
 export type Estado = 'bien' | 'ojo' | 'mal'
@@ -116,12 +118,18 @@ function piezaGasto(g: ReturnType<typeof gasto>, ahora: number): Pieza {
     detalle: `Hoy ${g.hoy.creditos} créditos (${miles(g.hoy.entrada + g.hoy.salida)} tokens; caché: ${pc(g.hoy)}); este mes ${g.mes.creditos}. El chat, hoy: ${!g.chatHoy.llamadas ? 'sin uso' : g.cacheChatHoy == null ? 'caché sin medir todavía' : `${g.cacheChatHoy} % de caché`}.` }
 }
 
+/** Los silencios (Fragua #492): lo que tendría que haber pasado y no pasó. */
+async function silencio(db: Db, p: Proceso, ahora: number): Promise<Pieza> {
+  const problemas = (await import('./centinela.ts')).silencios(db, { ...p, ahora })
+  return { id: 'silencios', nombre: 'Silencios', estado: problemas.length ? 'mal' : 'bien', problemas, detalle: problemas.length ? 'Algo tendría que haber pasado y no pasó.' : 'Nada callado: mensajes, tareas, rutinas y encargos al día.' }
+}
+
 /** El estado de todo, para la pantalla y para el aviso. */
-export async function estadoSistema(db: Db, o: { commit?: string | null; arranco?: number; ahora?: number } = {}) {
+export async function estadoSistema(db: Db, o: { commit?: string | null; arranco?: number; ahora?: number } & Proceso = {}) {
   const ahora = o.ahora ?? Date.now()
   const g = gasto(db, ahora)
   const e = await errores(db, ahora)
-  const piezas: Pieza[] = [servidor({ ...o, ahora }), integridad(db), drive(db, ahora), await whatsapp(db), redes(db, ahora), taller(db, ahora), { ...e, grupos: undefined } as Pieza, piezaGasto(g, ahora)]
+  const piezas: Pieza[] = [servidor({ ...o, ahora }), integridad(db), drive(db, ahora), await whatsapp(db), redes(db, ahora), taller(db, ahora), { ...e, grupos: undefined } as Pieza, await silencio(db, o, ahora), piezaGasto(g, ahora)]
   return { en: ahora, estado: peor(piezas.map((p) => p.estado)), piezas, gasto: g, errores: e.grupos, avisos: ajuste(db, 'vigia_whatsapp') !== '0' }
 }
 
@@ -132,15 +140,22 @@ const REAVISO = 12 * HORA
  * La ronda del vigía: lo que está mal y todavía no se avisó (o se avisó hace más de 12 h), en un solo mensaje por
  * WhatsApp. Devuelve lo que avisó (o lo que habría avisado si no se pudo mandar).
  */
-export async function vigilar(db: Db, o: { commit?: string | null; arranco?: number; ahora?: number; decir?: (texto: string) => Promise<boolean> } = {}): Promise<{ avisados: Problema[]; mandado: boolean }> {
+export async function vigilar(db: Db, o: { commit?: string | null; arranco?: number; ahora?: number; decir?: (texto: string) => Promise<boolean> } & Proceso = {}): Promise<{ avisados: Problema[]; mandado: boolean }> {
   const ahora = o.ahora ?? Date.now()
   // El saldo del mes (panel de gasto): la autopausa corre siempre; sus avisos (50, 75, 90 %, el ritmo) van con los demás.
   const saldo = (await import('./gasto.ts')).revisarSaldo(db, ahora)
   if (ajuste(db, 'vigia_whatsapp') === '0') return { avisados: [], mandado: false }
   const s = await estadoSistema(db, { ...o, ahora })
+  return avisarProblemas(db, s.piezas.flatMap((p) => p.problemas), { ahora, decir: o.decir, siempre: saldo.avisos.map((texto, i) => ({ clave: `saldo:${ahora}:${i}`, texto })) })
+}
+
+/** Avisa lo que todavía no se avisó (o se avisó hace más de 12 h), en un solo mensaje. siempre: lo que va sin mirar eso. */
+export async function avisarProblemas(db: Db, problemas: Problema[], o: { ahora: number; decir?: (texto: string) => Promise<boolean>; siempre?: Problema[] }): Promise<{ avisados: Problema[]; mandado: boolean }> {
+  const { ahora } = o
+  if (ajuste(db, 'vigia_whatsapp') === '0' || (!problemas.length && !o.siempre?.length)) return { avisados: [], mandado: false }
   const ya = json<Record<string, number>>(ajuste(db, 'vigia_avisados'), {}) ?? {}
   for (const [k, t] of Object.entries(ya)) if (ahora - t > 7 * 24 * HORA) delete ya[k]
-  const nuevos = [...saldo.avisos.map((texto, i) => ({ clave: `saldo:${ahora}:${i}`, texto })), ...s.piezas.flatMap((p) => p.problemas).filter((p) => !ya[p.clave] || ahora - ya[p.clave] > REAVISO)]
+  const nuevos = [...(o.siempre ?? []), ...problemas.filter((p) => !ya[p.clave] || ahora - ya[p.clave] > REAVISO)]
   if (!nuevos.length) return { avisados: [], mandado: false }
   const texto = `Ojo, algo en Deprocast no anda:\n${nuevos.map((p) => `- ${p.texto}`).join('\n')}\n\nEl detalle está en La máquina → Estado.`
   const decir = o.decir ?? (async (t: string) => (await import('./whatsapp.ts')).decirPorWhatsapp(db, t, ahora))

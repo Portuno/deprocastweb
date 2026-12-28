@@ -19,6 +19,20 @@ function cuandoSeVea(f) {
   })
 }
 
+// Lo que se rompe en la pantalla se avisa al servidor (La máquina → Estado; Fragua #492): hasta 10 por carga, sin repetir.
+// La red caída y el ruido del navegador no son errores de Deprocast.
+{
+  const dichos = new Set()
+  const avisarRoto = (e, donde) => {
+    const mensaje = String(e?.message ?? e ?? '')
+    if (!mensaje || /^Script error|ResizeObserver|Failed to fetch|NetworkError|Load failed|AbortError|aborted/i.test(mensaje) || dichos.size >= 10 || dichos.has(mensaje)) return
+    dichos.add(mensaje)
+    fetch('/api/vigia/pantalla', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mensaje, donde }) }).catch(() => {})
+  }
+  addEventListener('error', (e) => avisarRoto(e.error ?? e.message, e.filename ? `${e.filename.replace(/^.*\/js\//, '').replace(/\?.*$/, '')}:${e.lineno}` : null))
+  addEventListener('unhandledrejection', (e) => avisarRoto(e.reason, /\/js\/([\w-]+\.js)[^:]*:(\d+)/.exec(e.reason?.stack ?? '')?.slice(1, 3).join(':') ?? null))
+}
+
 async function api(ruta, cuerpo) {
   // Lo que pide una sección al abrirse es de ese montaje: si él ya se fue (o la volvió a abrir) cuando llega, no se
   // entrega (la promesa queda sin resolver). Así la sección vieja no sigue dibujando sobre la nueva ni tira errores

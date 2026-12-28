@@ -783,6 +783,11 @@ const rutas: [string, RegExp, Ruta][] = [
     const t = (await import('./taller-cola.ts')).encolarTaller(db, { tipo: 'crear', args: b, titulo: pedido || 'Personaje', prioridad: 8, origen: 'pantalla' })
     return { ok: true, trabajo: t.id }
   }],
+  // Fragua #484: una clase o un debate sobre un cuaderno, en audio, a su canal.
+  ['POST', /^\/api\/audio$/, async (b) => {
+    const p = (await import('./audio-demanda.ts')).pedirAudio(db, b)
+    return { ok: true, trabajo: (await import('./taller-cola.ts')).encolarTaller(db, { tipo: 'crear', args: p.args, titulo: p.titulo, prioridad: 9, origen: 'pantalla' }).id }
+  }],
   ['GET', /^\/api\/taller\/cola$/, async () => (await import('./taller-cola.ts')).estadoCola(db)],
   ['POST', /^\/api\/taller\/(\d+)\/valorar$/, (b, [a]) => valorarArtefacto(db, id(a), Number(b.estrellas), b.nota ?? null)],
   // La matriz de un término (sus ejes) y los homónimos.
@@ -1678,7 +1683,13 @@ const rutas: [string, RegExp, Ruta][] = [
   }],
   ['POST', /^\/api\/gasto\/ajustes$/, async (b) => (await import('./gasto.ts')).fijarAjustesGasto(db, b)],
   // El vigía (La máquina → Estado): cada pieza con su estado, y el aviso por WhatsApp prendido o no.
-  ['GET', /^\/api\/vigia$/, async () => (await import('./vigia.ts')).estadoSistema(db, { commit: process.env.MASTRO_COMMIT ?? null, arranco: Date.parse(ARRANCO) })],
+  ['GET', /^\/api\/vigia$/, async () => (await import('./vigia.ts')).estadoSistema(db, { commit: process.env.MASTRO_COMMIT ?? null, arranco: Date.parse(ARRANCO), enMarcha, estaPensando })],
+  // Un error de la pantalla (JavaScript que se rompió en el navegador): queda con los demás y lo ve el centinela (Fragua #492).
+  ['POST', /^\/api\/vigia\/pantalla$/, async (b) => {
+    const mensaje = String(b.mensaje ?? '').slice(0, 300)
+    if (mensaje) (await import('./fallos.ts')).registrarFallo(db, { origen: 'pantalla', mensaje, donde: b.donde ? String(b.donde).slice(0, 160) : null })
+    return { anotado: !!mensaje }
+  }],
   ['POST', /^\/api\/vigia\/avisos$/, async (b) => { fijarAjuste(db, 'vigia_whatsapp', b.prender === false ? '0' : '1'); return { avisos: b.prender !== false } }],
   // La entrega de una obra del Taller (a su Drive y a su WhatsApp), de nuevo o por primera vez.
   ['POST', /^\/api\/taller\/(\d+)\/entregar$/, async (b, [n]) => (await import('./taller.ts')).entregarArtefacto(db, id(n), { drive: b.drive !== false, whatsapp: b.whatsapp !== false })],
@@ -1726,7 +1737,10 @@ const rutas: [string, RegExp, Ruta][] = [
   ['GET', /^\/api\/cuadernos\/(\d+)$/, (_, [c]) => {
     const cu = leerCuaderno(db, id(c))
     if (!cu) throw new Error(`No existe el cuaderno ${c}`)
-    return { ...cu, notas: notas(db, cu.id), haciendo: haciendo.get(cu.id) ?? null }
+    // El debate se graba en el Taller: mientras espera o se graba, el cuaderno lo dice.
+    const enTaller = db.prepare(`SELECT q.estado, a.progreso FROM taller_cola q LEFT JOIN artefactos a ON a.id = (SELECT MAX(id) FROM artefactos WHERE estado = 'haciendo' AND json_extract(meta, '$.cuadernoId') = ?) WHERE q.estado IN ('en_cola', 'haciendo') AND json_extract(q.args, '$.cuaderno') = ? ORDER BY q.id LIMIT 1`).get(cu.id, cu.id) as { estado: string; progreso: string | null } | undefined
+    const archivo = (a: number | null) => (a ? leerArtefacto(db, a)?.archivos.find((x) => x.endsWith('.mp3')) ?? null : null)
+    return { ...cu, notas: notas(db, cu.id).map((n) => ({ ...n, archivo: archivo(n.artefactoId) })), haciendo: haciendo.get(cu.id) ?? (enTaller ? `debate: ${enTaller.progreso ?? (enTaller.estado === 'en_cola' ? 'esperando su turno en el Taller' : 'preparando el material')}` : null) }
   }],
   ['POST', /^\/api\/cuadernos\/(\d+)\/fuentes$/, async (b, [c]) => sumarFuentes(db, id(c), b)],
   ['POST', /^\/api\/cuadernos\/(\d+)\/quitar$/, (b, [c]) => (quitarFuente(db, id(c), Number(b.pieza)), { ok: true })],
@@ -2524,10 +2538,11 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
     }
     // Fragua #457 y #460: las llamadas en vivo y las marcas de la grabadora.
     if (ruta === 'llamada' && req.method === 'POST') {
-      const b = JSON.parse((await leerCrudo(req, 16 * 1024)).toString('utf8') || '{}')
       const L = await import('./llamadas-vivo.ts')
       try {
-        if (b.que === 'terminar') return responder(200, await L.terminarLlamada(db, Number(b.id), Date.now(), { turnos: b.turnos, uso: b.uso && typeof b.uso === 'object' ? b.uso : undefined }))
+        // Fragua #493: al cortar viaja la transcripción entera. Con el tope de 16 KB, una llamada larga no se podía cerrar.
+        const b = JSON.parse((await leerCrudo(req, 4 * 1024 * 1024)).toString('utf8') || '{}')
+        if (b.que === 'terminar') return responder(200, await L.terminarLlamada(db, Number(b.id), Date.now(), { turnos: b.turnos, uso: b.uso && typeof b.uso === 'object' ? b.uso : undefined, eventos: b.eventos }))
         // Fragua #457, en tiempo real: un token nuevo para reconectar (Gemini cortó o avisó que corta), sin rearmar todo.
         if (b.que === 'token') return responder(200, { token: await L.tokenVivo() })
         const agente = typeof b.agente === 'string' && b.agente ? b.agente : 'mastropiero'
@@ -3455,9 +3470,13 @@ void Promise.all([import('./calendario.ts'), import('./reservas.ts')]).then(([ca
 // Fragua #291: al arrancar, las claves foráneas candidatas con sus disparadores (arreglando lo ya roto según la regla de
 // cada una), y después lo que quede roto en las claves de siempre, sin borrar nada.
 // El vigía: cada 15 minutos mira si algo se rompió y lo avisa por WhatsApp (una vez cada 12 h por problema). Solo el dueño.
-if (!enUsuario()) deFondo(() => setInterval(() => { const fin = marcar('vigia'); void import('./vigia.ts').then((v) => v.vigilar(db, { commit: process.env.MASTRO_COMMIT ?? null, arranco: Date.parse(ARRANCO) }))
+if (!enUsuario()) deFondo(() => setInterval(() => { const fin = marcar('vigia'); void import('./vigia.ts').then((v) => v.vigilar(db, { commit: process.env.MASTRO_COMMIT ?? null, arranco: Date.parse(ARRANCO), enMarcha, estaPensando }))
   .then((r) => { if (r.avisados.length) console.log(`  vigía: ${r.avisados.length} problema(s)${r.mandado ? ', avisado por WhatsApp' : ''}`) })
   .catch((e) => console.error('  vigía:', e instanceof Error ? e.message : e)).finally(fin) }, 15 * 60_000).unref())
+// Fragua #492: el centinela, cada minuto, por lo urgente (errores en ráfaga y silencios).
+if (!enUsuario()) deFondo(() => setInterval(() => { const fin = marcar('centinela'); void import('./centinela.ts').then((c) => c.rondaCentinela(db, { enMarcha, estaPensando, arranco: Date.parse(ARRANCO) }))
+  .then((r) => { if (r.avisados.length) console.log(`  centinela: ${r.avisados.map((p) => p.texto).join(' · ').slice(0, 300)}`) })
+  .catch((e) => console.error('  centinela:', e instanceof Error ? e.message : e)).finally(fin) }, 60_000).unref())
 deFondo(() => setTimeout(() => void import('./integridad.ts').then(async (i) => {
   const r = await i.aplicarCandidatas(db)
   fijarAjuste(db, 'integridad_reglas', JSON.stringify({ en: Date.now(), r }))

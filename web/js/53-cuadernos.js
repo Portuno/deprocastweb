@@ -59,7 +59,7 @@ async function montarCuaderno(id) {
   const modo = cuImport.modo
   $('#principal').innerHTML = `
     <div class="titulo cu-cab"><h1>${esc(c.titulo)}</h1><p><a href="#" id="cu-volver">← Cuadernos</a></p>
-      <div class="fila"><button class="btn" id="cu-guia" ${c.fuentes.length ? '' : 'disabled'}>Guía</button><button class="btn" id="cu-grafo" ${c.fuentes.length ? '' : 'disabled'} title="El grafo de las fuentes del cuaderno">☍ Grafo</button><button class="btn" id="cu-charla" ${c.fuentes.length && !c.haciendo ? '' : 'disabled'}>🎧 Charla en audio</button>${c.fuentes.length ? `<a class="btn" href="/api/cuadernos/${c.id}.md" download title="Todas las fuentes en un solo Markdown">📄 MD</a>` : ''}<button class="btn btn-chico btn-peligro" id="cu-borrar">Borrar cuaderno</button></div></div>
+      <div class="fila"><button class="btn" id="cu-guia" ${c.fuentes.length ? '' : 'disabled'}>Guía</button><button class="btn" id="cu-grafo" ${c.fuentes.length ? '' : 'disabled'} title="El grafo de las fuentes del cuaderno">☍ Grafo</button><button class="btn" id="cu-charla" ${c.fuentes.length && !c.haciendo ? '' : 'disabled'}>🎧 Charla en audio</button><button class="btn" id="cu-debate" ${c.fuentes.length && !c.haciendo ? '' : 'disabled'} title="Un debate a dos voces sobre estas fuentes: te llega a tu canal">🥊 Debate</button>${c.fuentes.length ? `<a class="btn" href="/api/cuadernos/${c.id}.md" download title="Todas las fuentes en un solo Markdown">📄 MD</a>` : ''}<button class="btn btn-chico btn-peligro" id="cu-borrar">Borrar cuaderno</button></div></div>
     ${c.haciendo ? `<p class="pensando">${esc(c.haciendo)}…</p>` : ''}
     <div class="cu-cols">
       <aside class="panel cu-lado">
@@ -92,7 +92,7 @@ async function montarCuaderno(id) {
         <div class="cu-notas">${c.notas.map((n) => `
           <div class="cu-nota">
             ${n.tipo === 'respuesta' ? `<div class="q">${esc(n.pregunta)}</div>` : `<div class="q">${n.tipo === 'guia' ? 'Guía' : '🎧 Charla'}</div>`}
-            ${n.tipo === 'audio' && n.artefactoId ? `<audio controls preload="none" src="/taller/${n.artefactoId}/charla.mp3" style="width:100%;max-width:100%"></audio><details><summary class="tenue">Guion</summary><div class="md">${md(n.texto)}</div></details>` : `<div class="md">${conCitas(n.texto, n.citas)}</div>`}
+            ${n.tipo === 'audio' && n.artefactoId ? `<audio controls preload="none" src="/taller/${n.artefactoId}/${n.archivo ?? 'charla.mp3'}" style="width:100%;max-width:100%"></audio><details><summary class="tenue">Guion</summary><div class="md">${md(n.texto)}</div></details>` : `<div class="md">${conCitas(n.texto, n.citas)}</div>`}
             ${n.citas.length ? `<div class="cu-citas">${n.citas.map((x) => `<a href="#" data-pieza="${x.piezaId}" title="${esc(x.titulo)}">[${x.n}] ${esc(x.titulo)}</a>`).join('')}</div>` : ''}
           </div>`).join('') || `<p class="vacio">${c.fuentes.length ? 'Preguntale algo, o pedile la guía.' : 'Primero sumá fuentes.'}</p>`}</div>
         <form class="cu-preguntar" id="cu-preguntar"><input name="pregunta" placeholder="Preguntale al cuaderno…" ${c.fuentes.length ? '' : 'disabled'} autocomplete="off"><button class="btn btn-primario" ${c.fuentes.length ? '' : 'disabled'}>Preguntar</button></form>
@@ -115,6 +115,7 @@ async function montarCuaderno(id) {
   $('#cu-grafo').onclick = () => abrirGrafoDe({ tipo: 'cuaderno', id }, c.titulo)
   $('#cu-guia').onclick = (e) => ocupado(e.target, 'Leyendo las fuentes…', () => api(`/cuadernos/${id}/guia`, {}))
   $('#cu-charla').onclick = (e) => ocupado(e.target, 'Arrancando…', async () => { await api(`/cuadernos/${id}/charla`, {}); toast('Armando la charla<small>Tarda unos minutos; te aviso acá cuando esté.</small>') })
+  $('#cu-debate').onclick = () => pedirAudioA('Debate sobre el cuaderno', { cuaderno: id }, { minutos: 30, alPedir: otra })
   $('#cu-preguntar').onsubmit = (e) => { e.preventDefault(); const q = e.target.pregunta.value.trim(); if (q) ocupado(e.target.querySelector('button'), 'Pensando…', () => api(`/cuadernos/${id}/preguntar`, { pregunta: q })) }
   $$('[data-modo]').forEach((b) => (b.onclick = () => {
     cuImport.modo = b.dataset.modo

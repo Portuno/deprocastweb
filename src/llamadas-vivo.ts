@@ -19,12 +19,16 @@
 import type { Db } from './db.ts'
 
 export const RETOMAR_MS = 10 * 60_000
+/** Una llamada que nunca se cerró (el teléfono se apagó, el cierre no llegó) deja de estar en curso pasado esto. */
+export const ABIERTA_MS = 2 * 3_600_000
 export const MODELO_VIVO = 'gemini-live-1'
 /** Las 30 voces de siempre de Gemini (hablan rioplatense con languageCode es-AR). */
 export const VOCES_VIVO = ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat']
 export const vozVivoValida = (v: unknown) => VOCES_VIVO.find((x) => x.toLowerCase() === String(v ?? '').toLowerCase()) ?? null
 export type Turno = { quien: 'el' | 'agente'; texto: string; en: number }
 export type Uso = { entrada?: number; salida?: number; ms?: number; modelo?: string }
+/** Lo que le pasó al canal durante la llamada (Fragua #493): silencios de Gemini, empujones y reconexiones, con su hora. */
+export type EventoCanal = { en: number; que: 'silencio' | 'vacia' | 'reconexion' | 'volvio' | 'error'; detalle: string }
 export type Llamada = { id: number; agente: string; inicio: number; fin: number | null; cortes: number; piezaId: number | null }
 export type Marca = { id: number; en: number; nota: string | null }
 
@@ -39,6 +43,7 @@ function esquema(db: Db) {
   CREATE INDEX IF NOT EXISTS voz_marcas_en ON voz_marcas(en);`)
   const cols = new Set((db.prepare('PRAGMA table_info(llamadas_vivo)').all() as { name: string }[]).map((c) => c.name))
   if (!cols.has('turnos')) db.exec('ALTER TABLE llamadas_vivo ADD COLUMN turnos TEXT')
+  if (!cols.has('eventos')) db.exec('ALTER TABLE llamadas_vivo ADD COLUMN eventos TEXT')
   listas.add(db)
 }
 const deFila = (r: any): Llamada => ({ id: r.id, agente: r.agente, inicio: r.inicio, fin: r.fin ?? null, cortes: r.cortes, piezaId: r.pieza_id ?? null })
@@ -49,7 +54,10 @@ const nombreAgente = (a: string) => (a === 'mastropiero' ? 'Mastropiero' : a)
 export function empezarLlamada(db: Db, dispositivoId: number | null, agente = 'mastropiero', ahora = Date.now()): Llamada & { retomada: boolean } {
   esquema(db)
   const ultima = db.prepare('SELECT * FROM llamadas_vivo WHERE dispositivo_id IS ? AND agente = ? ORDER BY id DESC LIMIT 1').get(dispositivoId, agente) as any
-  if (ultima && (ultima.fin == null || ahora - ultima.fin < RETOMAR_MS)) {
+  // Fragua #493: la que quedó abierta de otro día no es esta: se cierra donde se sabe que llegó y empieza una nueva.
+  const olvidada = ultima && ultima.fin == null && ahora - ultima.inicio > ABIERTA_MS
+  if (olvidada) db.prepare('UPDATE llamadas_vivo SET fin = inicio WHERE id = ?').run(ultima.id)
+  if (ultima && !olvidada && (ultima.fin == null || ahora - ultima.fin < RETOMAR_MS)) {
     if (ultima.fin != null) db.prepare('UPDATE llamadas_vivo SET fin = NULL, cortes = cortes + 1 WHERE id = ?').run(ultima.id)
     return { ...deFila(db.prepare('SELECT * FROM llamadas_vivo WHERE id = ?').get(ultima.id)), retomada: true }
   }
@@ -74,12 +82,17 @@ const limpiarTurnos = (x: unknown): Turno[] => (Array.isArray(x) ? x : []).slice
   .map((t: any) => ({ quien: t?.quien === 'el' ? 'el' as const : 'agente' as const, texto: String(t?.texto ?? '').slice(0, 4000), en: Number(t?.en) || 0 }))
   .filter((t) => t.texto.trim() && t.en > 0)
 
+const QUE_EVENTO = new Set(['silencio', 'vacia', 'reconexion', 'volvio', 'error'])
+const limpiarEventos = (x: unknown): EventoCanal[] => (Array.isArray(x) ? x : []).slice(0, 200)
+  .map((e: any) => ({ en: Number(e?.en) || 0, que: String(e?.que ?? '') as EventoCanal['que'], detalle: String(e?.detalle ?? '').slice(0, 200) }))
+  .filter((e) => e.en > 0 && QUE_EVENTO.has(e.que))
+
 /**
  * Termina la llamada: queda el fin y, si habló, la pieza con lo que se dijo (si la retomó, se actualiza la misma). Con
  * turnos (la llamada en tiempo real), la transcripción sale de ahí (se suman a los de antes, si la retomó); sin turnos,
  * de los mensajes de Hoy (la llamada por turnos).
  */
-export async function terminarLlamada(db: Db, id: number, ahora = Date.now(), o: { turnos?: unknown; uso?: Uso } = {}): Promise<Llamada & { minutos: number; turnos: number; informe: { url: string; nombre: string; paginas: number } | null }> {
+export async function terminarLlamada(db: Db, id: number, ahora = Date.now(), o: { turnos?: unknown; uso?: Uso; eventos?: unknown } = {}): Promise<Llamada & { minutos: number; turnos: number; informe: { url: string; nombre: string; paginas: number } | null }> {
   esquema(db)
   const r = db.prepare('SELECT * FROM llamadas_vivo WHERE id = ?').get(id) as any
   if (!r) throw new Error(`No hay llamada ${id}`)
@@ -89,6 +102,19 @@ export async function terminarLlamada(db: Db, id: number, ahora = Date.now(), o:
   try { todos = JSON.parse(r.turnos ?? '[]') } catch { todos = [] }
   if (nuevos.length) todos = [...todos, ...nuevos]
   db.prepare('UPDATE llamadas_vivo SET fin = ?, turnos = ? WHERE id = ?').run(fin, todos.length ? JSON.stringify(todos) : null, id)
+  // Fragua #493: cómo anduvo el canal queda con la llamada, y si se trabó, también entre los errores (con la causa).
+  const nuevosEv = limpiarEventos(o.eventos)
+  let eventos: EventoCanal[] = []
+  try { eventos = JSON.parse(r.eventos ?? '[]') } catch { eventos = [] }
+  eventos = [...eventos, ...nuevosEv]
+  if (nuevosEv.length) {
+    db.prepare('UPDATE llamadas_vivo SET eventos = ? WHERE id = ?').run(JSON.stringify(eventos), id)
+    const malos = nuevosEv.filter((e) => e.que !== 'volvio')
+    if (malos.length) (await import('./fallos.ts')).registrarFallo(db, {
+      origen: 'llamada', donde: malos[0].que, mensaje: `La llamada ${id} se trabó ${malos.length === 1 ? 'una vez' : `${malos.length} veces`}: ${malos.slice(0, 5).map((e) => `${hm(e.en)} ${e.detalle}`).join(' · ')}`,
+      codigo: malos.some((e) => e.que === 'reconexion' || e.que === 'error') ? 'sin_red' : 'tiempo_agotado', recuperado: !malos.some((e) => e.que === 'error'),
+    }, ahora)
+  }
   const minutos = Math.max(1, Math.round((fin - r.inicio) / 60_000))
   const { texto, turnos } = todos.length ? transcripcionDeTurnos(todos, r.agente) : transcripcionDe(db, { inicio: r.inicio, fin, agente: r.agente })
   if (o.uso && (o.uso.entrada || o.uso.salida)) {
@@ -110,7 +136,7 @@ export async function terminarLlamada(db: Db, id: number, ahora = Date.now(), o:
   if (todos.length && turnos) {
     try {
       const timbre = (await import('./timbres.ts')).timbreDe((await import('./voces-agentes.ts')).vozDe(db, r.agente).timbre).nombre
-      informe = await (await import('./llamada-informe.ts')).armarInformeLlamada(db, { id, agente: r.agente, inicio: r.inicio, fin, cortes: r.cortes, timbre }, todos, piezaId)
+      informe = await (await import('./llamada-informe.ts')).armarInformeLlamada(db, { id, agente: r.agente, inicio: r.inicio, fin, cortes: r.cortes, timbre, eventos }, todos, piezaId)
     } catch (e) { console.error('  llamada → informe:', e instanceof Error ? e.message : e) }
   }
   // La llamada en tiempo real no pasó por el chat: Mastropiero se entera ahora y hace lo que quedó acordado.

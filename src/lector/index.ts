@@ -12,9 +12,10 @@ import { clasificarYoutube, leerVideo } from './youtube.ts'
 import type { Db } from '../db.ts'
 import { pedirSeguro } from '../explorar/red.ts'
 import { vistaPrevia } from '../explorar/web.ts'
+import { ES_POST_INSTAGRAM, leerLaminas, leerPost, tituloDePost, type Lamina } from './instagram.ts'
 
 /** sinMateria: entró solo la cáscara (un video sin subtítulos): la pieza queda pendiente y no cuenta como materia. */
-export type Lectura = { url: string; titulo: string; markdown: string; meta: Meta; links: { url: string; texto: string; interno: boolean }[]; palabras: number; fuente: string; aviso?: string; sinMateria?: boolean }
+export type Lectura = { url: string; titulo: string; markdown: string; meta: Meta; links: { url: string; texto: string; interno: boolean }[]; palabras: number; fuente: string; aviso?: string; sinMateria?: boolean; laminas?: Lamina[] }
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
 type Pedir = (url: string, init?: RequestInit) => Promise<Response>
@@ -34,7 +35,7 @@ export function normalizarUrl(u: string): string {
   try {
     const x = new URL(u.trim())
     x.hash = ''
-    for (const k of [...x.searchParams.keys()]) if (/^(utm_|fbclid|gclid|igshid|igsh$|si$|ref$|ref_src)/i.test(k)) x.searchParams.delete(k)
+    for (const k of [...x.searchParams.keys()]) if (/^(utm_|fbclid|gclid|igshid|igsh$|img_index$|si$|ref$|ref_src)/i.test(k)) x.searchParams.delete(k)
     x.hostname = x.hostname.replace(/^www\./, '')
     return x.toString().replace(/\/$/, '')
   } catch {
@@ -213,6 +214,15 @@ async function mapa(url: string): Promise<Lectura | null> {
   })
 }
 
+/** Un post de Instagram, por su embed público: el texto entero y sus láminas (Fragua #481). */
+async function instagram(url: string): Promise<Lectura | null> {
+  const p = await leerPost(url, pedir)
+  if (!p) return null
+  const titulo = tituloDePost(p)
+  const n = p.laminas.length
+  return lectura(url, 'instagram', titulo, [`# ${titulo}`, p.texto, n > 1 ? `Carrusel de ${n} láminas.` : ''].filter(Boolean).join('\n\n'), { meta: { sitio: 'Instagram', ...(p.autor ? { autor: `@${p.autor}` } : {}) }, laminas: p.laminas })
+}
+
 const ESPECIALES: [RegExp, (url: string, m: RegExpExecArray) => Promise<Lectura | null>][] = [
   [ES_MAPA, (u) => mapa(u)],
   [/^https?:\/\/docs\.google\.com\/(document|spreadsheets|presentation)\/d\/([\w-]{20,})/i, google],
@@ -221,6 +231,7 @@ const ESPECIALES: [RegExp, (url: string, m: RegExpExecArray) => Promise<Lectura 
   [/^https?:\/\/(?:www\.|old\.|new\.)?reddit\.com\/r\/\w+\/comments\//i, (u) => reddit(u)],
   [/^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch|shorts)|youtu\.be\/)/i, (u) => oembed(u, 'https://www.youtube.com/oembed', 'youtube')],
   [/^https?:\/\/(?:www\.)?(?:twitter|x)\.com\/\w+\/status\//i, (u) => oembed(u, 'https://publish.twitter.com/oembed', 'x')],
+  [ES_POST_INSTAGRAM, (u) => instagram(u)],
   [/^https?:\/\/(?:www\.)?tiktok\.com\//i, (u) => oembed(u, 'https://www.tiktok.com/oembed', 'tiktok')],
 ]
 const SIN_CUENTA = /^https?:\/\/(?:www\.)?(instagram\.com|facebook\.com|fb\.watch|linkedin\.com|threads\.net)\//i
@@ -283,6 +294,30 @@ export async function leer(url: string): Promise<Lectura> {
   return { url: u, titulo: l.titulo || u, markdown: l.markdown, meta: l.meta, links: l.links, palabras: l.palabras, fuente: 'html', ...(aviso ? { aviso } : {}) }
 }
 
+/** Lo que se está leyendo o se leyó recién: el chat guarda el link y lo lee a la vez, y las láminas se pagan una sola vez. */
+const enteros = new Map<string, { en: number; l: Promise<Lectura> }>()
+
+/** Como leer, pero si lo que hay está adentro de imágenes (un carrusel), también se leen (con la visión: gasta tokens). */
+export function leerEntero(db: Db, url: string, ahora = Date.now()): Promise<Lectura> {
+  if (!ES_POST_INSTAGRAM.test(url.trim())) return leer(url)
+  for (const [k, x] of enteros) if (ahora - x.en > 10 * 60_000) enteros.delete(k)
+  const clave = normalizarUrl(url)
+  const ya = enteros.get(clave)
+  if (ya) return ya.l
+  const l = (async () => {
+    const x = await leer(url)
+    if (!x.laminas?.length) return x
+    const r = await leerLaminas(db, x.laminas, pedir)
+    const markdown = `${x.markdown}\n\n${r.markdown}`
+    const falta = x.laminas.filter((y) => !y.video).length - r.leidas
+    return { ...x, markdown, palabras: palabras(markdown), ...(falta > 0 ? { aviso: `No pude leer ${falta} de las ${x.laminas.length} láminas.` } : {}) }
+  })()
+  enteros.set(clave, { en: ahora, l })
+  // Lo que salió mal o a medias no se recuerda: mandarlo de nuevo vuelve a intentar.
+  void l.then((x) => { if (x.aviso) enteros.delete(clave) }, () => enteros.delete(clave))
+  return l
+}
+
 /** ¿Es un sitio con índice (documentación, guía, wiki, blog) que conviene rastrear? */
 export function esSitioConIndice(l: Lectura): boolean {
   if (l.fuente !== 'html') return false
@@ -303,6 +338,8 @@ export function prefijoDe(ruta: string): string {
 
 export type Guardado = { piezaId: number; nueva: boolean; lectura: Lectura | null }
 
+const notaDe = (meta: string | null) => { try { const n = JSON.parse(meta ?? '{}').nota; return n ? `> Nota: ${n}` : '' } catch { return '' } }
+
 /** Lee y guarda el link en el corpus (fuente primaria, en Markdown). Si ya estaba, devuelve esa pieza sin volver a leer. */
 export async function guardarLink(db: Db, url: string, o: { nota?: string | null; lectura?: Lectura; ahora?: number } = {}): Promise<Guardado> {
   // YouTube (un video o un canal) no se lee acá: va a su cola (la nube no puede leerlo; lo trae el servicio o la compu).
@@ -322,21 +359,24 @@ export async function guardarLink(db: Db, url: string, o: { nota?: string | null
   const ya = db.prepare('SELECT id, meta FROM corpus WHERE origen_id = ?').get(origen) as { id: number; meta: string | null } | undefined
   if (ya) {
     // Si entró solo la cáscara (un video sin transcripción), mandarlo de nuevo vuelve a leerlo: si ahora sale, se completa.
-    if (!/"sinTranscripcion":true/.test(ya.meta ?? '')) return { piezaId: ya.id, nueva: false, lectura: null }
-    const l = o.lectura ?? await leer(url)
+    // Un post de Instagram que quedó con la vista previa sola (o con láminas sin leer), igual: vuelve a leerse entero.
+    const aMedias = ES_POST_INSTAGRAM.test(url) && (/"fuenteLectura":"red"/.test(ya.meta ?? '') || /"aviso":"No pude leer \d+ de las/.test(ya.meta ?? ''))
+    if (!aMedias && !/"sinTranscripcion":true/.test(ya.meta ?? '')) return { piezaId: ya.id, nueva: false, lectura: null }
+    const l = o.lectura ?? await leerEntero(db, url)
+    if (aMedias && l.fuente !== 'instagram') return { piezaId: ya.id, nueva: false, lectura: null }
     if (l.sinMateria) {
       // Sigue sin salir: al menos queda el motivo de ahora (y la descripción, si esta vez llegó).
       db.prepare(`UPDATE corpus SET contenido = ?, meta = json_set(COALESCE(meta, '{}'), '$.aviso', ?) WHERE id = ?`).run([l.markdown, l.aviso ? `_(${l.aviso})_` : ''].filter(Boolean).join('\n\n'), l.aviso ?? null, ya.id)
       return { piezaId: ya.id, nueva: false, lectura: l }
     }
     db.prepare(`UPDATE corpus SET contenido = ?, titulo = ?, estado = 'disponible', autor = COALESCE(?, autor),
-      meta = json_remove(json_set(COALESCE(meta, '{}'), '$.palabras', ?, '$.aviso', NULL), '$.sinTranscripcion'),
+      meta = json_remove(json_set(COALESCE(meta, '{}'), '$.palabras', ?, '$.aviso', ?, '$.fuenteLectura', ?), '$.sinTranscripcion'),
       etiquetas = (SELECT json_group_array(value) FROM json_each(COALESCE(corpus.etiquetas, '[]')) WHERE value != 'sin-transcripcion') WHERE id = ?`)
-      .run(l.markdown, l.titulo.slice(0, 200), l.meta.autor ?? null, l.palabras, ya.id)
+      .run([notaDe(ya.meta), l.markdown, l.aviso ? `_(${l.aviso})_` : ''].filter(Boolean).join('\n\n'), l.titulo.slice(0, 200), l.meta.autor ?? null, l.palabras, l.aviso ?? null, l.fuente, ya.id)
     db.prepare('DELETE FROM pasajes WHERE pieza_id = ?').run(ya.id) // cambió el texto: sus pasajes se rehacen
     return { piezaId: ya.id, nueva: false, lectura: l }
   }
-  const l = o.lectura ?? await leer(url)
+  const l = o.lectura ?? await leerEntero(db, url)
   const nota = o.nota?.trim()
   const contenido = [nota ? `> Nota: ${nota}` : '', l.markdown || `[${l.url}](${l.url})`, l.aviso ? `_(${l.aviso})_` : ''].filter(Boolean).join('\n\n')
   const { corpusId } = ingerir(db, {

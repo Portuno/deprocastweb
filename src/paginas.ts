@@ -92,7 +92,7 @@ export async function datosArquetipo(db: Db, n: number, ahora = Date.now()) {
 /** Un dominio: su nivel en la Academia, el material, las últimas clases, las piezas de su fuente y su entidad en el grafo. */
 export async function datosDominio(db: Db, id: number, ahora = Date.now()) {
   const { listarDominios, materialDe, sesionesDe } = await import('./academia.ts')
-  const d = listarDominios(db, ahora).find((x: any) => x.id === id)
+  const d = listarDominios(db, ahora, id)[0]
   if (!d) return null
   const fuente = db.prepare('SELECT id FROM fuentes WHERE nombre = ? COLLATE NOCASE ORDER BY creada_en LIMIT 1').get(d.tema) as { id: string } | undefined
   const piezas = fuente ? (db.prepare('SELECT id, titulo, fecha FROM corpus WHERE fuente = ? ORDER BY id DESC LIMIT 8').all(fuente.id) as any[]) : []

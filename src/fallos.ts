@@ -112,6 +112,10 @@ export function huellaDe(origen: string, codigo: string, donde?: string | null):
 
 const recorte = (t: string | null | undefined, n: number) => (t == null ? null : String(t).slice(0, n))
 
+/** Los últimos fallos de este proceso, uno por uno (la base solo guarda cuántas veces): lo que mira el centinela (#492). */
+export const pulso: { huella: string; en: number; origen: string; mensaje: string; ajeno: boolean; recuperado: boolean }[] = []
+const PULSO_MAX = 500
+
 /** Anota un fallo estructurado; los iguales (misma huella, últimas 24 h) suman al contador. Devuelve el fallo completo. */
 export function registrarFallo(db: Db, f: Fallo, ahora = Date.now()) {
   const c = f.codigo ? { codigo: f.codigo, ajeno: !!f.ajeno } : clasificar(`${f.mensaje} ${f.salida ?? ''}`)
@@ -124,6 +128,8 @@ export function registrarFallo(db: Db, f: Fallo, ahora = Date.now()) {
     ...(permiso ? { proveedor: permiso.proveedor } : {}),
     reintentable: f.reintentable ?? cat.reintentable, recuperado: !!f.recuperado,
   }
+  pulso.push({ huella, en: ahora, origen: f.origen, mensaje: String(f.mensaje).slice(0, 300), ajeno: !!completo.ajeno, recuperado: completo.recuperado })
+  if (pulso.length > PULSO_MAX) pulso.splice(0, pulso.length - PULSO_MAX)
   try {
     const ya = db.prepare('SELECT id FROM errores WHERE huella = ? AND ultima > ?').get(huella, ahora - 86_400_000) as { id: number } | undefined
     if (ya) db.prepare('UPDATE errores SET veces = veces + 1, ultima = ?, texto = ?, salida = COALESCE(?, salida) WHERE id = ?').run(ahora, recorte(f.mensaje, 600), recorte(f.salida, 600), ya.id)

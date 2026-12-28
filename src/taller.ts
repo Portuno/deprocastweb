@@ -238,7 +238,7 @@ export function crearSegun(db: Db, b: Record<string, any>): Promise<Artefacto> {
   const n = (v: unknown) => (v == null || v === '' ? null : Number(v))
   // La charla: con minutos pedidos es un episodio (Fragua #312: brief, capítulos, el largo respetado); sin, la corta de siempre.
   const voces = Array.isArray(b.voces) ? (b.voces as [string, string]) : undefined
-  const charla = () => (n(b.minutos) ? crearPodcast(db, pedido, { minutos: n(b.minutos)!, contexto: b.contexto ?? null, voces, usarArchivo: b.usarArchivo !== false && b.usar_archivo !== false }) : crearCharla(db, pedido, { voces }))
+  const charla = async () => (b.de === 'clase' || b.de === 'cuaderno' ? crearEpisodio(db, b, voces) : n(b.minutos) ? crearPodcast(db, pedido, { minutos: n(b.minutos)!, contexto: b.contexto ?? null, voces, usarArchivo: b.usarArchivo !== false && b.usar_archivo !== false }) : crearCharla(db, pedido, { voces }))
   const crear = {
     juego: () => crearJuego(db, pedido, { personajeId: n(b.personajeId ?? b.personaje), entidadId: n(b.entidadId ?? b.entidad) }),
     imagen: () => crearImagen(db, pedido, { modelo: b.modelo || undefined, aspecto: b.aspecto || undefined, estilo: b.estilo || null, variantes: n(b.variantes) ?? 1 }),
@@ -549,24 +549,47 @@ const SISTEMA_PODCAST_TRAMO = `Sos el guionista del Taller de Mastropiero. Escri
 - No inventes datos sobre él ni cifras que no estén en lo que te dio.
 Forma: {"turnos": [{"quien": "A" | "B", "texto": string}]}`
 
+/** Lo que cambia según el episodio (Fragua #484): la charla de siempre, una clase o un debate. */
+type FormatoPodcast = 'charla' | 'clase' | 'debate'
+const FORMATO: Record<FormatoPodcast, { listo: string; regla: string }> = {
+  charla: { listo: 'Listo el podcast', regla: '' },
+  clase: { listo: 'Lista la clase', regla: `
+ESTE EPISODIO ES UNA CLASE. A es el tutor y explica; B aprende: pregunta lo que preguntaría él, se equivoca de una forma típica y lo entiende. Una idea por vez, cada una con su ejemplo antes de pasar a la que sigue; nada de desacuerdos de adorno. Cierra con las dos o tres cosas para llevarse y una pregunta para que la piense solo.` },
+  debate: { listo: 'Listo el debate', regla: `
+ESTE EPISODIO ES UN DEBATE INTENSO. A y B defienden posiciones opuestas y las sostienen de punta a punta (el plan dice cuál es la de cada uno en el primer capítulo). Se responden el argumento, no se dan la razón por cortesía: citan las fuentes, marcan la contradicción del otro, contraatacan y, cuando un golpe es bueno, lo acusan y ajustan. Sin insultos y sin gritar. El último capítulo no empata: cada uno dice qué no pudo rebatir y qué queda sin resolver. Solo lo que está en las fuentes.` },
+}
+
+/** Una clase de la Academia o un cuaderno, en audio (Fragua #484): el material sale de ahí, y llega a su canal. */
+async function crearEpisodio(db: Db, b: Record<string, any>, voces?: [string, string]): Promise<Artefacto> {
+  const e = await (await import('./audio-demanda.ts')).episodioDe(db, b)
+  const a = await crearPodcast(db, e.temas, { minutos: e.minutos, contexto: e.contexto, voces, usarArchivo: false, formato: e.formato, regla: e.regla, meta: e.meta })
+  if (a.estado === 'listo' && e.cuadernoId) try { (await import('./cuadernos.ts')).notaDeAudio(db, e.cuadernoId, fs.readFileSync(path.join(carpeta(a.id), 'transcripcion.md'), 'utf8'), a.id) } catch { /* borró el cuaderno mientras se grababa: el audio igual está */ }
+  return a
+}
+
+/** Cuánto del contexto entra al guion: una clase o un cuaderno son el material, no un apunte al margen. */
+const CONTEXTO_MAX = { charla: 12_000, clase: 24_000, debate: 30_000 }
+
 /**
  * Un episodio con el largo pedido: él da los temas (el pedido), el contexto y los minutos. El guion sale del brief (y de
  * su archivo, si suma), se arma por capítulos a ritmo real (140 palabras por minuto), se graba turno por turno con las
  * voces del Taller y queda un solo mp3 más la transcripción con los capítulos marcados al segundo.
  */
-export async function crearPodcast(db: Db, temas: string, o: { minutos: number; contexto?: string | null; voces?: [string, string]; usarArchivo?: boolean; ahora?: number }): Promise<Artefacto> {
+export async function crearPodcast(db: Db, temas: string, o: { minutos: number; contexto?: string | null; voces?: [string, string]; usarArchivo?: boolean; ahora?: number; formato?: FormatoPodcast; regla?: string; meta?: Record<string, unknown> }): Promise<Artefacto> {
+  const formato = o.formato ?? 'charla'
+  const reglas = [FORMATO[formato].regla, o.regla ? `\n${o.regla}` : ''].join('')
   const { planDeLargo, contarPalabras, duracionMp3, transcripcion } = await import('./podcast.ts')
   const largo = planDeLargo(o.minutos)
   const [va, vb] = o.voces?.length === 2 && VOCES[o.voces[0]] && VOCES[o.voces[1]] ? o.voces : ['em_alex', 'ef_dora']
   const nombre = (v: string) => (VOCES[v] ?? v).split(' ')[0]
-  const contexto = String(o.contexto ?? '').trim().slice(0, 12_000)
-  const a = nuevo(db, { tipo: 'voz', titulo: temas.slice(0, 80), pedido: temas, meta: { podcast: true, minutosPedidos: largo.minutos, contexto: contexto || null, voces: [va, vb] } }, o.ahora)
+  const contexto = String(o.contexto ?? '').trim().slice(0, CONTEXTO_MAX[formato])
+  const a = nuevo(db, { tipo: 'voz', titulo: temas.slice(0, 80), pedido: temas, meta: { podcast: true, minutosPedidos: largo.minutos, contexto: (formato === 'charla' ? contexto : contexto.slice(0, 500)) || null, voces: [va, vb], ...(formato === 'charla' ? {} : { formato }), ...(o.meta ?? {}) } }, o.ahora)
   try {
     let archivo = ''
     if (o.usarArchivo !== false) try { archivo = (await import('./semantica.ts').then((m) => m.archivoRelevante(db, temas))).texto } catch { /* sin vectores */ }
     const brief = [`Temas: ${temas}`, contexto ? `Contexto que te da él:\n${contexto}` : '', archivo ? `De su archivo (apoyo):\n${archivo}` : '', o.usarArchivo !== false ? `Lo que sabés de él:\n${memoriaParaPrompt(db, 12, temas)}` : ''].filter(Boolean).join('\n\n')
     avance(db, a.id, 'armando los capítulos')
-    const { datos: plan } = await pedirJson<any>({ db, clase: 'mastropiero', agenteId: 'taller' }, SISTEMA_PODCAST_PLAN, `${brief}\n\nDura ${largo.minutos} minutos: ${largo.capitulos} capítulo${largo.capitulos === 1 ? '' : 's'}.`, { temperatura: 0.7, maxTokens: 2500 })
+    const { datos: plan } = await pedirJson<any>({ db, clase: 'mastropiero', agenteId: 'taller' }, SISTEMA_PODCAST_PLAN + reglas, `${brief}\n\nDura ${largo.minutos} minutos: ${largo.capitulos} capítulo${largo.capitulos === 1 ? '' : 's'}.`, { temperatura: 0.7, maxTokens: 2500 })
     const caps = (Array.isArray(plan.capitulos) ? plan.capitulos : []).filter((c: any) => c?.titulo).slice(0, largo.capitulos).map((c: any) => ({ titulo: String(c.titulo).slice(0, 120), puntos: (Array.isArray(c.puntos) ? c.puntos : []).map(String).slice(0, 6) }))
     if (!caps.length) throw new Error('El plan del episodio vino vacío')
     const titulo = String(plan.titulo ?? temas).slice(0, 80)
@@ -578,7 +601,7 @@ export async function crearPodcast(db: Db, temas: string, o: { minutos: number; 
       const previo = turnos.slice(-4).map((t) => `${t.quien === nombre(va) ? 'A' : 'B'}: ${t.texto}`).join('\n')
       const pedir = async (palabras: number, seguir: string) => {
         const u = `${brief}\n\nEl episodio: «${titulo}», ${largo.minutos} minutos.\n${indice}\n\nAhora: capítulo ${k + 1} de ${caps.length}, «${c.titulo}» (${c.puntos.join('; ')}).${k === 0 ? ' Abre el episodio.' : ''}${k === caps.length - 1 ? ' Cierra el episodio.' : ''}\nCerca de ${palabras} palabras en total.${previo ? `\n\nCómo venía:\n${previo}` : ''}${seguir}`
-        const { datos } = await pedirJson<any>({ db, clase: 'mastropiero', agenteId: 'taller' }, SISTEMA_PODCAST_TRAMO, u, { temperatura: 0.8, maxTokens: Math.max(2000, palabras * 4) })
+        const { datos } = await pedirJson<any>({ db, clase: 'mastropiero', agenteId: 'taller' }, SISTEMA_PODCAST_TRAMO + reglas, u, { temperatura: 0.8, maxTokens: Math.max(2000, palabras * 4) })
         return (Array.isArray(datos.turnos) ? datos.turnos : []).filter((t: any) => t?.texto).map((t: any) => ({ voz: t.quien === 'B' ? vb : va, quien: t.quien === 'B' ? nombre(vb) : nombre(va), texto: String(t.texto).slice(0, 1500), capitulo: k }))
       }
       const tramo = await pedir(objetivo, '')
@@ -616,7 +639,7 @@ export async function crearPodcast(db: Db, temas: string, o: { minutos: number; 
  * WhatsApp con el índice de capítulos (si la ventana de 24 horas está abierta). Lo que no se pudo queda anotado en el
  * artefacto; nunca hace fallar al podcast, que ya está listo.
  */
-export type Entrega = { drive: boolean; whatsapp: boolean; en: number; errores?: string[] }
+export type Entrega = { drive: boolean; whatsapp: boolean; telegram?: boolean; en: number; errores?: string[] }
 const MIME_OBRA: Record<string, { mime: string; tipo: 'audio' | 'imagen' | 'archivo' }> = {
   mp3: { mime: 'audio/mpeg', tipo: 'audio' }, mp4: { mime: 'video/mp4', tipo: 'archivo' }, png: { mime: 'image/png', tipo: 'imagen' }, jpg: { mime: 'image/jpeg', tipo: 'imagen' }, jpeg: { mime: 'image/jpeg', tipo: 'imagen' }, webp: { mime: 'image/webp', tipo: 'imagen' },
 }
@@ -653,10 +676,12 @@ export async function entregarArtefacto(db: Db, id: number, o: { drive?: boolean
   } catch (e) { fallo('Drive', e) }
   if (o.whatsapp !== false) try {
     const texto = a.meta?.podcast
-      ? `Listo el podcast «${titulo}» (${reloj(Number(a.meta.duracion) || 0)}).\n\n${indice}${entrega.drive ? '\n\nLa transcripción y el mp3 quedan en tu Drive.' : ''}`
+      ? `${FORMATO[(a.meta.formato as FormatoPodcast) ?? 'charla']?.listo ?? 'Listo el podcast'} «${titulo}» (${reloj(Number(a.meta.duracion) || 0)}).\n\n${indice}${entrega.drive ? '\n\nLa transcripción y el mp3 quedan en tu Drive.' : ''}`
       : `«${titulo}», del Taller.`
     entrega.whatsapp = await (await import('./whatsapp.ts')).archivoPorWhatsapp(db, datos, `${titulo.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || 'obra'}.${ext}`, { mime, texto })
-    if (!entrega.whatsapp) fallo('WhatsApp', 'la ventana de 24 horas está cerrada (mandale cualquier cosa a Mastropiero y se abre) o no está vinculado')
+    // Sin WhatsApp, un audio igual le llega: por Telegram, si lo tiene.
+    if (!entrega.whatsapp && tipo === 'audio') entrega.telegram = await (await import('./telegram.ts')).mandarAudio(datos, titulo, texto).catch(() => false)
+    if (!entrega.whatsapp && !entrega.telegram) fallo('WhatsApp', 'la ventana de 24 horas está cerrada (mandale cualquier cosa a Mastropiero y se abre) o no está vinculado')
   } catch (e) { fallo('WhatsApp', e) }
   const ahora = leerArtefacto(db, id)!
   db.prepare('UPDATE artefactos SET meta = ? WHERE id = ?').run(JSON.stringify({ ...ahora.meta, entrega }), id)

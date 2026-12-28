@@ -247,8 +247,10 @@ async function hacerSintesis(db: Db): Promise<boolean> {
 
 // Seis carriles, y entre el reproceso y el Takeout nunca más de seis pasos a la vez (Fragua #244: «de a 6 a la vez»).
 const CARRILES = 6
-/** Un paso del reproceso espera a la red (vectores, modelos): «lento» recién pasados 30 s (Fragua #267). */
+/** Lo importado baja archivos y corre ffmpeg (no solo espera al modelo): «lento» recién pasados 30 s (Fragua #267). */
 const UMBRAL_LENTO_RED = 30_000
+/** Los demás: 5 s de trabajo propio, sin la espera al modelo (Fragua #499). */
+const UMBRAL_LENTO_PROPIO = 5_000
 /** Qué paso de la pantalla es cada cosa que hace un carril. */
 const QUE_HACE = new Map<(db: Db) => Promise<boolean>, string>([[hacerPasajes, 'pasajes'], [hacerItems, 'recuerdos'], [hacerDestilado, 'destilado'], [hacerImportado, 'importado'], [hacerTarjetas, 'tarjetas'], [hacerBucles, 'bucles'], [hacerSuenos, 'suenos']])
 
@@ -296,7 +298,7 @@ export async function trabajarReproceso(db: Db): Promise<void> {
             estado.carriles[carril] = QUE_HACE.get(paso) ?? ''
             // Cada paso que tarda más de un segundo queda anotado («paso reproceso:pasajes…»): para encontrar lo que traba.
             const { PASOS_DE_FONDO } = await import('./semaforo.ts')
-            if (await PASOS_DE_FONDO.con(async () => (await import('./autocritica.ts')).medirPaso(db, `reproceso:${QUE_HACE.get(paso) ?? '?'}`, () => paso(db), UMBRAL_LENTO_RED)).catch((e) => { console.error('  reproceso:', e instanceof Error ? e.message : e); return false })) return true
+            if (await PASOS_DE_FONDO.con(async () => (await import('./autocritica.ts')).medirPaso(db, `reproceso:${QUE_HACE.get(paso) ?? '?'}`, () => paso(db), paso === hacerImportado ? UMBRAL_LENTO_RED : UMBRAL_LENTO_PROPIO)).catch((e) => { console.error('  reproceso:', e instanceof Error ? e.message : e); return false })) return true
           }
           return false
         } finally {

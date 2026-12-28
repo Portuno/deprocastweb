@@ -223,7 +223,7 @@ export function _probarCronica(f: typeof cronicar) {
  * 3 veces no vuelve hasta que sume 3 piezas más (antes se reintentaba para siempre con el mismo material).
  */
 export function mesesSinCronica(db: Db): { mes: string; n: number }[] {
-  const porMes = db.prepare(`SELECT substr(c.fecha, 1, 7) AS mes, COUNT(*) AS n FROM takeout_destilado d JOIN corpus c ON c.id = d.pieza_id
+  const porMes = db.prepare(`SELECT substr(c.fecha, 1, 7) AS mes, COUNT(*) AS n FROM takeout_destilado d CROSS JOIN corpus c INDEXED BY corpus_orden ON c.id = d.pieza_id
     WHERE d.estado = 'hecho' AND c.fecha GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]*' GROUP BY 1 HAVING n >= 3 ORDER BY 1`).all() as { mes: string; n: number }[]
   return porMes.filter((m) => {
     const fallo = db.prepare('SELECT intentos, piezas FROM cronica_fallos WHERE mes = ?').get(m.mes) as { intentos: number; piezas: number } | undefined
@@ -251,8 +251,18 @@ function falloDeCronica(db: Db, mes: string, piezas: number, material: string, e
 }
 
 export async function cronicaDelMes(db: Db, mes: string, ahora = Date.now()): Promise<number> {
-  const ds = (db.prepare(`SELECT d.salida, c.fecha, c.titulo FROM takeout_destilado d JOIN corpus c ON c.id = d.pieza_id WHERE d.estado = 'hecho' AND substr(c.fecha, 1, 7) = ? ORDER BY c.fecha`).all(mes) as { salida: string; fecha: string; titulo: string }[])
-    .map((r) => ({ ...r, d: json<any>(r.salida, {}) ?? {} }))
+  // Fragua #388: los ids del mes primero y lo destilado de a 50, cediendo el turno. Un mes cargado leía y desarmaba miles de
+  // JSON de un tirón: era lo que más trababa el reproceso (unos 2 s cada vez).
+  const ids = db.prepare(`SELECT c.id FROM takeout_destilado d CROSS JOIN corpus c INDEXED BY corpus_orden ON c.id = d.pieza_id WHERE d.estado = 'hecho' AND substr(c.fecha, 1, 7) = ? ORDER BY c.fecha, c.id`).all(mes) as { id: number }[]
+  const uno = db.prepare(`SELECT d.salida, c.fecha, c.titulo FROM takeout_destilado d JOIN corpus c ON c.id = d.pieza_id WHERE d.pieza_id = ? AND d.estado = 'hecho'`)
+  const ds: { fecha: string; titulo: string; d: any }[] = []
+  for (const [i, { id }] of ids.entries()) {
+    if (i % 50 === 49) await new Promise<void>((ok) => setImmediate(ok))
+    const r = uno.get(id) as { salida: string; fecha: string; titulo: string } | undefined
+    if (!r) continue
+    const d = json<any>(r.salida, {}) ?? {}
+    ds.push({ fecha: r.fecha, titulo: r.titulo, d: { resumen: d.resumen, decisiones: d.decisiones, abierto: d.abierto } })
+  }
   const evs = db.prepare(`SELECT titulo, fecha, hora, tipo, lugar FROM eventos WHERE substr(fecha, 1, 7) = ? AND estado != 'descartado' ORDER BY fecha, hora`).all(mes) as any[]
   let material = ds.map((x) => `- ${x.fecha.slice(0, 10)} · ${x.titulo}: ${txt(x.d.resumen, 900)}${lista(x.d.decisiones).length ? ` | decidió: ${lista(x.d.decisiones).slice(0, 3).join('; ')}` : ''}${lista(x.d.abierto).length ? ` | abierto: ${lista(x.d.abierto).slice(0, 2).join('; ')}` : ''}`).join('\n')
   // Más largo, el modelo se corta antes de cerrar el JSON: cabeza y cola del mes.
