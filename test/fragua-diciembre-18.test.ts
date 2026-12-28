@@ -210,7 +210,7 @@ test('Fragua #388: la traba se atribuye a lo que corrió en el hueco del bloqueo
 test('Fragua #388: los conteos de todo el corpus ajustan su tramo al tiempo que tardan', async () => {
   const { sumarPorTramos } = await import('../src/reproceso.ts')
   const pasos: number[] = []
-  // Cada id «cuesta» 0,1 ms: 2000 ids son 200 ms, así que el tramo se achica hasta quedar por debajo de 40 ms.
+  // Cada id «cuesta» 0,1 ms: 2000 ids son 200 ms, así que el tramo se achica hasta quedar cerca de 25 ms.
   const total = await sumarPorTramos(20_000, 2000, (d, h) => {
     pasos.push(h - d)
     const fin = performance.now() + (h - d) * 0.1
@@ -222,7 +222,7 @@ test('Fragua #388: los conteos de todo el corpus ajustan su tramo al tiempo que 
   // Lo barato crece.
   const rapidos: number[] = []
   await sumarPorTramos(100_000, 500, (d, h) => { rapidos.push(h - d); return 0 })
-  assert.ok(Math.max(...rapidos) === 8000)
+  assert.ok(Math.max(...rapidos) === 2000)
 })
 
 test('Fragua #388: el precalentado deja listos los vectores de los recuerdos y el índice de pasajes', async () => {
