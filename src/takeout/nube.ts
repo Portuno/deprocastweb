@@ -784,18 +784,20 @@ type Mencion = { fecha: string | null; titulo: string; estado: string; ideas: st
 export async function proyectosConHistoria(db: Db, lote_: string) {
   // De a 500 (leer las salidas de todos de un tirón trababa casi medio segundo con miles de destilados). Por la clave
   // (NOT INDEXED, Fragua #418): con el índice de estado, cada tanda ordenaba todos los hechos y trababa 1,8 s.
-  const tanda = db.prepare(`SELECT pieza_id, salida FROM takeout_destilado NOT INDEXED WHERE (lote = ? OR ? = '${REPROCESO}') AND estado = 'hecho' AND salida IS NOT NULL AND pieza_id > ? ORDER BY pieza_id LIMIT 500`)
-  const filas: { pieza_id: number; salida: string }[] = []
+  const tanda = db.prepare(`SELECT pieza_id, salida, hecho_en FROM takeout_destilado NOT INDEXED WHERE (lote = ? OR ? = '${REPROCESO}') AND estado = 'hecho' AND salida IS NOT NULL AND pieza_id > ? ORDER BY pieza_id LIMIT 500`)
+  // Las historias no son material: contarlas como menciones hacía que cada pasada alimentara la siguiente.
+  const historias = new Set((db.prepare('SELECT id FROM corpus WHERE fuente = ?').all(FUENTES.historia.id) as { id: number }[]).map((r) => r.id))
+  const filas: { pieza_id: number; salida: string; hecho_en: number | null }[] = []
   for (let ultimo = 0; ;) {
-    const xs = tanda.all(lote_, lote_, ultimo) as { pieza_id: number; salida: string }[]
-    filas.push(...xs)
+    const xs = tanda.all(lote_, lote_, ultimo) as { pieza_id: number; salida: string; hecho_en: number | null }[]
+    filas.push(...xs.filter((x) => !historias.has(x.pieza_id)))
     if (xs.length < 500) break
     ultimo = xs.at(-1)!.pieza_id
     await ceder()
   }
   const cat = catalogo(db)
   const aceptados = db.prepare(`SELECT entidad_id FROM takeout_nombres WHERE clave = ? AND estado != 'descartada'`)
-  const porProyecto = new Map<string, { nombre: string; entidad: number | null; menciones: Mencion[] }>()
+  const porProyecto = new Map<string, { nombre: string; entidad: number | null; menciones: Mencion[]; ultima?: number }>()
   for (const [n, f] of filas.entries()) {
     if (n % 100 === 99) await ceder()
     const s = { pieza: f.pieza_id, d: json<any>(f.salida, null) }
@@ -805,7 +807,8 @@ export async function proyectosConHistoria(db: Db, lote_: string) {
     const aceptado = e ? null : (aceptados.get(claveDe(p.nombre)) as { entidad_id: number | null } | undefined)
     const clave = e ? `e:${e.id}` : aceptado ? (aceptado.entidad_id ? `e:${aceptado.entidad_id}` : `n:${claveDe(p.nombre)}`) : null
     if (!clave) continue
-    const x = porProyecto.get(clave) ?? { nombre: String(p.nombre), entidad: e?.id ?? aceptado?.entidad_id ?? null, menciones: [] as Mencion[] }
+    const x = porProyecto.get(clave) ?? { nombre: String(p.nombre), entidad: e?.id ?? aceptado?.entidad_id ?? null, menciones: [] as Mencion[], ultima: 0 }
+    x.ultima = Math.max(x.ultima ?? 0, f.hecho_en ?? 0) // lo último que se destiló de este proyecto
     x.menciones.push({ fecha: s.d.fecha ?? null, titulo: s.d.titulo ?? '', estado: txt(p.estado_entonces), ideas: lista(p.ideas).map((i) => txt(i, 300)), decisiones: lista(s.d.decisiones).map((i) => txt(i, 200)).slice(0, 3), pieza: s.pieza })
     porProyecto.set(clave, x)
     }
@@ -813,6 +816,22 @@ export async function proyectosConHistoria(db: Db, lote_: string) {
   return [...porProyecto.values()].filter((x) => x.entidad || x.menciones.length >= 3).sort((a, b) => b.menciones.length - a.menciones.length)
 }
 const ceder = () => new Promise<void>((ok) => setImmediate(ok))
+
+const claveHistoria = (x: { nombre: string; entidad: number | null }) => (x.entidad ? `e:${x.entidad}` : `n:${claveDe(x.nombre)}`)
+/**
+ * ¿La historia ya cuenta todo lo destilado de este proyecto? Las de antes de este registro se dan por hechas hasta el
+ * comienzo del día en que se escribieron (la fecha de la pieza): así no se rehacen todas una vez más.
+ */
+export function historiaAlDia(db: Db, x: { nombre: string; entidad: number | null; ultima?: number }): boolean {
+  const pieza_ = db.prepare(`SELECT fecha FROM corpus WHERE origen_id = ? AND estado != 'retirada'`).get(`historia:${claveHistoria(x)}`) as { fecha: string | null } | undefined
+  if (!pieza_) return false
+  const r = db.prepare('SELECT hasta FROM historias_hechas WHERE clave = ?').get(claveHistoria(x)) as { hasta: number } | undefined
+  const hasta = r?.hasta ?? (pieza_.fecha ? new Date(`${pieza_.fecha.slice(0, 10)}T00:00:00`).getTime() : 0)
+  return (x.ultima ?? 0) < hasta
+}
+export function anotarHistoria(db: Db, x: { nombre: string; entidad: number | null }, hasta: number) {
+  db.prepare('INSERT INTO historias_hechas (clave, hasta) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET hasta = excluded.hasta').run(claveHistoria(x), hasta)
+}
 
 /**
  * Fragua #402: el proveedor a veces rechaza la historia entera por «riesgo alto» (corta el JSON a la mitad). Pedir lo mismo

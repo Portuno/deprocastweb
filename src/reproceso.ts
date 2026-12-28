@@ -12,7 +12,7 @@ import { ajuste, fijarAjuste, json, type Db } from './db.ts'
 import { nanConfigurado, tokensReproceso } from './nan.ts'
 import { pasajesDe, vectorizarItems } from './semantica.ts'
 import { estadoYoutube } from './youtube.ts'
-import { destilarImportadoSiguiente, destilarUnidad, SigueDespues, historiaDe, importadoPendiente, proyectosConHistoria, REPROCESO, takeoutTrabajando } from './takeout/nube.ts'
+import { destilarImportadoSiguiente, destilarUnidad, SigueDespues, anotarHistoria, historiaAlDia, historiaDe, importadoPendiente, proyectosConHistoria, REPROCESO, takeoutTrabajando } from './takeout/nube.ts'
 import { cronicaDelMes, mesesSinCronica } from './linea.ts'
 import { cuantasFaltan, tarjetasDeLoConsumido } from './consumido.ts'
 import { marcarNovedad } from './quantomos.ts'
@@ -22,11 +22,12 @@ import { juntarBucles, resumenBucles } from './bucles.ts'
 /** Solo en la nube (o si se fuerza para probar): todo esto gasta tokens. */
 export const enLaNube = () => process.env.MASTRO_NUBE === '1' || process.env.MASTRO_REPROCESO_LOCAL === '1'
 
-/** Lo que entra al destilado: su voz, su material y lo que investigó, con texto suficiente; no lo generado, lo descartado en la Criba ni lo que ya destiló el Takeout. */
+/** Lo que entra al destilado: su voz, su material y lo que investigó, con texto suficiente; no lo generado, lo descartado en la Criba, las historias de proyecto (se escriben a partir de esto) ni lo que ya destiló el Takeout. */
 // octet_length (bytes) y no LENGTH (caracteres): sale de la cabecera, sin leer el texto. Con el corpus de la nube, que no
 // entra en memoria, LENGTH leía todo del disco en cada vuelta y trababa el servidor más de un segundo (npm run medir).
 const ELEGIBLES = `c.nivel IN ('propia', 'primaria', 'investigacion') AND octet_length(c.contenido) >= 400 AND COALESCE(c.peso, 1) != 0
-  AND COALESCE(c.origen_id, '') NOT LIKE 'takeout:%' AND COALESCE(c.origen_id, '') NOT LIKE 'linea:%'`
+  AND COALESCE(c.origen_id, '') NOT LIKE 'takeout:%' AND COALESCE(c.origen_id, '') NOT LIKE 'linea:%'
+  AND c.fuente != 'takeout-historia'`
 
 const SQL_ENCOLAR = `INSERT OR IGNORE INTO takeout_destilado (pieza_id, lote, prioridad, estado)
     SELECT c.id, '${REPROCESO}', CASE c.nivel WHEN 'propia' THEN 3 WHEN 'primaria' THEN 2 ELSE 1 END + MIN(COALESCE(c.peso, 0), 12) / 4, 'pendiente'
@@ -220,20 +221,24 @@ async function hacerSintesis(db: Db): Promise<boolean> {
       try { await cronicaDelMes(db, meses[0].mes) } catch { return true }
       return true
     }
-    const hechos = (db.prepare(`SELECT COUNT(*) AS n FROM takeout_destilado WHERE estado = 'hecho'`).get() as { n: number }).n
-    const antes = Number(ajuste(db, 'reproceso_historia_n') ?? 0)
-    if (hechos < antes + 25) return false
-    const proyectos = await proyectosConHistoria(db, REPROCESO)
+    // Con 25 destilados nuevos desde la última pasada entera (sin contar las historias), y solo los proyectos con algo
+    // nuevo. Cada historia queda anotada al salir: si el servidor se reinicia, sigue por las que faltan.
+    const desde = Number(ajuste(db, 'reproceso_historia_en') ?? 0) || 0
+    const nuevos = (db.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM takeout_destilado d WHERE d.estado = 'hecho' AND d.hecho_en >= ?
+      AND NOT EXISTS (SELECT 1 FROM corpus c WHERE c.id = d.pieza_id AND c.fuente = 'takeout-historia') LIMIT 25)`).get(desde) as { n: number }).n
+    if (nuevos < 25) return false
+    const inicio = Date.now()
+    const proyectos = (await proyectosConHistoria(db, REPROCESO)).filter((x) => !historiaAlDia(db, x))
     for (const [i, x] of proyectos.entries()) {
       if (!estado.trabajando) return true
       estado.paso = `historia de ${x.nombre} (${i + 1} de ${proyectos.length})`
-      try { await historiaDe(db, REPROCESO, x, false, Date.now()) } catch (e) {
+      try { await historiaDe(db, REPROCESO, x, false, Date.now()); anotarHistoria(db, x, inicio) } catch (e) {
         // Fragua #386: en pausa desde Gasto, las demás historias tampoco salen: se corta (y se rehacen al reanudar).
         if (e instanceof Error && e.name === 'EnPausa') { estado.paso = 'en pausa (gasto)'; return true }
         console.error('  reproceso historia:', e instanceof Error ? e.message : e)
       }
     }
-    fijarAjuste(db, 'reproceso_historia_n', String(hechos))
+    fijarAjuste(db, 'reproceso_historia_en', String(inicio))
     return proyectos.length > 0
   } finally {
     enSintesis = false
@@ -253,6 +258,8 @@ const QUE_HACE = new Map<(db: Db) => Promise<boolean>, string>([[hacerPasajes, '
  */
 export async function alEmpezarReproceso(db: Db) {
   db.prepare(`UPDATE takeout_destilado SET estado = 'pendiente' WHERE lote = ? AND estado = 'procesando'`).run(REPROCESO)
+  // Las historias que se habían encolado como si fueran material.
+  db.prepare(`DELETE FROM takeout_destilado WHERE lote = ? AND estado = 'pendiente' AND pieza_id IN (SELECT id FROM corpus WHERE fuente = 'takeout-historia')`).run(REPROCESO)
   // Por el índice de pieza_id (solo números): recorrer la tabla leía los vectores de 2 KB de cada pasaje (300 MB).
   const max = (db.prepare('SELECT COALESCE(MAX(pieza_id), 0) AS n FROM pasajes').get() as { n: number }).n
   const huerfanas = db.prepare('SELECT DISTINCT p.pieza_id AS id FROM pasajes p INDEXED BY pasajes_pieza WHERE p.pieza_id > ? AND p.pieza_id <= ? AND NOT EXISTS (SELECT 1 FROM corpus c WHERE c.id = p.pieza_id)')

@@ -1989,6 +1989,11 @@ CREATE TABLE IF NOT EXISTS youtube_cola (
   leido_en INTEGER
 );
 -- La crónica de un mes que no salió: a los 3 intentos se deja, hasta que el mes tenga material nuevo.
+-- Hasta qué momento está contada la historia de cada proyecto (reproceso): solo se rehace si hay algo destilado después.
+CREATE TABLE IF NOT EXISTS historias_hechas (
+  clave TEXT PRIMARY KEY,                  -- e:<entidad> | n:<nombre>
+  hasta INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS cronica_fallos (
   mes TEXT PRIMARY KEY,
   intentos INTEGER NOT NULL DEFAULT 0,
