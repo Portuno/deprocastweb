@@ -16,6 +16,7 @@ import { resolverRuta, type Db } from './db.ts'
 import { asegurarFuente, insertar } from './corpus.ts'
 import { nanTranscribirDetallado, nanVision } from './nan.ts'
 import { frases, pcm, rasgoDeTramo, agruparFrases, type Palabra } from './voces.ts'
+import type { Oida } from './voces-nota.ts'
 import { leerJson, pedirJson } from './modelo.ts'
 import { escribaDeMemoria } from './memoria.ts'
 import { personaje } from './personajes.ts'
@@ -113,7 +114,7 @@ function tramos(ruta: string, bytes: number): string[] {
 }
 
 const SISTEMA_VOCES = `Te paso una nota de voz grabada por el operador, partida en frases numeradas (Whisper, sin marcas de quién habla). Puede ser él solo pensando en voz alta, o una charla con otras personas.
-Cada frase trae una pista acústica: la voz que le asignó un medidor de tono y timbre (A, B) y su tono en semitonos. Te digo cuánto confiar en la pista.
+Cada frase trae una pista acústica: la voz que le asignó un medidor de tono y timbre (A, B) y su tono en semitonos. Te digo cuánto confiar en la pista. A veces la pista es más fuerte: la frase se comparó con la huella de la voz del operador («es su voz» / «no es su voz»).
 Decidí quién dice cada frase y cuál de las voces es él (habla en primera persona de sus proyectos y su vida; los demás le hablan a él, le preguntan, le cuentan lo suyo).
 Forma: {"titulo": string (máx. 60, de qué va), "voces": number, "operador": "A" | null, "nombres": {"B": "nombre si se lo nombra"}, "fondo": ["B"], "frases": ["A" | "B" | "C" | "?"]}
 - «fondo»: las voces que no están hablando con él sino que suenan de fondo: un video, un vlog, la tele, un podcast, una grabación (le hablan a una audiencia, presentan, saludan a «los que me ven», no le contestan). Lo de fondo nunca es material suyo.
@@ -140,10 +141,12 @@ function aTurnos(textos: string[], voces: string[]): { voz: string; texto: strin
  * y el modelo decide frase por frase, sin reescribir el texto. Sin palabras ni audio: todo el texto como una voz, salvo
  * que el modelo lea un diálogo claro (y ahí, ante la duda, no se le atribuye nada a él).
  */
-export async function separarVoces(db: Db, texto: string, nombreOperador: string, o: { palabras?: Palabra[]; ruta?: string } = {}): Promise<Voces> {
+export async function separarVoces(db: Db, texto: string, nombreOperador: string, o: { palabras?: Palabra[]; ruta?: string; oida?: Oida | null } = {}): Promise<Voces> {
   const solo: Voces = { titulo: null, voces: 1, operador: 'A', nombres: {}, turnos: [{ voz: 'A', texto }] }
   const fs_ = o.palabras?.length ? frases(o.palabras) : []
-  if (texto.length < 400 && fs_.length < 4) return solo
+  // Lo que se oyó, frase por frase, contra la huella de su voz (Fragua #395): manda sobre el contenido.
+  const oida = o.oida && o.oida.marcas.length === fs_.length ? o.oida : null
+  if (texto.length < 400 && fs_.length < 4 && !oida?.hayOtro) return solo
   // La pista acústica: por frase, la voz que sugiere el medidor y su tono.
   let pista: { voz: string; tono: number | null }[] = []
   let distancia = 0
@@ -156,21 +159,42 @@ export async function separarVoces(db: Db, texto: string, nombreOperador: string
     if (g.dos) pista = fs_.map((_, i) => ({ voz: String.fromCharCode(65 + g.etiquetas[i]), tono: Number.isFinite(rs[i].tono) ? Math.round(rs[i].tono * 10) / 10 : null }))
   }
   const unidades = fs_.length ? fs_.map((f) => f.texto) : texto.split(/(?<=[.?!…])\s+/).filter((x) => x.trim())
-  const confianza = pista.length
+  const confianza = oida && oida.marcas.some(Boolean)
+    ? 'Pista de su voz: «es su voz» y «no es su voz» salen de comparar el sonido con la huella del operador. Respetalas; en las frases sin pista decidí por el contenido.'
+    : pista.length
     ? `Pista acústica: hay dos voces bien distintas (a ${distancia} semitonos, una grave y una aguda). Usala, salvo que el contenido la contradiga claramente.`
     : 'No hay pista acústica confiable: decidí por el contenido (preguntas y respuestas, quién cuenta qué, en primera persona de quién).'
   try {
-    const lista = unidades.map((t, i) => `[${i + 1}]${pista[i] ? ` (voz ${pista[i].voz}${pista[i].tono != null ? ` · tono ${pista[i].tono}` : ''})` : ''} ${t}`).join('\n')
+    const suena = (i: number) => (oida?.marcas[i] === 'el' ? ' (es su voz)' : oida?.marcas[i] === 'otro' ? ` (no es su voz${oida.quienes[i] ? `: suena a ${oida.quienes[i]}` : ''})` : '')
+    const lista = unidades.map((t, i) => `[${i + 1}]${suena(i)}${!oida && pista[i] ? ` (voz ${pista[i].voz}${pista[i].tono != null ? ` · tono ${pista[i].tono}` : ''})` : ''} ${t}`).join('\n')
     const { datos } = await pedirJson<any>({ db, clase: 'mastropiero', agenteId: 'diarizador' }, SISTEMA_VOCES, `El operador se llama ${nombreOperador}.\n${confianza}\n\nFrases:\n${lista.slice(0, 30000)}`, { temperatura: 0.1, maxTokens: 4000 })
     const vs: string[] = Array.isArray(datos.frases) ? datos.frases.map((v: unknown) => String(v ?? '?').trim().toUpperCase().slice(0, 1) || '?') : []
     const titulo = typeof datos.titulo === 'string' ? datos.titulo.slice(0, 80) : null
     if (vs.length !== unidades.length) throw new Error('el modelo no devolvió una voz por frase')
+    // La voz que más suena a él es él; y nada que suene a otro queda como dicho por él.
+    if (oida) {
+      const suyas = new Map<string, number>()
+      vs.forEach((v, i) => { if (v !== '?' && oida.marcas[i] === 'el') suyas.set(v, (suyas.get(v) ?? 0) + 1) })
+      const el = [...suyas].sort((a, b) => b[1] - a[1])[0]?.[0]
+      if (el) datos.operador = el
+      const op = typeof datos.operador === 'string' ? datos.operador.toUpperCase() : null
+      vs.forEach((v, i) => { if (v === op && oida.marcas[i] === 'otro') vs[i] = '?' })
+      const nombres: Record<string, string> = datos.nombres && typeof datos.nombres === 'object' ? datos.nombres : {}
+      vs.forEach((v, i) => { if (v !== '?' && v !== op && oida.quienes[i]) nombres[v] ||= oida.quienes[i]! })
+      datos.nombres = nombres
+    }
     const distintas = new Set(vs.filter((v) => v !== '?'))
     if (distintas.size <= 1 && !vs.includes('?')) return { ...solo, titulo, operador: datos.operador === null ? null : 'A' }
     const operador = typeof datos.operador === 'string' && distintas.has(datos.operador.toUpperCase()) ? datos.operador.toUpperCase() : null
     const fondo = Array.isArray(datos.fondo) ? datos.fondo.map((x: unknown) => String(x).toUpperCase().slice(0, 1)).filter((x: string) => distintas.has(x) && x !== operador) : []
     return { titulo, voces: Math.max(1, distintas.size), operador, nombres: datos.nombres && typeof datos.nombres === 'object' ? datos.nombres : {}, fondo, turnos: aTurnos(unidades, vs) }
   } catch {
+    // Sin modelo, pero con su huella: lo que suena a él es suyo, lo que suena a otro no, y lo demás queda en duda.
+    if (oida?.hayOtro) {
+      const vs = oida.marcas.map((x) => (x === 'el' ? 'A' : x === 'otro' ? 'B' : '?'))
+      const quien = oida.quienes.find(Boolean)
+      return { titulo: null, voces: vs.includes('A') ? 2 : 1, operador: vs.includes('A') ? 'A' : null, nombres: quien ? { B: quien } : {}, turnos: aTurnos(unidades, vs) }
+    }
     // Sin modelo: si el sonido dice claramente dos voces, se respeta pero no se sabe cuál es él; si no, una sola voz.
     if (pista.length && new Set(pista.map((p) => p.voz)).size > 1) return { titulo: null, voces: 2, operador: null, nombres: {}, turnos: aTurnos(unidades, pista.map((p) => p.voz)) }
     return solo
@@ -197,7 +221,7 @@ async function procesarAudio(db: Db, t: Tanda, ruta: string): Promise<number | n
   if (!texto) return null
   const yo = personaje(db, 'jugador').nombre
   // Con varios tramos los tiempos son aproximados: la pista acústica solo se usa con el audio entero.
-  const v = await separarVoces(db, texto, yo, { palabras: partes.length === 1 ? palabras : [], ruta: partes.length === 1 ? ruta : undefined })
+  const v = await separarVoces(db, texto, yo, { palabras: partes.length === 1 ? palabras : [], ruta: partes.length === 1 ? ruta : undefined, oida: partes.length === 1 ? await (await import('./voces-nota.ts')).oirNota(db, fs.readFileSync(ruta), palabras).catch(() => null) : null })
   const quien = (voz: string) => (voz === '?' ? '¿?' : voz === v.operador ? yo : `${v.fondo?.includes(voz) ? 'de fondo: ' : ''}${v.nombres[voz] || `Voz ${voz}`}`)
   const contenido = v.voces > 1 || v.turnos.some((x) => x.voz === '?') ? v.turnos.map((x) => `[${quien(x.voz)}] ${x.texto}`).join('\n') : texto
   const [fecha, hora] = (t.fecha ?? '').split(' ')
@@ -382,14 +406,14 @@ export function retomarTandas(db: Db) {
 }
 
 /**
- * Una nota de voz larga que llegó por el chat (WhatsApp, Telegram): quién habla, por el contenido (Fragua #205). Si
+ * Una nota de voz que llegó por el chat (WhatsApp, Telegram): quién habla, por el sonido (oida, voces-nota.ts) y el contenido (Fragua #205). Si
  * hay más de una voz (alguien con él, o un video de fondo), devuelve el texto con cada frase marcada y solo lo suyo
  * aparte: lo de fondo y lo de los demás no se toma como material propio. null si es él solo.
  */
-export async function vocesDeNota(db: Db, texto: string): Promise<{ contenido: string; suyo: string; fondo: boolean; voces: Voces } | null> {
+export async function vocesDeNota(db: Db, texto: string, o: { palabras?: Palabra[]; oida?: Oida | null } = {}): Promise<{ contenido: string; suyo: string; fondo: boolean; voces: Voces } | null> {
   const yo = personaje(db, 'jugador').nombre
-  const v = await separarVoces(db, texto, yo)
-  if (v.voces <= 1 && !v.turnos.some((x) => x.voz === '?')) return null
+  const v = await separarVoces(db, texto, yo, { palabras: o.oida ? o.palabras : undefined, oida: o.oida })
+  if (v.voces <= 1 && !v.turnos.some((x) => x.voz === '?') && !(o.oida?.hayOtro && !v.operador)) return null
   const quien = (voz: string) => (voz === '?' ? '¿?' : voz === v.operador ? yo : `${v.fondo?.includes(voz) ? 'de fondo: ' : ''}${v.nombres[voz] || `Voz ${voz}`}`)
   return {
     contenido: v.turnos.map((x) => `[${quien(x.voz)}] ${x.texto}`).join('\n'),

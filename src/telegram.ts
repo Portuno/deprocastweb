@@ -16,7 +16,10 @@ import fs from 'node:fs'
 import { ajuste, fechaLocal, fijarAjuste, type Db } from './db.ts'
 import { conversacionHoy, enviar, esperarFinDeTurno, estaPensando, mensajeDeMastropiero, mensajes, ultimoMensajeId } from './chat/index.ts'
 import { HERRAMIENTAS as herramientasLista } from './chat/herramientas.ts'
-import { nanTranscribir } from './nan.ts'
+import { nanTranscribir, nanTranscribirDetallado } from './nan.ts'
+import { vozPropia } from './voz-propia.ts'
+import type { Palabra } from './voces.ts'
+import type { Oida } from './voces-nota.ts'
 import { arrancarRun, arranqueDeRun, conAvance, descartarRun, enCurso, listarMisiones, listarRuns, marcarSecundaria, misionesDeRun, runActual, semanaDe } from './misiones.ts'
 import { aHora, progreso } from './jornada.ts'
 import { ingerir } from './mastropiero.ts'
@@ -73,9 +76,23 @@ let bajar = async (fileId: string): Promise<{ datos: Buffer; nombre: string }> =
   const r = await fetch(`https://api.telegram.org/file/bot${process.env.TELEGRAM_BOT_TOKEN}/${f.result.file_path}`)
   return { datos: Buffer.from(await r.arrayBuffer()), nombre: String(f.result.file_path).split('/').pop() ?? 'archivo' }
 }
-let transcribir = (db: Db, audio: Buffer, nombre: string) => nanTranscribir(db, audio, nombre)
-/** Quién habla en una nota larga (Fragua #205): inyectable para las pruebas. */
-let separarNota = async (db: Db, texto: string) => (await import('./tandas.ts')).vocesDeNota(db, texto)
+// Si él enseñó su voz, con el tiempo de cada palabra: hace falta para saber quién dijo cada frase (Fragua #395).
+let transcribir = (db: Db, audio: Buffer, nombre: string): Promise<string | { texto: string; palabras: Palabra[] }> => (vozPropia(db) ? nanTranscribirDetallado(db, audio, nombre) : nanTranscribir(db, audio, nombre))
+/** Quién habla en una nota (Fragua #205): inyectable para las pruebas. */
+let separarNota = async (db: Db, texto: string, o: { palabras?: Palabra[]; oida?: Oida | null } = {}) => (await import('./tandas.ts')).vocesDeNota(db, texto, o)
+
+/** El texto de un audio y el tiempo de cada palabra en el audio entero (los tramos de diez minutos, corridos a su lugar). */
+async function transcribirConTiempos(db: Db, datos: Buffer, nombre: string, segundos: number | null): Promise<{ texto: string; palabras: Palabra[] }> {
+  const palabras: Palabra[] = []
+  const texto = await (await import('./audios-entrantes.ts')).transcribirPorTramos(datos, nombre, segundos, async (d, n) => {
+    const r = await transcribir(db, d, n)
+    if (typeof r === 'string') return r
+    const desde = 600 * Number(/^t(\d{3})\./.exec(n)?.[1] ?? 0)
+    for (const p of r.palabras) palabras.push({ start: p.start + desde, end: p.end + desde, word: p.word })
+    return r.texto
+  })
+  return { texto, palabras }
+}
 // Una foto que no es un registro se lee entera: texto, estructura y lo ilegible (Fragua #270). Inyectable para las pruebas.
 let ver = async (db: Db, imagen: Buffer, mime = 'image/jpeg'): Promise<LecturaImagen | string> => leerImagen(db, { datos: imagen, mime })
 let hablar = (texto: string, voz = 'em_alex') => sintetizar(texto, voz)
@@ -1313,8 +1330,8 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
     }
     const nombreAudio = nombre.endsWith('.oga') ? nombre.replace(/\.oga$/, '.ogg') : nombre
     A.marcar(db, ent.id, 'transcribiendo')
-    let t: string
-    try { t = await A.transcribirPorTramos(datos, nombreAudio, voz.duration ?? null, (d, n) => transcribir(db, d, n)) } catch (e) {
+    let t: string, palabras: Palabra[]
+    try { ({ texto: t, palabras } = await transcribirConTiempos(db, datos, nombreAudio, voz.duration ?? null)) } catch (e) {
       // Falló: el audio queda guardado y se reintenta solo (reintentarAudios); avisa con el nombre del archivo.
       const m = e instanceof Error ? e.message : String(e)
       A.guardarCopia(db, ent.id, datos, nombreAudio)
@@ -1329,9 +1346,12 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
     const reenvio = reenvioDe(msg)
     // Fragua #459: si él enseñó su voz y la huella de este audio no es la suya, tampoco es suyo (aunque no diga reenviado).
     const VP = await import('./voz-propia.ts')
-    const ajenoPorVoz = !reenvio.reenviado && !!VP.vozPropia(db) && VP.esEl(db, VP.huellaDeAudio(datos)).es === false
+    // Fragua #395: frase por frase si hay tiempos; si no, con la huella del audio entero.
+    const VN = await import('./voces-nota.ts')
+    const oida = reenvio.reenviado ? null : await VN.oirNota(db, datos, palabras).catch(() => null)
+    const ajenoPorVoz = !reenvio.reenviado && !!VP.vozPropia(db) && (oida ? oida.ajena : VP.esEl(db, VP.huellaDeAudio(datos)).es === false)
     if (reenvio.reenviado || ajenoPorVoz) {
-      const a = await guardarAudioAjeno(db, t, { segundos: voz.duration ?? null, id: voz.file_unique_id ?? voz.file_id, nombre: reenvio.nombre })
+      const a = await guardarAudioAjeno(db, t, { segundos: voz.duration ?? null, id: voz.file_unique_id ?? voz.file_id, nombre: reenvio.nombre ?? (reenvio.reenviado ? await VN.quienHabla(db, datos).catch(() => null) : oida?.quien ?? null) })
       const guardado = a.pieza ?? a.repetida?.id ?? null
       if (guardado) A.marcar(db, ent.id, 'transcripto', { piezaId: guardado })
       const quien = a.hablante ? `de ${a.hablante}${a.personaId ? '' : ' (no la tengo en tus personas)'}` : ajenoPorVoz ? 'de otra persona (no es su voz: la huella no coincide con la que él enseñó)' : 'de otra persona (no sé de quién: WhatsApp no lo dice)'
@@ -1339,29 +1359,32 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
       const esperando = ordenes.length ? ` Mientras este audio llegaba te pidió: ${ordenes.map((x, i) => `${i + 1}) ${x}`).join(' ')} — hacelo ahora.` : ''
       return conversar(db, `(Audio ${ajenoPorVoz ? 'con otra voz' : 'reenviado'} ${quien}: NO es su voz ni lo dijo él; no le atribuyas nada de esto ni lo anotes como suyo.${guardado ? ` Quedó en su corpus como audio de un tercero [#${guardado}].` : ''} Si no sabés de quién es y importa, preguntale.${esperando}) Lo que dice el audio: ${t}`, { porVoz: true })
     }
+    // Una nota puede traer otras voces (alguien con él, un video de fondo): se separan antes de guardarla, de destilarla y
+    // de decidir qué es, y lo de los demás no se toma como suyo (Fragua #205). Si se oye otra voz, también en las cortas.
+    const oidas = oida?.hayOtro ? await separarNota(db, t, { palabras, oida }).catch(() => null) : null
+    const suya = oidas ? oidas.suyo : t
     // Un audio que cuenta un sueño («soñé que…») va a Sueños, no a la charla.
-    if (PARECE_SUENO.test(t)) return guardarSuenoTelegram(db, { texto: t })
+    if (PARECE_SUENO.test(suya)) return guardarSuenoTelegram(db, { texto: suya })
     // Una nota larga es material (una caminata pensando en voz alta): queda como pieza suya, además de lo que se haga con ella.
     const larga = (voz.duration ?? 0) >= 90 || t.length >= 900
-    // Una nota larga puede traer otras voces (alguien con él, un video de fondo): se separan antes de guardarla y de
-    // destilarla, y lo de los demás no se toma como suyo (Fragua #205).
-    const voces = larga ? await separarNota(db, t).catch(() => null) : null
+    const voces = oidas ?? (larga && !oida?.hayOtro ? await separarNota(db, t, { palabras, oida }).catch(() => null) : null)
     const g = larga ? guardarNotaDeVoz(db, voces?.contenido ?? t, voz.duration ?? null, voz.file_unique_id ?? voz.file_id, voces ? voces.suyo : undefined) : null
     const pieza = g?.pieza ?? null
-    if (PARECE_REGISTRO.test(t) && (await registrarYContar(db, await clasificar(db, { texto: t }).catch(() => null), { texto: t }))) return
+    if (PARECE_REGISTRO.test(suya) && (await registrarYContar(db, await clasificar(db, { texto: suya }).catch(() => null), { texto: suya }))) return
     if (g?.completada) await decir(`🎙 Completé la nota${g.completada.fecha ? ` del ${g.completada.fecha.slice(8, 10)}/${g.completada.fecha.slice(5, 7)}` : ''} (#${g.completada.id}): la que tenía había quedado cortada; ahora está entera.`)
     else if (g?.repetida) await decir(`🎙 Ya lo tenía: es la nota${g.repetida.fecha ? ` del ${g.repetida.fecha.slice(8, 10)}/${g.repetida.fecha.slice(5, 7)}` : ''} (#${g.repetida.id}). No la guardo de nuevo.`)
     else if (pieza) await decir(`🎙 Guardé tu nota de voz${voz.duration ? ` (${Math.max(1, Math.round(voz.duration / 60))} min)` : ''} en tu corpus, como tuya.`)
     const guardada = pieza ?? g?.completada?.id ?? g?.repetida?.id
     if (guardada) A.marcar(db, ent.id, 'transcripto', { piezaId: guardada })
     const otras = voces ? ` En la grabación había ${voces.fondo ? 'un video o una grabación de fondo' : 'otras voces'}: abajo va solo lo que dijo él; lo demás no es suyo.` : ''
-    const dicho = voces ? voces.suyo || '(No se pudo saber qué parte dijo él.)' : t
+    const dicho = voces ? voces.suyo || `(No se pudo saber qué parte dijo él. La grabación entera, con cada voz marcada:)\n${voces.contenido}` : t
     const ordenes = A.tomarOrdenes(db, ent.id)
     const esperando = ordenes.length ? ` Mientras este audio llegaba te pidió: ${ordenes.map((o, i) => `${i + 1}) ${o}`).join(' ')} — hacelo ahora.` : ''
     // Lo que trae para anotar (side quests, gastos, ideas) se da de alta acá, no queda librado a la respuesta (Fragua #413).
     const N = await import('./nota-anotaciones.ts')
     const anotado = guardada && (!voces || voces.suyo) ? N.textoAnotado(await N.anotarDeNota(db, voces?.suyo || t, { pieza: guardada })) : ''
-    return conversar(db, guardada ? `(Nota de voz por ${nombreCanal()}, ya guardada en su corpus [#${guardada}].${otras} ${anotado || 'No traía side quests, gastos ni ideas para anotar.'}${esperando}) ${dicho}` : esperando ? `(${esperando.trim()}) ${dicho}` : dicho, { porVoz: true })
+    const avisoVoces = otras && !guardada ? `(Nota de voz por ${nombreCanal()}.${otras})\n` : ''
+    return conversar(db, guardada ? `(Nota de voz por ${nombreCanal()}, ya guardada en su corpus [#${guardada}].${otras} ${anotado || 'No traía side quests, gastos ni ideas para anotar.'}${esperando}) ${dicho}` : esperando ? `${avisoVoces}(${esperando.trim()}) ${dicho}` : `${avisoVoces}${dicho}`, { porVoz: true })
   }
   if (msg.photo?.length) return recibirFotos(db, fotosDe(msg), texto, msg.media_group_id ?? null)
   if (texto && !/https?:\/\//.test(texto) && PARECE_REGISTRO.test(texto)) {
@@ -1528,20 +1551,24 @@ export async function reintentarAudios(db: Db, ahora = Date.now()): Promise<numb
     let datos: Buffer
     try { datos = fs.readFileSync(a.archivo!) } catch { A.marcar(db, a.id, 'fallo', { error: 'la copia guardada ya no está' }); continue }
     A.marcar(db, a.id, 'transcribiendo')
-    let t: string
-    try { t = await A.transcribirPorTramos(datos, a.archivo!, a.duracion, (d, n) => transcribir(db, d, n)) } catch (e) {
+    let t: string, palabras: Palabra[]
+    try { ({ texto: t, palabras } = await transcribirConTiempos(db, datos, a.archivo!, a.duracion)) } catch (e) {
       A.marcar(db, a.id, 'en_cola', { error: e instanceof Error ? e.message : String(e), intento: true })
       continue
     }
     if (!t.trim()) { A.marcar(db, a.id, 'fallo', { error: 'no se entendió nada' }); continue }
-    const g = guardarNotaDeVoz(db, t, a.duracion, a.ref)
+    // Igual que si hubiera llegado bien la primera vez: lo de otra voz no queda como suyo (Fragua #395).
+    const oida = await (await import('./voces-nota.ts')).oirNota(db, datos, palabras).catch(() => null)
+    const voces = oida?.hayOtro && !oida.ajena ? await separarNota(db, t, { palabras, oida }).catch(() => null) : null
+    const suyo = oida?.ajena ? '' : voces ? voces.suyo : t
+    const g: { pieza: number | null; repetida: { id: number } | null } = oida?.ajena ? await guardarAudioAjeno(db, t, { segundos: a.duracion, id: a.ref, nombre: oida.quien }) : guardarNotaDeVoz(db, voces?.contenido ?? t, a.duracion, a.ref, voces ? voces.suyo : undefined)
     const pieza = g.pieza ?? g.repetida?.id ?? null
     A.marcar(db, a.id, 'transcripto', { error: null, piezaId: pieza })
     A.borrarCopia(db, a.id)
     void import('./google/drive.ts').then((d) => d.alDrive(db, { datos, nombre: a.nombre, tipo: 'audio', origen: a.canal, descripcion: t })).catch(() => {})
     hechos++
     // Lo que trae para anotar, igual que si hubiera llegado bien la primera vez (Fragua #413).
-    if (pieza) { const N = await import('./nota-anotaciones.ts'); const an = N.textoAnotado(await N.anotarDeNota(db, t, { pieza })); if (an) mensajeDeMastropiero(db, conversacionHoy(db).id, `🎙 ${an.replace(/ No lo vuelvas a anotar: contáselo\.$/, '')}`, { canales: true }) }
+    if (pieza && suyo) { const N = await import('./nota-anotaciones.ts'); const an = N.textoAnotado(await N.anotarDeNota(db, suyo, { pieza })); if (an) mensajeDeMastropiero(db, conversacionHoy(db).id, `🎙 ${an.replace(/ No lo vuelvas a anotar: contáselo\.$/, '')}`, { canales: true }) }
     const ordenes = A.tomarOrdenes(db, a.id)
     mensajeDeMastropiero(db, conversacionHoy(db).id, `🎙 Ya transcribí ${A.describir(a)}${pieza ? `: quedó en tu corpus [#${pieza}]` : ''}.${ordenes.length ? ' Ahora hago lo que me pediste sobre él.' : ''}`, { canales: true })
     if (ordenes.length) await enviar(db, conversacionHoy(db).id, `(Llegó la transcripción de ${A.describir(a)}${pieza ? `, guardada en su corpus [#${pieza}]` : ''}. Mientras llegaba pidió: ${ordenes.map((o, i) => `${i + 1}) ${o}`).join(' ')} — hacelo ahora, con esa transcripción.)\n\n${t.slice(0, 20_000)}`, { via: 'encargo' }).catch((e) => console.error('  audios:', e instanceof Error ? e.message : e))

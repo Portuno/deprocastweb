@@ -109,5 +109,19 @@ export function parecido(a: number[], b: number[]): number {
   return aa && bb ? ab / Math.sqrt(aa * bb) : 0
 }
 
+/**
+ * Cuánto varía cada número de la huella en UNA misma persona, de una frase a otra (Fragua #395; medido con seis voces y
+ * doce frases, limpias y con el códec de WhatsApp). El primero se mueve solo diez veces más que los últimos: en el coseno
+ * tapa a los demás, y una frase corta propia salía como de otro.
+ */
+const ESCALA = [9, 3.5, 3.2, 2.7, 1.5, 1.6, 1.2, 0.8, 1.1, 1, 0.9, 0.9, 8.4, 1.5, 1.7, 1.9, 1.1, 0.8, 0.6, 0.7, 0.45, 0.55, 0.45, 0.45]
+
+/** Qué tan lejos están dos huellas, medido en lo que varía una misma persona (cerca de 1: la misma; de 2,1 en más: otra). */
+export function distancia(a: number[], b: number[]): number {
+  let s = 0
+  for (let i = 0; i < DIM; i++) s += (((a[i] ?? 0) - (b[i] ?? 0)) / ESCALA[i]) ** 2
+  return Math.sqrt(s / DIM)
+}
+
 /** La huella de un hablante se promedia con cada tramo nuevo (pesa más lo que ya sabía). */
 export const promediar = (vieja: number[], n: number, nueva: number[]) => vieja.map((x, i) => (x * n + nueva[i]) / (n + 1))

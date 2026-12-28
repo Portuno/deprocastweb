@@ -12,7 +12,7 @@ process.env.NAN_API_KEY = 'test'
 const { abrir } = await import('../src/db.ts')
 const d = await import('../src/dispositivos.ts')
 const h = await import('../src/hablantes.ts')
-const { huellaDe, leerWav, parecido } = await import('../src/conciencia/huella.ts')
+const { huellaDe, leerWav, distancia } = await import('../src/conciencia/huella.ts')
 
 const T = new Date(2026, 10, 4, 11).getTime()
 const sr = 16000
@@ -46,12 +46,12 @@ function wav(x: Float32Array): Buffer {
   return b
 }
 
-test('La huella: la misma voz se parece (>0,93), voces distintas no; el WAV se lee', () => {
+test('La huella: la misma voz queda cerca, voces distintas no; el WAV se lee', () => {
   const w = leerWav(new Uint8Array(wav(voz(110, 650, 1100, 1, 1))))!
   assert.equal(w.sr, sr)
   const a1 = huellaDe(voz(110, 650, 1100, 4, 1), sr)!, a2 = huellaDe(voz(112, 640, 1150, 4, 9), sr)!, b1 = huellaDe(voz(210, 400, 2300, 4, 3), sr)!
-  assert.ok(parecido(a1, a2) > h.UMBRAL, `misma voz: ${parecido(a1, a2)}`)
-  assert.ok(parecido(a1, b1) < h.UMBRAL, `voces distintas: ${parecido(a1, b1)}`)
+  assert.ok(distancia(a1, a2) < h.UMBRAL, `misma voz: ${distancia(a1, a2)}`)
+  assert.ok(distancia(a1, b1) > h.UMBRAL, `voces distintas: ${distancia(a1, b1)}`)
   assert.equal(huellaDe(new Float32Array(100), sr), null, 'sin voz, sin huella')
 })
 

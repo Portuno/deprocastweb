@@ -2,8 +2,8 @@
  * Reconocer su voz (Fragua #459). Él la enseña una vez, diciendo unas frases de referencia en el teléfono. De esas frases
  * queda solo la huella, un vector de 24 números (conciencia/huella.ts), en un ajuste de su base; el audio no se guarda.
  * Con la huella, cada grabación, nota de voz o llamada sale marcada como suya o no:
- * - es él (parecido ≥ ES_EL): sigue como siempre, como pieza suya, y el dictado va solo al chat;
- * - no es él (parecido < NO_ES): no entra como pieza suya ni se manda al chat. Queda como voz de otro, igual que un audio
+ * - es él (distancia ≤ ES_EL): sigue como siempre, como pieza suya, y el dictado va solo al chat;
+ * - no es él (distancia ≥ NO_ES): no entra como pieza suya ni se manda al chat. Queda como voz de otro, igual que un audio
  *   reenviado;
  * - entre los dos umbrales, o sin huella: no se sabe, y se trata como hasta ahora.
  * Es reconocimiento de voz: no crea cuentas ni perfiles de otras personas. Las otras voces siguen siendo «Hablante N»
@@ -11,10 +11,11 @@
  */
 import { spawnSync } from 'node:child_process'
 import { ajuste, fijarAjuste, type Db } from './db.ts'
-import { huellaDe, leerWav, parecido, promediar } from './conciencia/huella.ts'
+import { distancia, huellaDe, leerWav, parecido, promediar } from './conciencia/huella.ts'
 
-export const ES_EL = 0.9
-export const NO_ES = 0.85
+/** En distancia de huellas (conciencia/huella.ts): lo que varía una misma persona de una frase a otra es cerca de 1. */
+export const ES_EL = 1.6
+export const NO_ES = 2.1
 const CLAVE = 'voz_propia'
 export type VozPropia = { huella: number[]; frases: number; en: number }
 export type Marca = { es: boolean | null; parecido: number | null }
@@ -72,7 +73,8 @@ export function esEl(db: Db, huella: number[] | null): Marca {
   const propia = vozPropia(db)
   if (!propia || !huella) return { es: null, parecido: null }
   const p = Math.round(parecido(huella, propia.huella) * 1000) / 1000
-  return { es: p >= ES_EL ? true : p < NO_ES ? false : null, parecido: p }
+  const d = distancia(huella, propia.huella)
+  return { es: d <= ES_EL ? true : d >= NO_ES ? false : null, parecido: p }
 }
 
 /** Lo que ve la app: si la sabe, con cuántas frases y desde cuándo (nunca la huella). */

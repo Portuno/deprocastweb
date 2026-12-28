@@ -5,6 +5,7 @@
  */
 import { spawn } from 'node:child_process'
 import { aplicarTimbrePcm, timbreDe } from './timbres.ts'
+import { leerWav } from './conciencia/huella.ts'
 import type { Db } from './db.ts'
 
 const SR = 24000
@@ -25,6 +26,16 @@ function ffmpeg(args: string[], entrada: Buffer, ms = 60_000): Promise<Buffer> {
 
 const aInt16 = (b: Buffer) => new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~1)))
 const deInt16 = (x: Int16Array) => Buffer.from(x.buffer, x.byteOffset, x.byteLength)
+
+/** Cualquier audio como muestras mono a 16 kHz (-1 a 1), sin trabar el servidor. null si ffmpeg no está o no lo entiende. */
+export async function pcmDeAudio(datos: Buffer, segundos?: number): Promise<Float32Array | null> {
+  const w = leerWav(new Uint8Array(datos)) // un WAV ya a 16 kHz no necesita ffmpeg
+  if (w?.sr === 16000) return segundos ? w.muestras.subarray(0, segundos * 16000) : w.muestras
+  try {
+    const x = aInt16(await ffmpeg(['-i', 'pipe:0', ...(segundos ? ['-t', String(segundos)] : []), '-f', 's16le', '-ac', '1', '-ar', '16000', 'pipe:1'], datos))
+    return x.length ? Float32Array.from(x, (v) => v / 32768) : null
+  } catch { return null }
+}
 
 /** Un mp3 con el timbre aplicado (o el mismo, si es natural o no se pudo). */
 export async function timbrarMp3(mp3: Buffer, timbre: string, intensidad = 1): Promise<Buffer> {

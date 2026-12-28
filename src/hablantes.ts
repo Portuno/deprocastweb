@@ -6,9 +6,10 @@
  * Las huellas son datos de la voz de cada uno: viven solo en tu base y se borran con el hablante.
  */
 import type { Db } from './db.ts'
-import { parecido, promediar } from './conciencia/huella.ts'
+import { distancia, parecido, promediar } from './conciencia/huella.ts'
 
-export const UMBRAL = 0.93
+/** Hasta esta distancia es la misma persona (Fragua #431: el coseno juntaba a personas distintas). */
+export const UMBRAL = 1.6
 export type Hablante = { id: number; etiqueta: string; entidadId: number | null; nombre: string | null; tramos: number }
 export type Turno = { id: number; hablante: Hablante | null; texto: string; inicio: number; fin: number | null; modo: string }
 
@@ -18,13 +19,13 @@ const conNombre = `SELECT h.*, e.nombre FROM voz_hablantes h LEFT JOIN entidades
 
 /** El hablante de una huella: el más parecido si pasa el umbral (y aprende), o uno nuevo. */
 export function identificar(db: Db, huella: number[], ahora = Date.now()): { hablante: Hablante; nuevo: boolean; parecido: number } {
-  let mejor: { id: number; p: number; huella: number[]; tramos: number } | null = null
+  let mejor: { id: number; p: number; d: number; huella: number[]; tramos: number } | null = null
   for (const r of db.prepare('SELECT id, huella, tramos FROM voz_hablantes').all() as { id: number; huella: string; tramos: number }[]) {
     const h = json<number[]>(r.huella, [])
-    const p = parecido(huella, h)
-    if (!mejor || p > mejor.p) mejor = { id: r.id, p, huella: h, tramos: r.tramos }
+    const d = distancia(huella, h)
+    if (!mejor || d < mejor.d) mejor = { id: r.id, p: parecido(huella, h), d, huella: h, tramos: r.tramos }
   }
-  if (mejor && mejor.p >= UMBRAL) {
+  if (mejor && mejor.d <= UMBRAL) {
     db.prepare('UPDATE voz_hablantes SET huella = ?, tramos = tramos + 1, actualizado_en = ? WHERE id = ?').run(JSON.stringify(promediar(mejor.huella, Math.min(mejor.tramos, 30), huella)), ahora, mejor.id)
     return { hablante: deHablante(db.prepare(`${conNombre} WHERE h.id = ?`).get(mejor.id)), nuevo: false, parecido: mejor.p }
   }
