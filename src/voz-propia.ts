@@ -66,6 +66,12 @@ export function ensenarVoz(db: Db, audios: Uint8Array[], o: { sumar?: boolean; a
   return { frases: n, consistencia: pares ? Math.round(minimo * 100) / 100 : contra != null ? Math.round(contra * 100) / 100 : null }
 }
 
+/** Suma a su voz una huella ya sacada (él dijo «soy yo» en una grabación). */
+export function sumarHuella(db: Db, huella: number[], ahora = Date.now()) {
+  const v = vozPropia(db)
+  fijarAjuste(db, CLAVE, JSON.stringify({ huella: v ? promediar(v.huella, v.frases, huella) : huella, frases: (v?.frases ?? 0) + 1, en: ahora } satisfies VozPropia))
+}
+
 export const olvidarVozPropia = (db: Db) => fijarAjuste(db, CLAVE, '')
 
 /** ¿Esta huella es la de él? null = no se sabe (sin huella enseñada, sin huella del audio, o en la zona dudosa). */

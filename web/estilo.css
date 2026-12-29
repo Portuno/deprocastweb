@@ -1,6 +1,8 @@
 /* Mastropiero · estilo sobrio. Tokens arriba; todo lo demás los usa. Oscuro por defecto, claro con data-tema="claro". */
 
 :root {
+  /* La rueda de las emociones (84-rollo.js) */
+  --emo-ira: #d9483b; --emo-asco: #5f9a3c; --emo-tristeza: #3f7fd0; --emo-felicidad: #dfa81c; --emo-sorpresa: #e07b2f; --emo-miedo: #8b62c9;
   --grafo-1: #e0a24a; --grafo-2: #5b8fd9; --grafo-3: #5bb98c; --grafo-4: #d96b8a; --grafo-5: #9a6bdc; --grafo-6: #3fb4c4;
   --grafo-7: #c9c14a; --grafo-8: #e07a4a; --grafo-9: #7f9c4a; --grafo-10: #b48cd9; --grafo-11: #4ac9a2; --grafo-12: #9aa0ab;
   --fondo: #0f1012;
@@ -3770,6 +3772,39 @@ audio.ar-previa { width: 100%; }
 .ar-marco { width: 100%; height: 60vh; border: 1px solid var(--linea); border-radius: var(--r-m); background: var(--fondo); }
 .ar-texto { max-height: 55vh; overflow: auto; background: var(--panel-2); border: 1px solid var(--linea); border-radius: var(--r-m); padding: 12px 16px; }
 @media (max-width: 720px) { .ar-tarjeta { grid-template-columns: 64px minmax(0, 1fr); } .ar-mini { width: 64px; height: 64px; } .ar-barra select, .ar-fecha { flex: 1 1 45%; max-width: none; } }
+
+/* ─── Una tanda de sonido en bruto (84-rollo.js) ─── */
+.modal.modal-rollo { width: min(980px, 94vw); max-width: none; }
+.ro { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ro h2 { margin: 0; }
+.ro audio { width: 100%; }
+.ro-hora { flex: none; padding: 0; border: 0; background: none; color: var(--acento-texto); font: inherit; font-size: var(--t-2); font-variant-numeric: tabular-nums; cursor: pointer; text-align: left; }
+.ro-hora:hover { text-decoration: underline; }
+.ro-voces { display: grid; gap: 6px; }
+.ro-voz { display: grid; grid-template-columns: minmax(110px, auto) 52px minmax(0, 1fr); gap: 10px; align-items: center; }
+.ro-nombre { justify-self: start; padding: 3px 10px; border: 1px solid var(--linea); border-radius: var(--r-pill); background: var(--panel-2); font: inherit; font-size: var(--t-3); font-weight: 600; cursor: pointer; }
+.ro-nombre:disabled { cursor: default; opacity: 1; }
+.ro-nombre:not(:disabled):hover { border-color: var(--acento); }
+.ro-poner { display: flex; gap: 6px; margin: 0; grid-column: 1 / -1; }
+.ro-voz:has(.ro-poner) > :not(.ro-poner) { display: none; }
+.ro-poner input { flex: 0 1 240px; min-width: 0; }
+.ro-emo { display: inline-flex; align-items: center; gap: 5px; margin-right: 8px; font-size: var(--t-2); color: var(--tenue); white-space: nowrap; }
+.ro-emo::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ro-c, var(--tenue)); }
+.ro-emo[data-primaria=ira] { --ro-c: var(--emo-ira); } .ro-emo[data-primaria=asco] { --ro-c: var(--emo-asco); } .ro-emo[data-primaria=tristeza] { --ro-c: var(--emo-tristeza); }
+.ro-emo[data-primaria=felicidad] { --ro-c: var(--emo-felicidad); } .ro-emo[data-primaria=sorpresa] { --ro-c: var(--emo-sorpresa); } .ro-emo[data-primaria=miedo] { --ro-c: var(--emo-miedo); }
+.ro-charlas { display: grid; gap: 10px; }
+.ro-charlas section { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; }
+.ro-charlas p { margin: 2px 0 0; font-size: var(--t-3); }
+.ro-charlas ol { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: var(--t-3); }
+.ro-charlas li .ro-hora { display: inline-block; min-width: 46px; }
+.ro-turnos { max-height: 46vh; overflow-y: auto; border: 1px solid var(--linea); border-radius: var(--r-m); background: var(--panel-2); padding: 6px 0; }
+.ro-turnos > p { padding: 0 14px; }
+.ro-turno { display: grid; grid-template-columns: 52px 118px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 5px 14px; }
+.ro-turno.on { background: color-mix(in srgb, var(--acento) 12%, transparent); }
+.ro-turno b { font-size: var(--t-3); overflow-wrap: anywhere; }
+.ro-turno p { margin: 0; overflow-wrap: anywhere; }
+.ro-sonido { color: var(--tenue); font-size: var(--t-2); }
+@media (max-width: 720px) { .ro-turno { grid-template-columns: 46px minmax(0, 1fr); } .ro-turno p { grid-column: 2; } .ro-sonido span { display: none; } .ro-voz { grid-template-columns: auto 52px; } .ro-voz > span { grid-column: 1 / -1; } }
 
 /* ─── Posición en IAs (Fragua 293) ─── */
 .po-proyectos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 10px; margin-bottom: 14px; }

@@ -1690,6 +1690,9 @@ const rutas: [string, RegExp, Ruta][] = [
     if (mensaje) (await import('./fallos.ts')).registrarFallo(db, { origen: 'pantalla', mensaje, donde: b.donde ? String(b.donde).slice(0, 160) : null })
     return { anotado: !!mensaje }
   }],
+  // Los rollos: una tanda de sonido en bruto con su metadata (rollos.ts), y ponerle nombre a una voz.
+  ['GET', /^\/api\/rollos\/(\d+)$/, async (_, [n]) => (await import('./rollos-documento.ts')).verRollo(db, id(n))],
+  ['POST', /^\/api\/rollos\/(\d+)\/voz$/, async (b, [n]) => (await import('./rollos.ts')).nombrarVoz(db, id(n), String(b.voz ?? ''), { nombre: b.nombre == null ? null : String(b.nombre), yo: b.yo === true })],
   // Lo que se graba (Fragua #495): pausar, ver qué quedó y borrar un tramo o una charla entera.
   // Las charlas de voz con IAs, en dos pistas (Hoy → Charlas con IAs).
   ['GET', /^\/api\/charlas-ia$/, async () => ({ charlas: (await import('./charlas-ia.ts')).listarCharlas(db) })],
@@ -2590,6 +2593,15 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
         return responder(200, { id: c.id, estado: c.estado })
       } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
     }
+    // El sonido en bruto de una llamada en vivo: el teléfono lo sube en pedazos, los dos lados por separado (rollos.ts).
+    if (ruta === 'llamada/audio' && req.method === 'POST') {
+      const q = url.searchParams, idLlamada = Number(q.get('id')), pista = q.get('pista'), desde = Number(q.get('desde'))
+      const audio = await leerCrudo(req, 25 * 1024 * 1024)
+      if (!idLlamada || (pista !== 'el' && pista !== 'agente') || !(desde > 0)) return responder(422, { error: 'Falta la llamada, la pista (el o agente) o desde cuándo' })
+      if (!(await import('./llamadas-vivo.ts')).hayLlamada(db, idLlamada)) return responder(422, { error: 'Esa llamada no existe' })
+      const guardado = await (await import('./rollos.ts')).sumarTrozo(db, { origen: `llamada:${idLlamada}`, pista, desde, datos: audio, nombre: 'llamada.wav' })
+      return responder(guardado ? 201 : 200, { ok: true, guardado: !!guardado })
+    }
     // La Academia en el teléfono: la práctica, sobre el mismo perfil que la página /academia/.
     if (ruta === 'academia' || ruta === 'academia/temas') {
       const A = await import('./academia-practica.ts')
@@ -3113,7 +3125,7 @@ const servidor = http.createServer(async (req, res) => {
         const cid = Number(vozChat[1])
         const audio = await leerCrudo(req, 25 * 1024 * 1024)
         const q = url.searchParams
-        return void res.end(JSON.stringify(await (await import('./voz.ts')).escucharTurno(db, cid, audio, { nombre: q.get('nombre') || 'voz.webm', segundos: Number(q.get('segundos')) || null, hud: q.get('hud') || null })))
+        return void res.end(JSON.stringify(await (await import('./voz.ts')).escucharTurno(db, cid, audio, { nombre: q.get('nombre') || 'voz.webm', segundos: Number(q.get('segundos')) || null, hud: q.get('hud') || null, vivo: q.get('vivo') === '1' })))
       }
       // La respuesta de una práctica de idioma, grabada: se transcribe en ese idioma y vuelve la devolución.
       // La respuesta hablada a una pregunta del tutor de la Academia: cruda, ?i= la pregunta.
@@ -3320,6 +3332,9 @@ deFondo(() => setInterval(() => { const fin = marcar('ocr'); void import('./ocr-
 deFondo(() => setInterval(() => { const fin = marcar('vigia-captura'); void import('./vigia-captura.ts').then((v) => v.vigilarCaptura(db)).catch((e) => console.error('  vigía de captura:', e instanceof Error ? e.message : e)).finally(fin) }, 15 * 60_000).unref())
 // Los audios de Telegram o WhatsApp cuya transcripción falló se reintentan solos (Fragua #328).
 deFondo(() => setInterval(() => { const fin = marcar('audios'); void import('./telegram.ts').then((t) => t.reintentarAudios(db)).catch((e) => console.error('  audios:', e instanceof Error ? e.message : e)).finally(fin) }, 10 * 60_000).unref())
+
+// Las tandas de sonido en bruto: cierra las completas y les saca la metadata, de a una (rollos.ts).
+deFondo(() => setInterval(() => { const fin = marcar('rollos'); void import('./rollos.ts').then((r) => r.trabajarRollos(db)).catch((e) => console.error('  rollos:', e instanceof Error ? e.message : e)).finally(fin) }, 60_000).unref())
 
 // Vectores: de a tandas, lo que falta (lo propio primero). Barato, pero respeta el tope diario si lo hay.
 let vectorizando = false

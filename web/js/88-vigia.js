@@ -53,7 +53,7 @@ async function pintarGrabacion() {
     <div class="fila g-1">${d.pausada ? '<button class="btn" data-pausa="no">Reanudar</button>' : '<button class="btn" data-pausa="">Pausar</button><button class="btn" data-pausa="60">1 hora</button>'}</div>
     <details ${abierto ? 'open' : ''}><summary class="chico">Lo guardado en 7 días · ${d.grabaciones.length}</summary>
       <ul class="vg-lista">${d.grabaciones.map((g) => `<li data-g="${esc(g.clave)}"><div class="vg-cab"><small class="tenue">${vgCuando(g.desde)}–${hora(g.hasta)} · ${esc(g.guarda.join(', '))}</small>
-        <span class="fila g-1"><button class="btn chico" data-ver>Ver</button><button class="btn chico" data-borrar>Borrar</button></span></div>
+        <span class="fila g-1">${g.rollos.map((r, i) => `<button class="btn chico" data-rollo="${r}">Audio${g.rollos.length > 1 ? ` ${i + 1}` : ''}</button>`).join('')}<button class="btn chico" data-ver>Ver</button><button class="btn chico" data-borrar>Borrar</button></span></div>
         <div>${esc(g.titulo)}${g.comienzo ? `: «${esc(g.comienzo)}»` : ''}</div><div class="vg-dichos" hidden></div></li>`).join('') || '<li class="tenue">Nada.</li>'}</ul></details>`
   c.querySelectorAll('[data-pausa]').forEach((b) => (b.onclick = async () => { try { await api('/grabaciones/pausa', { pausar: b.dataset.pausa !== 'no', minutos: Number(b.dataset.pausa) || null }); pintarGrabacion() } catch (e) { error(e) } }))
   const borrar = async (g, cuerpo, que) => {
@@ -66,6 +66,7 @@ async function pintarGrabacion() {
   }
   c.querySelectorAll('[data-g]').forEach((li) => {
     const g = li.dataset.g
+    li.querySelectorAll('[data-rollo]').forEach((b) => (b.onclick = () => verRollo(Number(b.dataset.rollo))))
     li.querySelector('[data-borrar]').onclick = () => borrar(g, {}, '¿Borrar esta grabación?')
     li.querySelector('[data-ver]').onclick = async () => {
       const caja = li.querySelector('.vg-dichos')

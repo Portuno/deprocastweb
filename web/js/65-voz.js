@@ -48,10 +48,10 @@ async function conversacionParaVoz(global = false) {
 }
 
 /** Manda lo grabado: se transcribe en el servidor y entra al chat. Devuelve lo que entendió (null si fue ruido). */
-async function mandarVoz(cid, blob, segundos) {
+async function mandarVoz(cid, blob, segundos, vivo = false) {
   // Si todavía está contestando, no espera: lo que dijo entra a ese turno (o a la respuesta que sigue).
   const hud = window.hudModoActual?.() ?? ''
-  const r = await fetch(`/api/chat/${cid}/voz?nombre=voz.webm&segundos=${segundos}${hud ? `&hud=${encodeURIComponent(hud)}` : ''}`, { method: 'POST', body: blob })
+  const r = await fetch(`/api/chat/${cid}/voz?nombre=voz.webm&segundos=${segundos}${vivo ? '&vivo=1' : ''}${hud ? `&hud=${encodeURIComponent(hud)}` : ''}`, { method: 'POST', body: blob })
   const j = await r.json()
   if (!r.ok) throw new Error(j.error)
   return j.texto
@@ -162,7 +162,7 @@ function escucharTick() {
         r.listo.then(async (blob) => {
           try {
             const cid = await conversacionParaVoz()
-            entrarAlHilo(cid, await mandarVoz(cid, blob, segundos), true)
+            entrarAlHilo(cid, await mandarVoz(cid, blob, segundos, true), true)
           } catch (e) { error(e) }
         })
       }

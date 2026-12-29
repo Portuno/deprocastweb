@@ -29,7 +29,7 @@ export type Modo = (typeof MODOS)[number]
 export const esCategoria = (x: unknown): x is Categoria => CATEGORIAS.some((c) => c.id === x)
 const nombreDe = (c: Categoria) => CATEGORIAS.find((x) => x.id === c)!.nombre
 
-const DIRECTO = new Set(['directo', 'lectura-imagen', 'diarizador', 'escucha', 'transcripcion', 'transcripciones', 'hablantes', 'voz'])
+const DIRECTO = new Set(['directo', 'lectura-imagen', 'diarizador', 'escucha', 'transcripcion', 'transcripciones', 'hablantes', 'voz', 'rollos'])
 const TALLER = new Set(['taller', 'video', 'presentacion', 'meditacion', 'estudio', 'podcast'])
 const MODELOS_TALLER = /^(kokoro|flux|qwen-image|sd|imagen)/i
 const CHAT = new Set(['mastropiero', 'copiloto'])

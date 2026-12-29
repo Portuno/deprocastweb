@@ -98,7 +98,10 @@ export async function terminarLlamada(db: Db, id: number, ahora = Date.now(), o:
   const r = db.prepare('SELECT * FROM llamadas_vivo WHERE id = ?').get(id) as any
   if (!r) throw new Error(`No hay llamada ${id}`)
   const fin = r.fin ?? ahora
-  const nuevos = sinLoPausado(db, limpiarTurnos(o.turnos)) // Fragua #495
+  const dichos = limpiarTurnos(o.turnos)
+  const nuevos = sinLoPausado(db, dichos) // Fragua #495
+  // Lo que pidió no grabar tampoco queda en el audio en bruto.
+  if (nuevos.length < dichos.length) await (await import('./rollos.ts')).callarLoPedido(db, `llamada:${id}`, dichos.filter((t) => t.quien === 'el'))
   let todos: Turno[] = []
   try { todos = JSON.parse(r.turnos ?? '[]') } catch { todos = [] }
   if (nuevos.length) todos = [...todos, ...nuevos]
@@ -249,6 +252,11 @@ export function wavDePcm(pcm: Buffer, sr: number): Buffer {
   h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(sr, 24); h.writeUInt32LE(sr * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34)
   h.write('data', 36); h.writeUInt32LE(pcm.length, 40)
   return Buffer.concat([h, pcm])
+}
+
+export function hayLlamada(db: Db, id: number): boolean {
+  esquema(db)
+  return !!db.prepare('SELECT 1 FROM llamadas_vivo WHERE id = ?').get(id)
 }
 
 export function llamadasEntre(db: Db, desde: number, hasta: number): Llamada[] {

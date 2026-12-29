@@ -102,12 +102,19 @@ export async function recibirVoz(db: Db, d: Dispositivo, audio: Buffer, nombre: 
   const tr = await transcribir(db, audio, nombre || 'voz.m4a')
   const texto = (typeof tr === 'string' ? tr : tr.texto).trim()
   const segmentos = typeof tr === 'string' ? [] : tr.segmentos
+  // El sonido en bruto, para la tanda del Archivo (rollos.ts): todo lo que oyó, menos un mensaje que mandó a propósito.
+  const enBruto = async (hablado: boolean) => {
+    if (meta.nota || (meta.modo === 'dictado' && !meta.llamada)) return
+    const R = await import('./rollos.ts'), fin = meta.fin ?? ahora, inicio = meta.inicio ?? fin - 30_000
+    await R.sumarSinFrenar(db, { origen: meta.llamada ? `llamada:${meta.llamada}` : `escucha:${d.id}`, pista: 'el', desde: inicio, hasta: fin, datos: audio, nombre: nombre || 'voz.m4a', segmentos: hablado ? R.dichosDe(tr, (fin - inicio) / 1000) : [] }, ahora)
+  }
   // Un tramo sin voz (ruido, el bolsillo) no es un error: no deja nada y el teléfono no lo reintenta (Fragua #278).
-  if (!texto) return { texto: '', destino: 'nada' }
+  if (!texto) { await enBruto(false); return { texto: '', destino: 'nada' } }
   // Fragua #305: lo que el transcriptor inventa sobre el silencio («Gracias.», «Subtítulos por…») o una palabra suelta
   // repetida en pocos minutos no es habla: no deja turno, ni chat, ni nota. Queda contado (voz_segmentos, destino ruido).
   const { motivoDeRuido, recientesDe } = await import('./voz-ruido.ts')
   const ruido = motivoDeRuido(texto, recientesDe(db, d.id, ahora))
+  await enBruto(!ruido)
   if (ruido) {
     db.prepare('INSERT INTO voz_segmentos (dispositivo_id, modo, texto, meta, destino, creado_en) VALUES (?, ?, ?, ?, ?, ?)').run(d.id, meta.modo, texto, JSON.stringify({ ...meta, ruido }), 'ruido', ahora)
     return { texto: '', destino: 'nada' }

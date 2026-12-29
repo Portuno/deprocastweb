@@ -26,12 +26,12 @@ export type Oida = { marcas: DeQuien[]; quienes: (string | null)[]; hayOtro: boo
 
 type Conocida = { nombre: string; huella: number[] }
 /** Las voces que él vinculó a una persona (menos la suya). */
-function conocidas(db: Db): Conocida[] {
+export function conocidas(db: Db): Conocida[] {
   return (db.prepare(`SELECT h.huella, e.nombre FROM voz_hablantes h JOIN entidades e ON e.id = h.entidad_id WHERE COALESCE(json_extract(e.meta, '$.operador'), 0) != 1`).all() as { huella: string; nombre: string }[])
     .flatMap((r) => { try { return [{ nombre: r.nombre, huella: JSON.parse(r.huella) as number[] }] } catch { return [] } })
 }
 /** El nombre de una voz, si se parece a una sola de las conocidas. */
-function nombreDe(h: number[], xs: Conocida[]): string | null {
+export function nombreDe(h: number[], xs: Conocida[]): string | null {
   const orden = xs.map((x) => ({ n: x.nombre, d: distancia(h, x.huella) })).sort((a, b) => a.d - b.d)
   const segunda = orden.find((x) => x.n !== orden[0].n)
   return orden[0] && orden[0].d <= ES_EL && (!segunda || segunda.d - orden[0].d >= 0.3) ? orden[0].n : null

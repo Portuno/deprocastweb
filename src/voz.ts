@@ -7,7 +7,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ajuste, type Db } from './db.ts'
-import { nanTranscribirDetallado } from './nan.ts'
+import { nanTranscribirDetallado, type SegmentoWhisper } from './nan.ts'
 import { esRuido, sesionActiva } from './directo.ts'
 import { enviar } from './chat/index.ts'
 
@@ -23,8 +23,8 @@ export const vozDeMastropiero = (db: Db) => {
 let sintetizar = async (texto: string, voz: string): Promise<Buffer> => (await import('./taller.ts')).sintetizar(texto, voz)
 /** Cuánto se espera por un tramo de la charla (Fragua #490): 8 s y algo más según lo que pese; nunca los 5 minutos de un audio largo. */
 export const plazoDeTurno = (bytes: number) => Math.min(120_000, 8_000 + Math.round(bytes / 40))
-let transcribir = async (db: Db, audio: Buffer, nombre: string) =>
-  (await nanTranscribirDetallado(db, audio, nombre, { palabras: false, idioma: 'es', plazo: plazoDeTurno(audio.length), esperas: [500, 1000] })).texto
+let transcribir = async (db: Db, audio: Buffer, nombre: string): Promise<string | { texto: string; segmentos?: SegmentoWhisper[] }> =>
+  nanTranscribirDetallado(db, audio, nombre, { palabras: false, segmentos: true, idioma: 'es', plazo: plazoDeTurno(audio.length), esperas: [500, 1000] })
 export function _probarVoz(o: { sintetizar?: typeof sintetizar; transcribir?: typeof transcribir }) {
   if (o.sintetizar) sintetizar = o.sintetizar
   if (o.transcribir) transcribir = o.transcribir
@@ -71,11 +71,17 @@ export async function decir(db: Db, texto: string, dir: string, voz = vozDeMastr
  * Whisper) no pasa nada. Si dijo algo, entra al chat como suyo (marcado voz) y Mastropiero contesta como siempre.
  * Con el Directo prendido, además queda como momento de voz del Directo (así el informe lo incluye y no se graba dos veces).
  */
-export async function escucharTurno(db: Db, cid: number, audio: Buffer, o: { nombre?: string; segundos?: number | null; hud?: string | null; extra?: string | null; ahora?: number } = {}): Promise<{ texto: string | null }> {
+export async function escucharTurno(db: Db, cid: number, audio: Buffer, o: { nombre?: string; segundos?: number | null; hud?: string | null; extra?: string | null; vivo?: boolean; ahora?: number } = {}): Promise<{ texto: string | null }> {
   const ahora = o.ahora ?? Date.now()
   if (audio.length < 1500) return { texto: null }
-  const texto = (await transcribir(db, audio, o.nombre || 'voz.webm')).trim()
+  const tr = await transcribir(db, audio, o.nombre || 'voz.webm')
+  const texto = (typeof tr === 'string' ? tr : tr.texto).trim()
   if (!texto || esRuido(texto)) return { texto: null }
+  // La charla en vivo también queda en bruto, en tandas (rollos.ts). Un dictado suelto no: es un mensaje.
+  if (o.vivo) {
+    const dura = Math.max(1, o.segundos ?? 5), R = await import('./rollos.ts')
+    void R.sumarSinFrenar(db, { origen: `charla:${cid}`, pista: 'el', desde: ahora - dura * 1000, hasta: ahora, datos: audio, nombre: o.nombre || 'voz.webm', segmentos: R.dichosDe(tr, dura) }, ahora)
+  }
   void import('./google/drive.ts').then((d) => d.alDrive(db, { datos: audio, nombre: o.nombre || 'voz.webm', tipo: 'audio', origen: 'chat', descripcion: texto })).catch(() => {})
   const s = sesionActiva(db)
   if (s) {

@@ -9,7 +9,7 @@ const AR_TIPOS = {
   informe: ['Informe', '⏰'], planilla: ['Planilla', '▦'], documento: ['Documento', '📝'], cuaderno: ['Cuaderno', '📓'], aporte: ['Aporte', '✦'],
   juego: ['Juego', '🎮'], pagina: ['Página', '◧'],
 }
-const AR_ORIGENES = { chat: 'Del chat', taller: 'Del Taller', programado: 'De un programado', ayudante: 'De un ayudante', cuaderno: 'De un cuaderno', llamada: 'De una llamada' }
+const AR_ORIGENES = { chat: 'Del chat', taller: 'Del Taller', programado: 'De un programado', ayudante: 'De un ayudante', cuaderno: 'De un cuaderno', llamada: 'De una llamada', escucha: 'De la escucha', directo: 'Del Directo', charla: 'De la charla en vivo' }
 const AR_PAGINA = 60
 
 async function montarArchivo() {
@@ -92,6 +92,9 @@ function tarjetaArchivo(g) {
 async function verArchivo(id) {
   let g
   try { g = await api(`/archivo/${id}`) } catch (e) { return error(e) }
+  // Una tanda de sonido en bruto y su documento se ven juntos.
+  const tanda = /^rollo:(\d+)$/.exec(g.origenRef ?? '')
+  if (tanda) return verRollo(Number(tanda[1]))
   const [nombre] = AR_TIPOS[g.tipo] ?? [g.tipo]
   const texto = g.texto ? `<div class="ar-texto md">${md(g.texto)}</div>` : ''
   const vistaPrevia =

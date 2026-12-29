@@ -1,5 +1,5 @@
 {
-  "version": 28,
+  "version": 29,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -677,6 +677,14 @@
       "pide": "{ que: empezar|terminar|token, id?, agente?, vivo?: true (2.24: tiempo real), turnos?[{quien: el|agente, texto, en}], uso?{entrada, salida, ms, modelo}, eventos?[{en, que: silencio|vacia|reconexion|volvio|error, detalle}] (2.29: cómo anduvo el canal, Fragua #493) }",
       "da": "{ id, agente, inicio, fin, cortes, piezaId, retomada?, vivo?{url, token, modelo, voz, idioma, silencioMs, instrucciones, timbre?, intensidad? (2.27: el teléfono aplica el timbre con src/timbres.ts)}, sinVivo? | minutos, turnos | token }",
       "desde": "2.23"
+    },
+    {
+      "ruta": "llamada/audio",
+      "metodo": "POST",
+      "para": "El sonido en bruto de una llamada en vivo, en pedazos y con los dos lados por separado: queda en el Archivo en tandas de 80 minutos con su metadata (no repite si reintenta)",
+      "pide": "cuerpo: WAV (PCM de 16 bits, mono) · ?id= (la llamada) &pista=el|agente &desde= (ms en que empieza el pedazo)",
+      "da": "{ ok, guardado } | 422 si la llamada no existe (no reintentar)",
+      "desde": "2.30"
     },
     {
       "ruta": "marca",

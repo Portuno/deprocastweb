@@ -13,7 +13,7 @@ import { asegurarFuente, insertar } from './corpus.ts'
 import { leerEntidad, buscadorDeEntidades, anotarConexion, asegurarPorNombre, editarEntidad, TIPOS_ENTIDAD, type TipoEntidad } from './entidades.ts'
 import { escribaDeMemoria, memoriaParaPrompt, recordar } from './memoria.ts'
 import { leerJson, pedirJson, porQueNoEsJson } from './modelo.ts'
-import { nanTranscribir, nanVision } from './nan.ts'
+import { nanTranscribirDetallado, nanVision, type SegmentoWhisper } from './nan.ts'
 import { anotarSideQuest, actualizarMision, enCurso, leerMision, listarMisiones, principalDe, semanaDe } from './misiones.ts'
 
 export type Momento = {
@@ -84,7 +84,7 @@ let vision = async (db: Db, imagen: string) => {
   if (!j) console.error(`  directo: la visión no devolvió JSON (${porQueNoEsJson(r.texto)})`)
   return j ?? {}
 }
-let transcribir = (db: Db, audio: Buffer, nombre: string) => nanTranscribir(db, audio, nombre)
+let transcribir = async (db: Db, audio: Buffer, nombre: string): Promise<string | { texto: string; segmentos?: SegmentoWhisper[] }> => nanTranscribirDetallado(db, audio, nombre, { palabras: false, segmentos: true })
 
 /** Las apps y sitios que no se miran (ajuste directo_privado, separados por coma; vacío de entrada). */
 export const PRIVADO = 'Privado'
@@ -137,14 +137,18 @@ export async function registrarAudio(db: Db, id: number, audio: Buffer, tipo: 'v
   const ahora = o.ahora ?? Date.now()
   db.prepare('UPDATE directo_sesiones SET ultimo = ? WHERE id = ?').run(ahora, id)
   if (audio.length < 2000 || (await import('./grabacion.ts')).enPausa(db, o.desde ?? ahora)) return null
-  const texto = (await transcribir(db, audio, nombre)).trim()
-  if (!texto || esRuido(texto)) return null
+  const tr = await transcribir(db, audio, nombre)
+  const texto = (typeof tr === 'string' ? tr : tr.texto).trim(), ruido = !texto || esRuido(texto)
   // Lo que escucha se ata a lo que se ve en ese momento (el video o la canción en pantalla).
   const visto = tipo === 'medio'
     ? db.prepare(`SELECT app, detalle, tema FROM directo_momentos WHERE sesion_id = ? AND tipo = 'pantalla' ORDER BY id DESC LIMIT 1`).get(id) as any
     : null
   // Lo que suena en una pantalla privada tampoco se guarda (su propia voz sí: es suya).
   if (visto?.app === PRIVADO) return null
+  // El sonido en bruto, con lo ya transcripto, para la tanda del Archivo (rollos.ts).
+  const empezo = o.desde ?? ahora - 60_000, R = await import('./rollos.ts')
+  await R.sumarSinFrenar(db, { origen: `directo:${id}`, pista: tipo === 'voz' ? 'el' : 'medio', desde: empezo, hasta: Math.min(ahora, empezo + 60_000), datos: audio, nombre, segmentos: ruido ? [] : R.dichosDe(tr, Math.min(60, (ahora - empezo) / 1000)) }, ahora)
+  if (ruido) return null
   const r = db.prepare(`INSERT INTO directo_momentos (sesion_id, tipo, desde, hasta, app, detalle, tema, texto) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, tipo, o.desde ?? ahora - 60_000, ahora, visto?.app ?? null, visto?.detalle ?? null, visto?.tema ?? null, texto.slice(0, 8000))
   return deMomento(db.prepare('SELECT * FROM directo_momentos WHERE id = ?').get(Number(r.lastInsertRowid)))
