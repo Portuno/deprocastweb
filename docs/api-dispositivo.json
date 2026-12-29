@@ -1,5 +1,5 @@
 {
-  "version": 27,
+  "version": 28,
   "base": "/api/dispositivo/",
   "autenticacion": "Authorization: Bearer dpd_… (salvo vincular)",
   "rutas": [
@@ -685,6 +685,22 @@
       "pide": "{ en?, nota? }",
       "da": "{ id, en, nota }",
       "desde": "2.23"
+    },
+    {
+      "ruta": "charla-ia",
+      "metodo": "POST",
+      "para": "Una charla de voz con una IA grabada en la compu en dos pistas: su ficha (la clave la pone el cliente; repetirla devuelve la misma)",
+      "pide": "{ clave, inicio, fin, ia, para, espero }",
+      "da": "{ id, estado: subiendo|procesando|lista|fallo } (422: sin clave o sin fecha)",
+      "desde": "grabador 1"
+    },
+    {
+      "ruta": "charla-ia/pista",
+      "metodo": "POST",
+      "para": "Una pista de esa charla, tal como se grabó (FLAC o WAV, hasta 300 MB). Con las dos, se transcribe sola; repetir la misma no la duplica",
+      "pide": "cuerpo: el audio · ?id=&cual=microfono|sistema&sha=<sha-256 del archivo>",
+      "da": "{ id, estado } (422: el sha no coincide, no es FLAC ni WAV, o ya hay otra)",
+      "desde": "grabador 1"
     },
     {
       "ruta": "academia",

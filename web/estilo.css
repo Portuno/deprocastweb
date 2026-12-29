@@ -4123,3 +4123,33 @@ i.ms-destructiva { background: var(--mal); }
 .gs-cp-botones { white-space: nowrap; text-align: right; width: 1%; }
 .gs-cp-botones .btn + .btn { margin-left: 4px; }
 .gs-cp-fuentes td:last-child { text-align: right; }
+
+/* Hoy → Charlas con IAs */
+.chia-lista { display: grid; gap: 6px; }
+.chia-fila { display: grid; grid-template-columns: 200px minmax(0, 1fr) 150px 210px; gap: 12px; align-items: baseline; padding: 10px 12px; border: 1px solid var(--linea); border-radius: var(--r-s); background: var(--panel); color: inherit; text-decoration: none; }
+.chia-fila:hover { border-color: var(--acento); }
+.chia-fila > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chia-fila .tipo-chip { justify-self: start; }
+.chia-fila small { grid-column: 4; white-space: nowrap; text-align: right; }
+.chia-pie a.btn, .cabecera a.btn[href="#charlasia"] { text-decoration: none; }
+.tipo-chip.chia-ojo { color: var(--acento-texto); border-color: var(--acento); }
+.chia-ficha h2 { margin: 0; font-size: var(--t-5); }
+.chia-ficha dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 10px 0 14px; }
+.chia-ficha dt { color: var(--tenue); }
+.chia-ficha dd { margin: 0; }
+.chia-audio, .chia-quien { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--linea); border-radius: var(--r-s); background: var(--panel); }
+.chia-audio input[type=range] { flex: 1 1 200px; }
+.chia-quien { border-color: var(--acento); }
+.chia-turno { display: grid; grid-template-columns: 52px 150px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 7px 4px; border-bottom: 1px solid var(--linea); }
+.chia-turno p { margin: 0; }
+.chia-turno select { background: none; border: 0; color: var(--tenue); font: inherit; max-width: 100%; text-overflow: ellipsis; }
+.chia-turno[data-quien=el] select { color: var(--acento-texto); font-weight: 600; }
+.chia-hora { background: none; border: 0; padding: 0; color: var(--tenue); font: var(--t-2) var(--mono); cursor: pointer; text-align: left; }
+.chia-hora:hover { color: var(--acento-texto); }
+.chia-pie { margin-top: 14px; }
+@media (max-width: 720px) {
+  .chia-fila { grid-template-columns: minmax(0, 1fr) auto; }
+  .chia-fila > span:nth-child(2), .chia-fila small { grid-column: 1 / -1; text-align: left; }
+  .chia-turno { grid-template-columns: 44px minmax(0, 1fr); }
+  .chia-turno p { grid-column: 1 / -1; }
+}

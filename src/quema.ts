@@ -54,8 +54,12 @@ export async function buscarAudios(db: Db, ahora = Date.now(), max = 2000): Prom
   asegurar(db)
   const audios = await fuentes.listar(db, max)
   // Lo que subió Deprocast (los audios de Telegram y WhatsApp) ya se transcribió al llegar.
-  let subidos = new Set<string>()
-  try { subidos = new Set((db.prepare(`SELECT file_id FROM drive_cola WHERE file_id IS NOT NULL`).all() as { file_id: string }[]).map((r) => r.file_id)) } catch { /* sin cola */ }
+  const subidos = new Set<string>()
+  // La cola se vacía a los 30 días; adjuntos_drive queda. Sin mirar las dos, una pista con la voz de una IA (charlas-ia.ts)
+  // volvería a entrar un mes después como dicha por él.
+  for (const t of ['drive_cola', 'adjuntos_drive']) {
+    try { for (const r of db.prepare(`SELECT file_id FROM ${t} WHERE file_id IS NOT NULL`).all() as { file_id: string }[]) subidos.add(r.file_id) } catch { /* sin esa tabla */ }
+  }
   const ins = db.prepare(`INSERT OR IGNORE INTO quema_audios (file_id, nombre, carpeta, tamano, modificado, link, en) VALUES (?, ?, ?, ?, ?, ?, ?)`)
   let n = 0
   for (const a of audios) if (!subidos.has(a.id)) n += Number(ins.run(a.id, a.nombre, a.carpeta, a.tamano, a.modificado, a.link, ahora).changes)

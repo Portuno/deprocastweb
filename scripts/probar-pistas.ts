@@ -86,15 +86,15 @@ export function juzgar(mic: Float32Array, sis: Float32Array): Resultado {
 }
 
 /** Un solo ffmpeg para las dos: con -isync, el sistema se acomoda a la hora de inicio del micrófono, y lo que falta va en silencio. */
-export function argumentos(mic: string[], sis: string[], carpeta: string, segundos: number, isync: boolean): string[] {
-  const salida = (i: number, n: string) => ['-map', `${i}:a`, '-af', 'aresample=async=1:first_pts=0', '-t', String(segundos), '-c:a', 'pcm_s16le', path.join(carpeta, n)]
+export function argumentos(mic: string[], sis: string[], carpeta: string, segundos: number, isync: boolean, ext: 'wav' | 'flac' = 'wav'): string[] {
+  const salida = (i: number, n: string) => ['-map', `${i}:a`, '-af', 'aresample=async=1:first_pts=0', '-t', String(segundos), '-c:a', ext === 'flac' ? 'flac' : 'pcm_s16le', path.join(carpeta, `${n}.${ext}`)]
   return ['-hide_banner', '-loglevel', 'error', '-y', '-thread_queue_size', '1024', ...mic, '-thread_queue_size', '1024', ...(isync ? ['-isync', '0'] : []), ...sis,
-    ...salida(0, 'microfono.wav'), ...salida(1, 'sistema.wav')]
+    ...salida(0, 'microfono'), ...salida(1, 'sistema')]
 }
 
-export function leer(archivo: string): Float32Array {
+export function leer(archivo: string, segundos?: number): Float32Array {
   if (!fs.existsSync(archivo)) return new Float32Array()
-  const r = spawnSync('ffmpeg', ['-loglevel', 'error', '-i', archivo, '-f', 's16le', '-ac', '1', '-ar', String(SR), 'pipe:1'], { maxBuffer: 1 << 28 })
+  const r = spawnSync('ffmpeg', ['-loglevel', 'error', '-i', archivo, ...(segundos ? ['-t', String(segundos)] : []), '-f', 's16le', '-ac', '1', '-ar', String(SR), 'pipe:1'], { maxBuffer: 1 << 28 })
   const b = r.stdout ?? Buffer.alloc(0)
   return Float32Array.from({ length: b.length >> 1 }, (_, i) => b.readInt16LE(i * 2) / 32768)
 }
@@ -102,7 +102,7 @@ export function leer(archivo: string): Float32Array {
 const pactl = (...a: string[]) => execFileSync('pactl', a, { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } }).trim()
 
 /** Graba con el aviso a la vista; Enter o Ctrl+C cortan y lo grabado queda. */
-function grabar(args: string[], segundos: number): Promise<string> {
+export function grabar(args: string[], segundos: number): Promise<string> {
   return new Promise((listo, falla) => {
     const p = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'] })
     let err = ''
@@ -113,6 +113,7 @@ function grabar(args: string[], segundos: number): Promise<string> {
     const tope = setTimeout(cortar, (segundos + 5) * 1000)
     process.on('SIGINT', cortar)
     process.stdin.once('data', cortar)
+    process.stdin.resume() // si antes hubo preguntas, quedó en pausa
     p.stdin.on('error', () => { /* lo dice close */ })
     p.stderr.on('data', (d: Buffer) => { err += d })
     const fin = () => { clearInterval(reloj); clearTimeout(tope); process.off('SIGINT', cortar); process.stdin.pause(); process.stdout.write('\r\x1b[K■ Cortado: ya no graba.\n') }
@@ -121,13 +122,10 @@ function grabar(args: string[], segundos: number): Promise<string> {
   })
 }
 
-async function principal() {
-  if (process.platform !== 'linux') { console.error('Esta prueba es para Linux (PulseAudio o PipeWire).'); process.exit(2) }
+/** El micrófono y la salida por defecto (o MIC=… y SALIDA=…). Si falta algo, lo dice y termina. */
+export function elegirFuentes(): { mic: string; sis: string; fuentes: string; isync: boolean } {
+  if (process.platform !== 'linux') { console.error('Esto es para Linux (PulseAudio o PipeWire).'); process.exit(2) }
   for (const [c, a] of [['ffmpeg', '-version'], ['pactl', '--version']]) if (spawnSync(c, [a]).error) { console.error(`Falta ${c}. En Debian o Ubuntu: sudo apt install ffmpeg pulseaudio-utils`); process.exit(2) }
-
-  const sincro = process.argv.includes('--sincro')
-  const pedido = Number(process.argv.find((a) => a.startsWith('--segundos='))?.split('=')[1])
-  const segundos = sincro ? 10 : pedido > 0 ? pedido : 120
   // `pactl info` y no `get-default-sink`, que no está en las versiones viejas.
   const info = pactl('info')
   const mic = process.env.MIC || (/^Default Source: (.+)$/m.exec(info)?.[1] ?? '')
@@ -136,11 +134,20 @@ async function principal() {
   const nombres = fuentes.split('\n').map((l) => l.split('\t')[1])
   const mal = !nombres.includes(mic) ? `no encuentro el micrófono «${mic}»` : mic.endsWith('.monitor') ? `el micrófono por defecto es en realidad una salida («${mic}»)` : !nombres.includes(sis) ? `no encuentro la salida «${sis}»` : ''
   if (mal) { console.error(`No arranco: ${mal}. Elegí con MIC=… o SALIDA=… entre:\n${fuentes}`); process.exit(2) }
+  const isync = /-isync/.test(spawnSync('ffmpeg', ['-hide_banner', '-h', 'long'], { encoding: 'utf8', maxBuffer: 1 << 26 }).stdout ?? '')
+  return { mic, sis, fuentes, isync }
+}
+
+async function principal() {
+  const { mic, sis, fuentes, isync } = elegirFuentes()
+
+  const sincro = process.argv.includes('--sincro')
+  const pedido = Number(process.argv.find((a) => a.startsWith('--segundos='))?.split('=')[1])
+  const segundos = sincro ? 10 : pedido > 0 ? pedido : 120
 
   const d = new Date(), dos = (n: number) => String(n).padStart(2, '0')
   const carpeta = path.resolve('data', 'pruebas-pistas', `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}-${dos(d.getHours())}${dos(d.getMinutes())}${dos(d.getSeconds())}${sincro ? '-sincro' : ''}`)
   fs.mkdirSync(carpeta, { recursive: true })
-  const isync = /-isync/.test(spawnSync('ffmpeg', ['-hide_banner', '-h', 'long'], { encoding: 'utf8', maxBuffer: 1 << 26 }).stdout ?? '')
   console.log(`Micrófono: ${mic}\nSistema:   ${sis}`)
   if (!sincro) console.log('Con auriculares, y con la llamada ya abierta. Hablá vos, dejá que conteste, y así.')
 

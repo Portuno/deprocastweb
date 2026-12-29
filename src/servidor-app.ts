@@ -1691,6 +1691,13 @@ const rutas: [string, RegExp, Ruta][] = [
     return { anotado: !!mensaje }
   }],
   // Lo que se graba (Fragua #495): pausar, ver qué quedó y borrar un tramo o una charla entera.
+  // Las charlas de voz con IAs, en dos pistas (Hoy → Charlas con IAs).
+  ['GET', /^\/api\/charlas-ia$/, async () => ({ charlas: (await import('./charlas-ia.ts')).listarCharlas(db) })],
+  ['GET', /^\/api\/charlas-ia\/(\d+)$/, async (_b, [c]) => (await import('./charlas-ia.ts')).leerCharla(db, id(c))],
+  ['POST', /^\/api\/charlas-ia\/(\d+)\/voces$/, async (b, [c]) => (await import('./charlas-ia.ts')).identificarVoces(db, id(c), b)],
+  ['POST', /^\/api\/charlas-ia\/(\d+)\/turno$/, async (b, [c]) => (await import('./charlas-ia.ts')).corregirTurno(db, id(c), Number(b.i), String(b.de ?? ''))],
+  ['POST', /^\/api\/charlas-ia\/(\d+)\/reintentar$/, async (_b, [c]) => (await import('./charlas-ia.ts')).reintentarCharla(db, id(c))],
+  ['POST', /^\/api\/charlas-ia\/(\d+)\/borrar$/, async (_b, [c]) => (await import('./charlas-ia.ts')).borrarCharla(db, id(c))],
   ['GET', /^\/api\/grabaciones$/, async (_b, _p, q) => { const g = await import('./grabacion.ts'); return { ...g.estadoPausa(db), grabaciones: await g.listarGrabaciones(db, Number(q.get('dias')) || 7) } }],
   ['GET', /^\/api\/grabaciones\/ver$/, async (_b, _p, q) => (await import('./grabacion.ts')).verGrabacion(db, String(q.get('clave') ?? ''))],
   ['POST', /^\/api\/grabaciones\/pausa$/, async (b) => { const g = await import('./grabacion.ts'); return b.pausar === false ? g.reanudarGrabacion(db) : g.pausarGrabacion(db, Number(b.minutos) || null) }],
@@ -2038,7 +2045,7 @@ const TIPOS_MIME: Record<string, string> = {
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.webp': 'image/webp',
   '.webmanifest': 'application/manifest+json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.json': 'application/json; charset=utf-8', '.webm': 'audio/webm',
   // Los audios de la escucha (Fragua #306): se escuchan en el navegador.
-  '.opus': 'audio/ogg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.wav': 'audio/wav',
+  '.opus': 'audio/ogg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.flac': 'audio/flac',
 }
 
 /** Solo la propia pantalla puede hablarle a la API: ni otros sitios (CSRF) ni los iframes aislados del Taller (origen «null»). */
@@ -2567,6 +2574,20 @@ async function atenderDispositivo(req: http.IncomingMessage, res: http.ServerRes
         let vivo: Awaited<ReturnType<typeof L.configVivo>> = null, sinVivo: string | null = null
         if (b.vivo) try { vivo = await L.configVivo(db, agente) } catch (e) { sinVivo = e instanceof Error ? e.message : String(e) }
         return responder(200, { ...l, ...(b.vivo ? { vivo, sinVivo } : {}) })
+      } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
+    // Una charla de voz con una IA, grabada en la compu en dos pistas (scripts/grabar-charla.ts): la ficha y cada pista.
+    if (ruta === 'charla-ia' && req.method === 'POST') {
+      const b = JSON.parse((await leerCrudo(req, 64 * 1024)).toString('utf8') || '{}')
+      try { const c = (await import('./charlas-ia.ts')).crearCharla(db, b); return responder(201, { id: c.id, estado: c.estado }) } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
+    }
+    if (ruta === 'charla-ia/pista' && req.method === 'POST') {
+      const C = await import('./charlas-ia.ts')
+      try {
+        const q = url.searchParams
+        const c = await C.recibirPista(db, Number(q.get('id')), q.get('cual') ?? '', await leerCrudo(req, C.MAX_PISTA), q.get('sha') ?? '')
+        if (c.estado === 'procesando') void C.procesarCharlas(db)
+        return responder(200, { id: c.id, estado: c.estado })
       } catch (e) { return responder(422, { error: e instanceof Error ? e.message : String(e) }) }
     }
     // La Academia en el teléfono: la práctica, sobre el mismo perfil que la página /academia/.
@@ -3423,6 +3444,7 @@ if (!enVercel()) {
 deFondo(() => {
   if (!enVercel()) {
     retomarTandas(db)
+    void import('./charlas-ia.ts').then((c) => c.procesarCharlas(db)).catch(() => {})
     // Fragua #383: lo del Logos Laboral que haya quedado en claro (cargado antes de la bóveda) se cifra al arrancar.
     try { protegerExistentes(db) } catch (e) { registrarError(db, 'boveda', (e as Error).message) }
     // Fragua #423: una forja cortada por el reinicio no queda colgada: se le avisa, con por dónde iba.

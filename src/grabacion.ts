@@ -117,7 +117,7 @@ export function verGrabacion(db: Db, clave: string): { clave: string; dichos: { 
 export const LO_QUE_QUEDA = 'Lo que ya se había sacado en limpio de ahí (una tarea, un gasto, un recuerdo) no se tocó.'
 type Cuenta = { borrado: string[]; fallo: string[] }
 
-function sacarPieza(db: Db, id: number | null, c: Cuenta) {
+export function sacarPieza(db: Db, id: number | null, c: Cuenta) {
   if (!id || !db.prepare('SELECT 1 FROM corpus WHERE id = ?').get(id)) return
   db.prepare('DELETE FROM vectores WHERE pieza_id = ?').run(id)
   db.prepare('DELETE FROM pasajes WHERE pieza_id = ?').run(id)

@@ -9,7 +9,7 @@
  */
 
 /** Sube con cada ruta nueva o cambio compatible. */
-export const VERSION = 27
+export const VERSION = 28
 
 export type Ruta = {
   /** Lo que va después de /api/dispositivo/. «:id» es un número; «:archivo», un nombre de archivo. */
@@ -116,6 +116,8 @@ export const RUTAS: Ruta[] = [
   { ruta: 'voces/probar', metodo: 'POST', para: 'Probar una voz de la nube antes de asignarla: el mp3 de una frase corta', pide: '{ nube | vivo, texto?, timbre?, intensidad? (2.27: con el timbre, Fragua #477) }', da: '{ audio: base64, tipo: mp3|wav }', desde: '2.23' },
   { ruta: 'llamada', metodo: 'POST', para: 'Una llamada en vivo con un agente (Fragua #457): empezar (o retomar si cortó hace menos de 10 min) y terminar (queda en el Diario y, si habló, como pieza suya)', pide: '{ que: empezar|terminar|token, id?, agente?, vivo?: true (2.24: tiempo real), turnos?[{quien: el|agente, texto, en}], uso?{entrada, salida, ms, modelo}, eventos?[{en, que: silencio|vacia|reconexion|volvio|error, detalle}] (2.29: cómo anduvo el canal, Fragua #493) }', da: '{ id, agente, inicio, fin, cortes, piezaId, retomada?, vivo?{url, token, modelo, voz, idioma, silencioMs, instrucciones, timbre?, intensidad? (2.27: el teléfono aplica el timbre con src/timbres.ts)}, sinVivo? | minutos, turnos | token }', desde: '2.23' },
   { ruta: 'marca', metodo: 'POST', para: 'Marcar un momento mientras graba (Fragua #460): queda la hora y, si hay, una nota; aparece en el Diario', pide: '{ en?, nota? }', da: '{ id, en, nota }', desde: '2.23' },
+  { ruta: 'charla-ia', metodo: 'POST', para: 'Una charla de voz con una IA grabada en la compu en dos pistas: su ficha (la clave la pone el cliente; repetirla devuelve la misma)', pide: '{ clave, inicio, fin, ia, para, espero }', da: '{ id, estado: subiendo|procesando|lista|fallo } (422: sin clave o sin fecha)', desde: 'grabador 1' },
+  { ruta: 'charla-ia/pista', metodo: 'POST', para: 'Una pista de esa charla, tal como se grabó (FLAC o WAV, hasta 300 MB). Con las dos, se transcribe sola; repetir la misma no la duplica', pide: 'cuerpo: el audio · ?id=&cual=microfono|sistema&sha=<sha-256 del archivo>', da: '{ id, estado } (422: el sha no coincide, no es FLAC ni WAV, o ya hay otra)', desde: 'grabador 1' },
   { ruta: 'academia', metodo: 'GET', para: 'La práctica de la Academia: una tanda de 12 preguntas de un dominio y nivel (las mismas de la web); sin dom, el que toca. Si faltan preguntas, se preparan en la nube y vuelve preparando', pide: '?dom=&n= | ?azar=1', da: '{ tema{dom, n, nombre, casa, nivel, verificado, mejor}, preguntas[{id, q, ops[], c, ex}], preparando, aprueba }', desde: '2.25' },
   { ruta: 'academia', metodo: 'POST', para: 'Anotar una tanda de la práctica en el perfil de la Academia (lo ve la web) y, si pasó y lo pide, dar el nivel por aprobado', pide: '{ dom, n, respuestas?[{id, ok}], aprobar? }', da: '{ ok, tot, paso, minimo, tema }', desde: '2.25' },
   { ruta: 'academia/temas', metodo: 'GET', para: 'Los dominios de la Academia por casa, con el nivel verificado de cada uno (para elegir qué practicar)', da: '{ casas[{id, nombre, dominios[{id, nombre, verificado}]}] }', desde: '2.25' },

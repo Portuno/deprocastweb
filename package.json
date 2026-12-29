@@ -17,6 +17,7 @@
     "prepare": "node scripts/hooks.ts",
     "probar-voz": "node --disable-warning=ExperimentalWarning scripts/probar-voz.ts",
     "probar-pistas": "node --disable-warning=ExperimentalWarning scripts/probar-pistas.ts",
+    "grabar-charla": "node --disable-warning=ExperimentalWarning scripts/grabar-charla.ts",
     "grafo:muestra": "node --disable-warning=ExperimentalWarning scripts/grafo-muestra.ts",
     "contrato": "node --disable-warning=ExperimentalWarning scripts/contrato.ts"
   },
