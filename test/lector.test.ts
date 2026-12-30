@@ -114,7 +114,7 @@ test('lector: rastrear un sitio de documentación (mismo tramo, robots.txt, tope
   assert.equal(md.texto.split('\n---\n').length, 20)
 })
 
-test('telegram: un link se lee y se guarda; 📄 MD manda el archivo; 🗑 no lo guarda', async () => {
+test('telegram: un link se lee y se guarda sin preguntar; 📄 MD manda el archivo; el 🗑 de los mensajes viejos sigue andando', async () => {
   const db = abrir(':memory:')
   red({ 'https://blog.ejemplo.com/blog/pesar': { cuerpo: BLOG } })
   const enviados: any[] = []
@@ -128,15 +128,17 @@ test('telegram: un link se lee y se guarda; 📄 MD manda el archivo; 🗑 no lo
   process.env.TELEGRAM_BOT_TOKEN = 'falso'
   process.env.TELEGRAM_CHAT_ID = '42'
   await procesarActualizacion(db, { message: { chat: { id: 42 }, message_id: 1, text: 'mirá esto https://blog.ejemplo.com/blog/pesar' } })
-  const aviso = enviados.find((e) => /Guardé/.test(e.text))
-  assert.match(aviso.text, /📄 Guardé «Cómo pesar quántomos» \(\d+ palabras\)\.\n<i>Una guía corta\.<\/i>/)
-  const [md, no] = aviso.reply_markup.inline_keyboard[0]
+  const aviso = enviados.find((e) => /En tu corpus/.test(e.text))
+  assert.match(aviso.text, /📄 En tu corpus: «Cómo pesar quántomos» \(\d+ palabras\)\./)
+  const botones = aviso.reply_markup.inline_keyboard.flat()
+  assert.equal(botones.length, 1, 'sin «No guardar» (Fragua #515)')
+  const md = botones[0]
   assert.equal(md.text, '📄 MD')
   await procesarActualizacion(db, { callback_query: { id: 'q', data: md.callback_data, message: { chat: { id: 42 }, message_id: aviso.id } } })
   assert.equal(archivos.at(-1).metodo, 'sendDocument')
   assert.equal(archivos.at(-1).nombre, 'Como-pesar-quantomos.md')
   assert.match(archivos.at(-1).texto, /> Nota: mirá esto\n\n# Cómo pesar quántomos/)
-  const id = Number(no.callback_data.split(':')[2])
-  await procesarActualizacion(db, { callback_query: { id: 'q', data: no.callback_data, message: { chat: { id: 42 }, message_id: aviso.id } } })
+  const id = Number(md.callback_data.split(':')[2])
+  await procesarActualizacion(db, { callback_query: { id: 'q', data: `md:x:${id}`, message: { chat: { id: 42 }, message_id: aviso.id } } })
   assert.equal(db.prepare('SELECT 1 FROM corpus WHERE id = ?').get(id), undefined, '🗑 lo borra')
 })

@@ -44,7 +44,7 @@ import { cadena, M, topeAlcanzado, type LlamadaHerramienta } from '../nan.ts'
 import { llamarModelo } from '../modelo.ts'
 import { alias, leer, nivel, type Ficha } from '../roster.ts'
 import { capa } from '../xp.ts'
-import { activas, activasEnOrden, ALIAS_GRUPOS, ejecutarHerramienta, esquemas, GRUPOS, gruposDelMensaje, HERRAMIENTAS, herramientasPara, type Ctx, type Herramienta } from './herramientas.ts'
+import { activas, activasEnOrden, ALIAS_GRUPOS, ejecutarHerramienta, esquemas, GRUPOS, gruposDelMensaje, HERRAMIENTAS, herramientasPara, olvidarPaginaQueNoExiste, type Ctx, type Herramienta } from './herramientas.ts'
 import { archivoRelevante } from '../semantica.ts'
 import { recibidosParaPrompt, temaDelTurno } from './tema.ts'
 import { AVISO_SUGERENCIA, pareceSugerencia } from '../fragua-chat.ts'
@@ -663,7 +663,8 @@ const visto = new Map<number, number>()
 const opcionesEnCola = new Map<number, OpcionesEnvio>()
 /** via 'encargo': un encargo programado que corre solo (su pedido no va a la memoria ni sus links al corpus cada vez). */
 /** canal: cómo escribir según por dónde llega (WhatsApp: corto, sin tablas). No cambia el tipo de turno (extra sí). */
-type OpcionesEnvio = { hud?: string | null; via?: 'voz' | 'copiloto' | 'encargo' | null; extra?: string | null; canal?: string | null }
+/** links: los que hay que guardar de este mensaje, si no son todos los del texto (el canal ya guardó el suyo, o el texto trae la página entera). */
+type OpcionesEnvio = { hud?: string | null; via?: 'voz' | 'copiloto' | 'encargo' | null; extra?: string | null; canal?: string | null; links?: string[] }
 
 /** Un fallo por tiempo o por largo (no un error de código): vale reintentarlo por partes. */
 export const esCortePorLargo = (t: string) => /tiempo agotado|timeout|timed out|se cort[oó] por largo|Ning[uú]n modelo pudo contestar/i.test(t)
@@ -682,7 +683,7 @@ export async function enviar(db: Db, cid: number, texto: string, o: OpcionesEnvi
   if (!c) throw new Error(`No existe la conversación ${cid}`)
   if (!texto.trim()) throw new Error('Mensaje vacío')
   const id = guardar(db, cid, { rol: 'operador', texto: texto.trim(), via: o.via ?? null })
-  if (o.via !== 'encargo') alRecibir(db, cid, c, texto)
+  if (o.via !== 'encargo') alRecibir(db, cid, c, texto, o.links)
   // Lo que ya se le había recordado y ahora nombra él vuelve a poder hablarse (Fragua #427).
   if (c.con === MASTROPIERO && o.via !== 'encargo') anotarDelOperador(db, texto)
   // Una respuesta con consecuencia (un mail con precio, una negociación): primero el tablero del juego (Fragua #288).
@@ -767,12 +768,13 @@ function lineaDeLink(link: string, r: { piezaId: number; nueva: boolean; rastrea
 }
 
 /** Lo que pasa con cada mensaje apenas llega, se conteste en este turno o en otro: sus links se leen y la charla toma título. */
-function alRecibir(db: Db, cid: number, c: Conversacion, texto: string) {
+function alRecibir(db: Db, cid: number, c: Conversacion, texto: string, propios?: string[]) {
   // Los links que escribe (hasta 30 por mensaje): se leen enteros y se guardan en el corpus de fondo, uno tras otro (una
   // vez por URL); si es un sitio con índice, se rastrea. Cada uno deja una línea en la charla con lo que quedó guardado.
-  const links = [...new Set(texto.match(/https?:\/\/[^\s<>)"']+/g) ?? [])].slice(0, 30)
+  const links = (propios ?? [...new Set(texto.match(/https?:\/\/[^\s<>)"']+/g) ?? [])]).slice(0, 30)
   if (links.length) void (async () => {
     const { procesarLink } = await import('../lector/index.ts')
+    for (const link of links) await olvidarPaginaQueNoExiste(link) // los manda él: se vuelven a probar (Fragua #509)
     for (const link of links) {
       try {
         const r = await procesarLink(db, link, {

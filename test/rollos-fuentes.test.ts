@@ -59,6 +59,8 @@ test('La charla en vivo de la web se guarda; una nota de voz suelta, no', async 
   assert.equal(trozos(db).length, 0)
   await V.escucharTurno(db, cid, audio, { segundos: 3, vivo: true } as any)
   await listo()
+  // El bruto se guarda aparte, sin frenar el turno: con la máquina cargada puede llegar después.
+  for (let i = 0; i < 500 && !trozos(db).length; i++) await new Promise((r) => setTimeout(r, 10))
   assert.deepEqual(trozos(db).map((x) => x.origen), [`charla:${cid}`])
 })
 

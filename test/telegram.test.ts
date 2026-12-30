@@ -12,6 +12,7 @@ import { _probarEscribaPreguntas, encolarPregunta } from '../src/preguntas.ts'
 import { _probarTelegram, aHtml, avisarBandas, latidoTelegram, procesarActualizacion } from '../src/telegram.ts'
 import { resumenMes } from '../src/finanzas.ts'
 import { leerBitacora } from '../src/bitacora.ts'
+import { _probarLector } from '../src/lector/index.ts'
 import { arrancarRun, prepararRun } from '../src/misiones.ts'
 
 process.env.MASTRO_CARGAS = fs.mkdtempSync(path.join(os.tmpdir(), 'mastro-tg-'))
@@ -123,22 +124,20 @@ test('telegram: criba y preguntas con botones; responder al mensaje contesta la 
 test('telegram: links al corpus, archivos que se cargan (o del banco) y cada banda de la run llega sola', async () => {
   const db = abrir(':memory:')
   const { yo, ultimo } = bot()
+  _probarLector(async () => new Response('no', { status: 404 })) // sin red
   await procesarActualizacion(db, yo({ text: 'mirá https://www.instagram.com/reel/XYZ/' }))
   assert.ok(db.prepare(`SELECT 1 FROM corpus WHERE url = 'https://www.instagram.com/reel/XYZ/'`).get())
 
   const wa = '01/10/26, 09:15 - Ana: hola\n01/10/26, 09:16 - Beto: chau\n01/10/26, 09:17 - Ana: dale'
   _probarTelegram({ bajar: async () => ({ datos: Buffer.from(wa), nombre: 'x' }) })
   await procesarActualizacion(db, yo({ document: { file_id: 'd', file_name: 'Chat de WhatsApp con Ana.txt', file_size: wa.length } }))
-  assert.match(ultimo().text, /📄 <b>Chat de WhatsApp con Ana<\/b>/)
-  const cargar = ultimo().reply_markup.inline_keyboard[0][0].callback_data
-  await procesarActualizacion(db, { callback_query: { id: 'k', data: cargar, message: { chat: { id: 42 } } } })
-  assert.match(ultimo().text, /Cargado: \d+ piezas nuevas/)
+  // Entra en el acto, sin «Cargar» ni «Descartar» (Fragua #515).
+  assert.match(ultimo().text, /📄 En tu corpus: «Chat de WhatsApp con Ana» \(\d+ pieza/)
+  assert.equal(ultimo().reply_markup, undefined)
 
   const banco = 'Fecha;Concepto;Importe\n01/10/2026;MERCADONA;-45,20\n'
   _probarTelegram({ bajar: async () => ({ datos: Buffer.from(banco), nombre: 'x' }) })
   await procesarActualizacion(db, yo({ document: { file_id: 'b', file_name: 'extracto.csv', file_size: banco.length } }))
-  const botones = ultimo().reply_markup.inline_keyboard[0].map((b: any) => b.callback_data)
-  await procesarActualizacion(db, { callback_query: { id: 'b', data: botones.find((d: string) => d.endsWith(':banco')), message: { chat: { id: 42 } } } })
   assert.match(ultimo().text, /1 movimientos nuevos/)
   assert.equal(resumenMes(db, '2026-10').gastos, 45.2)
 

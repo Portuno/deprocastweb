@@ -34,7 +34,9 @@ import { registrarError } from './autocritica.ts'
 import { cribar, marcador, siguiente } from './criba.ts'
 import { jugar, robar, type Jugada } from './mano.ts'
 import { responderPregunta, siguientePregunta } from './preguntas.ts'
-import { descartar, ejecutar, leerCarga, subir } from './cargas/index.ts'
+import { cargarYa, descartar, ejecutar } from './cargas/index.ts'
+import { linksDe } from './compartido-movil.ts'
+import { olvidarPaginaQueNoExiste } from './chat/herramientas.ts'
 import { sintetizar } from './taller.ts'
 import { brujulaDelDia, textoDeBrujula } from './brujula.ts'
 import { recomendar } from './mentor.ts'
@@ -339,27 +341,43 @@ export async function preguntarSueno(db: Db, ahora = Date.now()) {
 
 // ─── links: leer, guardar y bajar en .md ─────────────────────────────────
 
-async function guardarLinkTelegram(db: Db, url: string, nota: string): Promise<{ piezaId: number; titulo: string } | null> {
+type LinkGuardado = { piezaId: number; titulo: string; linea: string }
+
+/** Lee y guarda un link, sin preguntarle nada (Fragua #515). La línea dice qué quedó; quien llama la manda. null = no se pudo. */
+async function guardarLinkTelegram(db: Db, url: string, nota: string): Promise<LinkGuardado | null> {
   try {
+    await olvidarPaginaQueNoExiste(url) // la manda él: se vuelve a probar (Fragua #509)
+    const canal = canalActual.getStore()
     const r = await procesarLink(db, url, {
       nota,
-      alTerminar: (x) => void decir(`🕸 Rastreé ${x.paginas} página${x.paginas === 1 ? '' : 's'} de «${x.titulo}»: están juntas en un cuaderno.`, [[{ texto: '📄 MD del cuaderno', dato: `md:c:${x.cuadernoId}` }]]).catch(() => {}),
+      alTerminar: (x) => { const avisar = () => decir(`🕸 Rastreé ${x.paginas} página${x.paginas === 1 ? '' : 's'} de «${x.titulo}»: están juntas en un cuaderno.`, [[{ texto: '📄 MD del cuaderno', dato: `md:c:${x.cuadernoId}` }]]); void (canal ? conCanal(canal, avisar) : avisar()).catch(() => {}) },
     })
-    if (!r.nueva || !r.lectura) {
-      await decir(`📄 Ese link ya lo tenía guardado (pieza #${r.piezaId}).`, [[{ texto: '📄 MD', dato: `md:p:${r.piezaId}` }]])
-      return { piezaId: r.piezaId, titulo: String((db.prepare('SELECT titulo FROM corpus WHERE id = ?').get(r.piezaId) as any)?.titulo ?? url) }
-    }
+    const titulo = String((db.prepare('SELECT titulo FROM corpus WHERE id = ?').get(r.piezaId) as { titulo?: string } | undefined)?.titulo ?? url)
     const l = r.lectura
-    await decir([
-      `📄 Guardé «${l.titulo}»${l.palabras ? ` (${l.palabras.toLocaleString('es-AR')} palabras)` : ''}.`,
-      l.meta.descripcion ? `_${l.meta.descripcion.slice(0, 240)}_` : '',
-      l.aviso ? `_${l.aviso}_` : '',
-      r.rastreando ? '🕸 Es un sitio con índice: rastreo hasta 20 páginas y te aviso.' : '',
-    ].filter(Boolean).join('\n'), [[{ texto: '📄 MD', dato: `md:p:${r.piezaId}` }, { texto: '🗑 No guardar', dato: `md:x:${r.piezaId}` }]])
-    return { piezaId: r.piezaId, titulo: l.titulo }
+    if (!l) return { piezaId: r.piezaId, titulo, linea: `📄 «${titulo}» ya estaba en tu corpus.` }
+    return {
+      piezaId: r.piezaId, titulo,
+      linea: `📄 En tu corpus: «${titulo}»${l.palabras ? ` (${l.palabras.toLocaleString('es-AR')} palabras)` : ''}.${l.aviso ? ` _${l.aviso}_` : ''}${r.rastreando ? ' 🕸 Es un sitio con índice: rastreo hasta 20 páginas y te aviso.' : ''}`,
+    }
   } catch {
     return null
   }
+}
+
+/** Lo que entró solo al corpus queda dicho en la charla (si después pregunta por eso, el modelo lo ve), sin armar un turno. */
+function anotarEnCharla(db: Db, texto: string) {
+  const cid = conversacionHoy(db).id
+  if (mensajeDeMastropiero(db, cid, texto, { canales: false, urgente: true })) yaDichos.add(ultimoMensajeId(db, cid))
+}
+
+/** Los links que mandó solos (sin nada escrito): todos al corpus, una sola respuesta con una línea por link. */
+async function guardarLinksSolos(db: Db, links: string[]) {
+  const hechos: { link: string; g: LinkGuardado | null }[] = []
+  for (const link of links) hechos.push({ link, g: await guardarLinkTelegram(db, link, '') })
+  const lineas = hechos.map(({ link, g }) => g?.linea ?? `✗ No pude guardar ${link}`)
+  const buenos = hechos.filter((x) => x.g)
+  if (buenos.length) anotarEnCharla(db, `Lo que mandaste por ${nombreCanal()} ya está en tu corpus: ${buenos.map(({ g }) => `«${g!.titulo}» [#${g!.piezaId}]`).join(', ')}.`)
+  return decir(lineas.join('\n'), hechos.length === 1 && buenos.length ? [[{ texto: '📄 MD', dato: `md:p:${buenos[0].g!.piezaId}` }]] : undefined)
 }
 
 // ─── la run ─────────────────────────────────────────────────────────────
@@ -707,7 +725,7 @@ async function entregarAlTerminar(db: Db, cid: number, desde: number) {
   const error = ms.find((m) => m.rol === 'error')
   await decir(respuesta || (error ? `No pude: ${error.texto}` : 'Listo.'))
 }
-async function conversar(db: Db, texto: string, o: { porVoz?: boolean; pedido?: boolean } = {}) {
+async function conversar(db: Db, texto: string, o: { porVoz?: boolean; pedido?: boolean; links?: string[] } = {}) {
   // Registro pegado de su sesión de Claude Code (Fragua #207): a la bitácora, sin armar un turno.
   const b = await import('./bitacora-dev.ts')
   // (Un pedido armado acá, como el de un link con orden, no es registro aunque la página hable de código.)
@@ -720,7 +738,7 @@ async function conversar(db: Db, texto: string, o: { porVoz?: boolean; pedido?: 
   // Lo que llegó por voz queda marcado como dictado (Fragua #218): el chat lo lee como fragmentos, no como texto pulido.
   // El largo según el canal (Fragua #350): sin canal propio es Telegram; WhatsApp, por su nombre.
   const largo = (await import('./largo-canal.ts')).reglaDeLargo(db, !canal ? 'telegram' : /whatsapp/i.test(canal.nombre) ? 'whatsapp' : 'movil', texto)
-  const opc = { canal: [canal?.estilo, largo].filter(Boolean).join('\n') || null, via: o.porVoz ? ('voz' as const) : null }
+  const opc = { canal: [canal?.estilo, largo].filter(Boolean).join('\n') || null, via: o.porVoz ? ('voz' as const) : null, ...(o.links ? { links: o.links } : {}) }
   // Si ya está contestando, esto se suma a ese turno: la respuesta de todo junto la manda el mensaje que lo empezó. Lo
   // que resuelve el carril rápido («ya la hice») se contesta en el acto, sin esperar ese turno.
   const enviarAca = () => (otroCanal() ? enviar(db, c.id, texto, opc) : turnoTelegram.run(true, () => enviar(db, c.id, texto, opc)))
@@ -1196,23 +1214,20 @@ export async function avisarHojas(db: Db, ids: number[], avisar: (texto: string)
   return avisar(`📓 ${hechas.length ? `Leí ${hechas.length} hoja${hechas.length === 1 ? '' : 's'}; ya están en tu corpus` : 'No pude leer las hojas'}:\n${lineas.join('\n')}`)
 }
 
-async function archivo(db: Db, doc: any) {
-  if ((doc.file_size ?? 0) > 20 * 1024 * 1024) return decir('Es más grande que lo que Telegram me deja bajar (20 MB). Subilo desde Corpus → Ingerir.')
+/** Un documento: entra en el acto (Fragua #515). Si escribió algo con él, eso va a la charla con lo que quedó guardado. */
+async function archivo(db: Db, doc: any, epigrafe: string, ajeno: boolean) {
+  if ((doc.file_size ?? 0) > 20 * 1024 * 1024) return decir(`Es más grande que lo que ${nombreCanal()} me deja bajar (20 MB). Subilo desde Corpus → Ingerir.`)
   const { datos } = await bajarDe(doc.file_id)
   const nombre = String(doc.file_name ?? 'archivo')
-  const esCsv = /\.csv$/i.test(nombre)
-  let carga
-  try { carga = subir(db, nombre, datos) } catch (e) {
-    if (!esCsv) return decir(`No sé leer «${nombre}»: ${e instanceof Error ? e.message : e}`)
-    const utf = datos.toString('utf8')
-    const r = importarCSV(db, utf.includes('�') ? datos.toString('latin1') : utf)
-    return decir(`Lo leí como extracto del banco: ${r.nuevos} movimientos nuevos, ${r.repetidos} ya estaban.`)
-  }
-  const a = leerCarga(db, carga.id)!.analisis!
-  const segs = a.segmentos.filter((s) => s.porDefecto && s.cantidad).map((s) => `• ${s.nombre}: ${s.cantidad}`).join('\n')
-  return decir(`📄 **${a.titulo}**\n${a.descripcion}${segs ? `\n${segs}` : ''}${a.avisos.length ? `\n_${a.avisos.join(' ')}_` : ''}`, [[
-    { texto: '✓ Cargar', dato: `k:${carga.id}:ok` }, ...(esCsv ? [{ texto: '€ Es del banco', dato: `k:${carga.id}:banco` }] : []), { texto: '✕ Descartar', dato: `k:${carga.id}:no` },
-  ]])
+  let r: Awaited<ReturnType<typeof cargarYa>>
+  try { r = await cargarYa(db, nombre, datos, { ajeno }) } catch (e) { return decir(`No sé leer «${nombre}»: ${e instanceof Error ? e.message : e}`) }
+  await decir(r.texto)
+  const citas = r.piezas.slice(0, 5).map((id) => `[#${id}]`).join(' ')
+  // El epígrafe de uno reenviado es de otro, y a veces es el nombre del archivo: ninguno de los dos es algo que él diga.
+  const suyo = sinContexto(epigrafe)
+  const dicho = ajeno || suyo === nombre ? '' : CITA.test(epigrafe) ? epigrafe : suyo
+  if (dicho) return conversar(db, `(Te mandé «${nombre}» por ${nombreCanal()}; ya quedó guardado${citas ? ` en mi corpus ${citas}` : ''}. No me preguntes si lo cargás.)\n${dicho}`)
+  anotarEnCharla(db, `Lo que mandaste por ${nombreCanal()}: ${r.texto}${citas ? ` ${citas}` : ''}${ajeno && suyo && suyo !== nombre ? ` Venía con este texto, de otra persona: «${suyo.slice(0, 500)}»` : ''}`)
 }
 
 // ─── entrada ────────────────────────────────────────────────────────────
@@ -1311,7 +1326,7 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
     const { item, antes } = (await import('./video.ts')).encolarVideo(db, datos, vid.file_name ?? nombre, { nota: texto ?? null, aviso: (t) => (canal ? conCanal(canal, () => decir(t)) : decir(t)) })
     return decir(`🎬 Recibido${item.modo === 'prensa' ? ': va al diario (lo leo página por página y lo traduzco)' : ''}. ${antes ? `Hay ${antes} antes en la cola; ` : ''}te aviso cuando esté.`)
   }
-  if (msg.document) return archivo(db, msg.document)
+  if (msg.document) return archivo(db, msg.document, texto ?? '', reenvioDe(msg).reenviado)
   const voz = msg.voice ?? msg.audio
   if (voz) {
     // Cada audio queda anotado apenas llega (Fragua #328): si algo falla, no se pierde en silencio y el chat sabe en qué
@@ -1392,23 +1407,36 @@ export async function procesarActualizacion(db: Db, u: any): Promise<unknown> {
   }
   if (texto) {
     // Un link: se lee y se guarda en Markdown (y si es un sitio con índice, se rastrea); después lo charlamos.
-    const link = /https?:\/\/\S+/.exec(texto)?.[0]
+    const { ES_MAPA, piezaEsCascara } = await import('./lector/index.ts')
+    // El aviso de «me reenviaste esto» y la cita los pone el canal: ni su texto ni sus links son algo que él haya escrito.
+    const suyo = sinContexto(texto)
+    const links = linksDe(suyo).slice(0, 30)
+    const link = links[0]
     if (!link) return conversar(db, texto)
-    const g = await guardarLinkTelegram(db, link, texto.replace(link, '').trim())
+    const cita = CITA.test(texto)
+    if (!cita && !links.some((l) => ES_MAPA.test(l)) && !links.reduce((x, l) => x.split(l).join(' '), suyo).replace(/[^\p{L}\p{N}?]/gu, '')) return guardarLinksSolos(db, links)
+    const nota = suyo.replace(link, '').trim()
+    const g = await guardarLinkTelegram(db, link, nota)
+    if (g) await decir(g.linea, [[{ texto: '📄 MD', dato: `md:p:${g.piezaId}` }]])
     // Un link de Maps es un lugar (Fragua #219): el nombre, la dirección y las coordenadas van al chat, que lo toma como
     // dónde estaba en lo que dictó en esos minutos (Fragua #218).
-    const { ES_MAPA } = await import('./lector/index.ts')
     const lugar = g && ES_MAPA.test(link) ? String((db.prepare('SELECT contenido FROM corpus WHERE id = ?').get(g.piezaId) as { contenido?: string } | undefined)?.contenido ?? '').replace(/^# /, '').replace(/\[Abrir en Google Maps\]\([^)]*\)/, '').replace(/\s*\n+\s*/g, ' · ').trim() : ''
     // Un link con un pedido («tirame 6 ideas para hacer», Fragua #467) es una orden sobre esa página, no algo para
     // archivar: el modelo recibe el pedido y el texto de la página para hacerlo en este turno.
-    const nota = texto.replace(link, '').trim()
-    if (!lugar && pideAlgo(nota)) {
-      const pagina = g ? String((db.prepare('SELECT contenido FROM corpus WHERE id = ?').get(g.piezaId) as { contenido?: string } | undefined)?.contenido ?? '') : ''
-      return conversar(db, pedidoConLink(nombreCanal(), link, nota, g, pagina), { pedido: true })
+    // Lo que dice un mensaje reenviado lo escribió otro: no es un pedido suyo.
+    if (!lugar && pideAlgo(nota) && !REENVIADO.test(texto) && !reenvioDe(msg).reenviado) {
+      const p = g ? (db.prepare('SELECT contenido, meta FROM corpus WHERE id = ?').get(g.piezaId) as { contenido: string | null; meta: string | null } | undefined) : undefined
+      // Los links de adentro de la página no son suyos: se guardan solo los otros que mandó él.
+      return conversar(db, pedidoConLink(nombreCanal(), link, cita ? texto.replace(link, '').trim() : nota, g, p?.contenido ?? '', piezaEsCascara(p?.meta)), { pedido: true, links: links.slice(1) })
     }
-    return conversar(db, `Te comparto esto por ${nombreCanal()}:\n${texto}${lugar ? `\n(📍 Es un lugar de Google Maps: ${lugar}. Si en estos minutos dictó algo, es de ahí.)` : g ? `\n(Ya quedó guardado en el corpus como pieza #${g.piezaId}: «${g.titulo}».)` : ''}`)
+    return conversar(db, `Te comparto esto por ${nombreCanal()}:\n${texto}${lugar ? `\n(📍 Es un lugar de Google Maps: ${lugar}. Si en estos minutos dictó algo, es de ahí.)` : g ? `\n(Ya quedó guardado en el corpus como pieza #${g.piezaId}: «${g.titulo}». No me preguntes si lo guardás.)` : ''}`, { links: links.slice(1) })
   }
 }
+
+/** El texto sin lo que le suma el canal adelante (whatsapp.ts, contextoDe): que lo reenvió o a qué responde. */
+const CITA = /^\(Respondés a esto que te dije:/m
+const REENVIADO = /^\(Me reenviaste esto desde otro chat:/m
+export const sinContexto = (t: string) => t.replace(/^\((?:Me reenviaste esto desde otro chat:|Respondés a esto que te dije:)[^\n]*\)[ \t]*$/gm, '').trim()
 
 /** ¿Lo que acompaña a un link es un pedido (y no una etiqueta o nada)? Una pregunta, un imperativo o una frase de 3 palabras. */
 export function pideAlgo(nota: string): boolean {
@@ -1420,13 +1448,14 @@ export function pideAlgo(nota: string): boolean {
 }
 
 /** El turno de un link con pedido: el pedido primero, después la página (recortada) para hacerlo sin ir a buscarla. */
-export function pedidoConLink(canal: string, link: string, nota: string, g: { piezaId: number; titulo: string } | null, pagina: string): string {
+export function pedidoConLink(canal: string, link: string, nota: string, g: { piezaId: number; titulo: string } | null, pagina: string, cascara = false): string {
   const cuerpo = pagina.trim().slice(0, 12_000)
   return [
     `Por ${canal} me pasó un link y me pidió: «${nota}».`,
     `Hacé eso ahora, en esta respuesta, con lo que dice la página; no alcanza con avisar que se guardó.`,
     g ? `(El link ya quedó guardado en su corpus como pieza #${g.piezaId}: «${g.titulo}».)` : `(No pude leer la página: ${link}. Hacé lo que puedas con el link y decile qué faltó.)`,
-    cuerpo ? `\nLo que dice la página${pagina.trim().length > cuerpo.length ? ' (el principio)' : ''}:\n${cuerpo}` : '',
+    cuerpo ? `\nLo que dice la página${pagina.trim().length > cuerpo.length ? ' (el principio; el resto, con leer_pagina)' : ''}:\n${cuerpo}` : '',
+    cascara ? '\n(De la página salió muy poco texto: puede ser solo el título o la vista previa. Si no alcanza para lo que pidió, decíselo en vez de adivinar.)' : '',
   ].filter(Boolean).join('\n')
 }
 

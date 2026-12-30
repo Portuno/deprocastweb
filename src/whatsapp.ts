@@ -294,7 +294,7 @@ export function aTelegram(m: any): any | null {
     // Un audio reenviado de otro chat no es su voz (Fragua #431): viaja con la marca, como en Telegram (sin nombre: WhatsApp no lo da).
     case 'audio': return { message: { chat, voice: { file_id: m.audio.id, file_unique_id: m.audio.id }, ...(m.context?.forwarded || m.context?.frequently_forwarded ? { forward_origin: { type: 'hidden_user', sender_user_name: null } } : {}) } }
     case 'image': return { message: { chat, photo: [{ file_id: m.image.id }], caption: conContexto(m, m.image.caption) } }
-    case 'document': return { message: { chat, document: { file_id: m.document.id, file_name: m.document.filename ?? 'archivo', mime_type: m.document.mime_type }, caption: conContexto(m, m.document.caption) } }
+    case 'document': return { message: { chat, document: { file_id: m.document.id, file_name: m.document.filename ?? 'archivo', mime_type: m.document.mime_type }, caption: conContexto(m, m.document.caption), ...(m.context?.forwarded || m.context?.frequently_forwarded ? { forward_origin: { type: 'hidden_user', sender_user_name: null } } : {}) } }
     case 'video': return { message: { chat, video: { file_id: m.video.id, file_name: 'video.mp4', mime_type: m.video.mime_type }, caption: conContexto(m, m.video.caption) } }
     case 'location': {
       const l = m.location ?? {}

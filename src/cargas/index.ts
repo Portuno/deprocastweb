@@ -202,6 +202,36 @@ export function ejecutar(db: Db, cargaId: number, o: Partial<Opciones>, ahora = 
   return leerCarga(db, cargaId)!
 }
 
+/**
+ * Un documento que mandó por un canal (WhatsApp, Telegram, el teléfono): entra en el acto, sin preguntarle nada (Fragua
+ * #515). Un CSV que es un extracto del banco va a las finanzas; lo demás, al corpus. ajeno: lo reenvió de otro chat, así
+ * que no entra como su voz. Devuelve la línea para decirle y las piezas que quedaron.
+ */
+export async function cargarYa(db: Db, nombre: string, datos: Buffer, o: { ajeno?: boolean } = {}): Promise<{ texto: string; piezas: number[] }> {
+  if (/\.csv$/i.test(nombre)) {
+    const F = await import('../finanzas.ts')
+    const utf = datos.toString('utf8')
+    const t = utf.includes('\uFFFD') ? datos.toString('latin1') : utf
+    if (F.pareceExtracto(t)) {
+      const r = F.importarCSV(db, t)
+      return { texto: `💶 Extracto del banco: ${r.nuevos} movimientos nuevos${r.repetidos ? `, ${r.repetidos} ya estaban` : ''}.`, piezas: [] }
+    }
+  }
+  const carga = subir(db, nombre, datos)
+  const a = carga.analisis!
+  // Si ningún segmento viene elegido (una planilla sin dueño, un formato con todo opcional), entra lo que haya.
+  const elegidos = a.segmentos.filter((s) => s.porDefecto && s.cantidad)
+  const c = ejecutar(db, carga.id, {
+    ...(elegidos.length ? {} : { segmentos: a.segmentos.filter((s) => s.cantidad).map((s) => s.id) }),
+    ...(a.fuente.id ? {} : { fuenteId: 'operador', nivel: a.fuente.nivel }),
+    ...(o.ajeno && a.nivelEditable && a.fuente.nivel === 'propia' ? { nivel: 'primaria' as const } : {}),
+  })
+  const r = c.resumen!
+  const piezas = (db.prepare('SELECT id FROM corpus WHERE carga_id = ? ORDER BY id LIMIT 50').all(carga.id) as { id: number }[]).map((x) => x.id)
+  const partes = [r.piezas ? `${r.piezas} pieza${r.piezas === 1 ? '' : 's'}` : '', r.quantomos ? `${r.quantomos} quántomos` : '', r.entidades ? `${r.entidades} entidades` : '', r.repetidas ? `${r.repetidas} ya estaban` : ''].filter(Boolean)
+  return { texto: `📄 En tu corpus: «${a.titulo}»${partes.length ? ` (${partes.join(', ')})` : ''}.${a.avisos.length ? ` ${a.avisos.join(' ')}` : ''}`, piezas }
+}
+
 /** Saca del corpus todo lo que entró con esta carga (piezas, quántomos, entidades y sus tareas pendientes). */
 export function deshacer(db: Db, cargaId: number): Carga {
   const carga = leerCarga(db, cargaId)

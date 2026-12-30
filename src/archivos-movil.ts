@@ -83,19 +83,7 @@ async function procesarAudio(db: Db, datos: Buffer, m: MetaArchivo) {
 }
 
 /** Para las pruebas: la carga de un documento. */
-let cargarDocumento = async (db: Db, nombre: string, datos: Buffer): Promise<string> => {
-  const { subir, ejecutar, leerCarga } = await import('./cargas/index.ts')
-  let carga
-  try { carga = subir(db, nombre, datos) } catch (e) {
-    if (!/\.csv$/i.test(nombre)) throw e
-    const utf = datos.toString('utf8')
-    const r = (await import('./finanzas.ts')).importarCSV(db, utf.includes('�') ? datos.toString('latin1') : utf)
-    return `💶 Lo leí como extracto del banco: ${r.nuevos} movimientos nuevos, ${r.repetidos} ya estaban.`
-  }
-  const a = leerCarga(db, carga.id)?.analisis
-  const c = ejecutar(db, carga.id, {})
-  return `📄 Cargué «${a?.titulo ?? nombre}»: ${c.resumen?.piezas ?? 0} piezas nuevas${c.resumen?.repetidas ? ` (${c.resumen.repetidas} ya estaban)` : ''}${c.resumen?.entidades ? `, ${c.resumen.entidades} entidades` : ''}.${a?.descripcion ? ` ${a.descripcion}` : ''}`
-}
+let cargarDocumento = async (db: Db, nombre: string, datos: Buffer): Promise<string> => (await (await import('./cargas/index.ts')).cargarYa(db, nombre, datos)).texto
 export function _probarDocumentos(f: typeof cargarDocumento) { cargarDocumento = f }
 
 async function procesarDocumento(db: Db, datos: Buffer, m: MetaArchivo) {

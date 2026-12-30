@@ -195,6 +195,14 @@ function filas(texto: string): string[][] {
   })
 }
 
+/** ¿Es un extracto del banco? Una cabecera (entre las primeras filas) con fecha, concepto e importe (o cargo y abono). */
+export function pareceExtracto(texto: string): boolean {
+  return filas(texto).slice(0, 20).some((f) => {
+    const hay = (re: RegExp) => f.some((c) => re.test(c.replace(/^["'\uFEFF]+/, '').trim()))
+    return hay(/^(fecha|f\. ?valor|date|(transaction|booking|value) date)/i) && hay(/^(concepto|descripci[oó]n|detalle|description|movimiento)/i) && hay(/^(importe|monto|amount|cargo|abono|debe|haber|debit|credit)/i)
+  })
+}
+
 /** Importa un extracto en CSV: encuentra la cabecera (fecha, concepto, importe o cargo/abono) y suma lo nuevo. */
 export function importarCSV(db: Db, texto: string, o: { cuenta?: string | null; ahora?: number } = {}): { nuevos: number; repetidos: number; ignorados: number } {
   const fs_ = filas(texto)

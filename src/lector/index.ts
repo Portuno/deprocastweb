@@ -21,8 +21,16 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 type Pedir = (url: string, init?: RequestInit) => Promise<Response>
 // Todo link sale por la red segura (src/explorar/red.ts): ninguno puede apuntar adentro, ni en una redirección.
 let pedir: Pedir = (url, init = {}) => pedirSeguro(url, { ...init, headers: { 'user-agent': UA, ...(init.headers as Record<string, string> ?? {}) } })
-export function _probarLector(f: Pedir) {
+/**
+ * Lo que se prueba cuando el lector propio trae solo la cáscara (Fragua #515): la cadena de explorar (Firecrawl, Jina,
+ * Exa), que lee páginas armadas con JavaScript o que nos bloquean. null si tampoco.
+ */
+type Respaldo = (db: Db, url: string) => Promise<{ titulo: string; markdown: string; autor?: string; fecha?: string; via?: string } | null>
+let respaldo: Respaldo = async (db, url) => (await import('../explorar/index.ts')).leerLink(db, url)
+/** En las pruebas: la red del lector y, si se pasa, su respaldo (sin pasarlo no hay: nada sale a internet). */
+export function _probarLector(f: Pedir, r: Respaldo = async () => null) {
   pedir = f
+  respaldo = r
 }
 export const pedirLector = (url: string, init?: RequestInit) => pedir(url, init)
 
@@ -318,6 +326,25 @@ export function leerEntero(db: Db, url: string, ahora = Date.now()): Promise<Lec
   return l
 }
 
+const POCAS = 40
+/** ¿Quedó solo la cáscara (el título, la vista previa, un error) y no el texto? Por lo que trajo la lectura o por el meta de la pieza. */
+export const esCascara = (x: { fuente?: string | null; palabras?: number | null }) => ['html', 'error', 'red', 'pdf'].includes(x.fuente ?? '') && (x.palabras ?? 0) < POCAS
+/** Lo mismo, para una pieza ya guardada. */
+export function piezaEsCascara(meta: string | null | undefined): boolean {
+  try { const m = JSON.parse(meta ?? '{}'); return esCascara({ fuente: m.fuenteLectura, palabras: m.palabras }) } catch { return false }
+}
+
+/** Para guardar: la lectura entera y, si vino solo la cáscara, lo que traiga el respaldo (si trae más). Fragua #515. */
+async function leerParaGuardar(db: Db, url: string): Promise<Lectura> {
+  const l = await leerEntero(db, url)
+  if (!esCascara(l) || /respondió (404|410)/.test(l.aviso ?? '')) return l
+  const r = await respaldo(db, url).catch(() => null)
+  const n = r ? palabras(r.markdown) : 0
+  if (!r || n <= l.palabras || n < POCAS) return l
+  const meta: Meta = { ...l.meta, ...(r.autor ? { autor: r.autor } : {}), ...(r.fecha ? { fecha: r.fecha } : {}) }
+  return { url: l.url, titulo: (r.titulo && r.titulo !== url ? r.titulo : l.titulo).trim() || url, markdown: r.markdown.trim(), meta, links: l.links, palabras: n, fuente: 'respaldo' }
+}
+
 /** ¿Es un sitio con índice (documentación, guía, wiki, blog) que conviene rastrear? */
 export function esSitioConIndice(l: Lectura): boolean {
   if (l.fuente !== 'html') return false
@@ -361,9 +388,12 @@ export async function guardarLink(db: Db, url: string, o: { nota?: string | null
     // Si entró solo la cáscara (un video sin transcripción), mandarlo de nuevo vuelve a leerlo: si ahora sale, se completa.
     // Un post de Instagram que quedó con la vista previa sola (o con láminas sin leer), igual: vuelve a leerse entero.
     const aMedias = ES_POST_INSTAGRAM.test(url) && (/"fuenteLectura":"red"/.test(ya.meta ?? '') || /"aviso":"No pude leer \d+ de las/.test(ya.meta ?? ''))
-    if (!aMedias && !/"sinTranscripcion":true/.test(ya.meta ?? '')) return { piezaId: ya.id, nueva: false, lectura: null }
-    const l = o.lectura ?? await leerEntero(db, url)
+    // Una página de la que quedó solo la cáscara también se vuelve a leer: si ahora trae el texto, se completa (Fragua #515).
+    const cascara = !aMedias && piezaEsCascara(ya.meta)
+    if (!aMedias && !cascara && !/"sinTranscripcion":true/.test(ya.meta ?? '')) return { piezaId: ya.id, nueva: false, lectura: null }
+    const l = o.lectura ?? await leerParaGuardar(db, url)
     if (aMedias && l.fuente !== 'instagram') return { piezaId: ya.id, nueva: false, lectura: null }
+    if (cascara && esCascara(l)) return { piezaId: ya.id, nueva: false, lectura: null }
     if (l.sinMateria) {
       // Sigue sin salir: al menos queda el motivo de ahora (y la descripción, si esta vez llegó).
       db.prepare(`UPDATE corpus SET contenido = ?, meta = json_set(COALESCE(meta, '{}'), '$.aviso', ?) WHERE id = ?`).run([l.markdown, l.aviso ? `_(${l.aviso})_` : ''].filter(Boolean).join('\n\n'), l.aviso ?? null, ya.id)
@@ -376,7 +406,7 @@ export async function guardarLink(db: Db, url: string, o: { nota?: string | null
     db.prepare('DELETE FROM pasajes WHERE pieza_id = ?').run(ya.id) // cambió el texto: sus pasajes se rehacen
     return { piezaId: ya.id, nueva: false, lectura: l }
   }
-  const l = o.lectura ?? await leerEntero(db, url)
+  const l = o.lectura ?? await leerParaGuardar(db, url)
   const nota = o.nota?.trim()
   const contenido = [nota ? `> Nota: ${nota}` : '', l.markdown || `[${l.url}](${l.url})`, l.aviso ? `_(${l.aviso})_` : ''].filter(Boolean).join('\n\n')
   const { corpusId } = ingerir(db, {

@@ -3401,9 +3401,13 @@ ${a.detalle ?? ''}`)
     descripcion: 'Lee cualquier link en Markdown limpio (sin menús ni pies): páginas comunes y las que se arman con JavaScript, Google Docs/Sheets/Slides, PDF, Wikipedia, un hilo de Reddit con comentarios, un video de YouTube con su transcripción, un repo de GitHub con su README o un issue con sus comentarios, un tweet, una empresa o artículo de LinkedIn, la vista previa de Instagram o Facebook. De a tramos de unos 10.000 caracteres. Si la respuesta trae `sigue`, hay más: pedí el tramo siguiente con desde=sigue hasta llegar al final (no le digas que se corta: seguí leyendo). Si el link ya está guardado en el corpus (los que él manda se guardan enteros solos), lee lo guardado, completo.',
     parametros: S({ url: str('URL'), desde: int('Desde qué carácter seguir (el `sigue` del tramo anterior); vacío = desde el principio') }, ['url']),
     ejecutar: async (a, { db }) => {
-      const { leer, leerEntero, normalizarUrl, tramo } = await import('../lector/index.ts')
-      const guardada = db.prepare('SELECT id, titulo, contenido FROM corpus WHERE origen_id = ?').get(`url:${normalizarUrl(a.url)}`) as { id: number; titulo: string; contenido: string } | undefined
-      if (guardada?.contenido?.trim()) return { titulo: guardada.titulo, pieza: guardada.id, ...tramo(guardada.contenido, a.desde ?? 0) }
+      const { guardarLink, leer, leerEntero, normalizarUrl, piezaEsCascara, tramo } = await import('../lector/index.ts')
+      const enCorpus = () => db.prepare('SELECT id, titulo, contenido, meta FROM corpus WHERE origen_id = ?').get(`url:${normalizarUrl(a.url)}`) as { id: number; titulo: string; contenido: string; meta: string | null } | undefined
+      let guardada = enCorpus()
+      // De una página puede haber quedado solo la cáscara (el título y la vista previa): se vuelve a leer y se completa,
+      // en vez de devolver esa cáscara como si fuera la página (Fragua #515).
+      if (guardada && piezaEsCascara(guardada.meta)) { await guardarLink(db, a.url).catch(() => null); guardada = enCorpus() }
+      if (guardada?.contenido?.trim()) return { titulo: guardada.titulo, pieza: guardada.id, ...tramo(guardada.contenido, a.desde ?? 0), ...(piezaEsCascara(guardada.meta) ? { aviso: 'La página trajo muy poco texto (puede ser solo el título o la vista previa): si no alcanza, decíselo.' } : {}) }
       // Un post de Instagram dice lo suyo adentro de las imágenes: se leen todas sus láminas (Fragua #481).
       const { ES_POST_INSTAGRAM } = await import('../lector/instagram.ts')
       if (ES_POST_INSTAGRAM.test(a.url)) {
@@ -3979,6 +3983,14 @@ export function normalizarArgumentos(h: Pick<Herramienta, 'nombre' | 'parametros
 const NO_EXISTE = new Map<string, { resultado: Record<string, unknown>; en: number }>()
 const NO_EXISTE_MS = 6 * 3_600_000
 const claveNoExiste = (ctx: Ctx, nombre: string, a: unknown) => `${ctx.conversacionId ?? '-'}|${nombre}|${JSON.stringify(a ?? {})}`
+/**
+ * Fragua #509: una página que no existe no existe para nadie. Se recuerda por su URL normalizada (sin #, utm_ ni barra
+ * final), sin importar el tramo pedido ni la charla, así otro agente u otra variante del link no la vuelve a pedir. Dura
+ * menos que lo demás (la pueden publicar), y si él manda el link de nuevo se olvida.
+ */
+const PAGINA_NO_EXISTE_MS = 3_600_000
+const clavePagina = async (url: string) => `*|leer_pagina|${(await import('../lector/index.ts')).normalizarUrl(url)}`
+export async function olvidarPaginaQueNoExiste(url: string) { NO_EXISTE.delete(await clavePagina(url)) }
 export function _olvidarNoExiste() { NO_EXISTE.clear() }
 
 export async function ejecutarHerramienta(hs: Herramienta[], nombre: string, argumentos: string, ctx: Ctx): Promise<{ resultado: unknown; resumen: string; ok: boolean; inversa?: Inversa | null }> {
@@ -4002,16 +4014,17 @@ export async function ejecutarHerramienta(hs: Herramienta[], nombre: string, arg
   // Compliance (Fragua #454): un agente de la liga no busca personas ni lee perfiles personales en redes.
   const veto = guardiaHerramienta(nombre, a, ctx)
   if (veto) return { resultado: { error: veto }, resumen: `${nombre}: frenado por compliance`, ok: false }
-  const claveNE = claveNoExiste(ctx, nombre, a)
+  const esPagina = nombre === 'leer_pagina' && typeof a?.url === 'string'
+  const claveNE = esPagina ? await clavePagina(a.url) : claveNoExiste(ctx, nombre, a)
   const ya = NO_EXISTE.get(claveNE)
-  if (ya && Date.now() - ya.en < NO_EXISTE_MS) {
-    return { resultado: { ...ya.resultado, repetido: true, aviso: 'Ya lo pediste en esta conversación y no existe: no lo pidas de nuevo igual. Si buscás otra cosa, buscala por su texto.' }, resumen: `${nombre}: otra vez lo que no existe`, ok: false }
+  if (ya && Date.now() - ya.en < (esPagina ? PAGINA_NO_EXISTE_MS : NO_EXISTE_MS)) {
+    return { resultado: { ...ya.resultado, repetido: true, aviso: esPagina ? 'Esa página ya se pidió hace un rato y no existe: no la pidas de nuevo. Decile que el link no anda o buscala con buscar_web.' : 'Ya lo pediste en esta conversación y no existe: no lo pidas de nuevo igual. Si buscás otra cosa, buscala por su texto.' }, resumen: `${nombre}: otra vez lo que no existe`, ok: false }
   }
   // Un fallo (Fragua #191): se registra estructurado y viaja en un bloque «fallo» aparte, con su código y su acción.
   const conFallo = async (resultado: Record<string, unknown>, mensaje: string) => {
     const { registrarFallo, bloqueFallo } = await import('../fallos.ts')
     const donde = typeof a?.url === 'string' ? a.url : typeof a?.id !== 'undefined' ? `${nombre}:${a.id}` : null
-    const f = registrarFallo(ctx.db, { origen: `herramienta:${nombre}`, mensaje, donde, entrada: recorte(argumentos ?? '', 600), salida: typeof resultado.salida === 'string' ? resultado.salida : null })
+    const f = registrarFallo(ctx.db, { origen: `herramienta:${nombre}`, mensaje, donde, entrada: recorte(argumentos ?? '', 600), salida: typeof resultado.salida === 'string' ? resultado.salida : null, ...(esPagina && /^La página no existe/.test(mensaje) ? { ajeno: true } : {}) })
     const out = { ...resultado, fallo: bloqueFallo(f) }
     if (f.codigo === 'no_encontrado' && h.familia === 'lectura') {
       if (NO_EXISTE.size >= 500) for (const [k, v] of NO_EXISTE) if (Date.now() - v.en >= NO_EXISTE_MS || NO_EXISTE.size >= 500) NO_EXISTE.delete(k)
