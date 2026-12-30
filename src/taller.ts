@@ -508,6 +508,29 @@ function ir(n){if(n>=e.length){b.hidden=false;b.textContent='↻ De nuevo';k=0;r
 a.onended=()=>ir(k+1);b.onclick=()=>{b.hidden=true;ir(0)};i.src=e[0].img;</script></body></html>`
 }
 
+/** Para la tarjeta de la Librería: sin panel ni controles, y a los 2 s se queda quieta (decenas a la vez no gastan). */
+const QUIETA = `<style>.v-panel,.v-controles,.v-cab{display:none!important}.v-cuerpo{grid-template-columns:1fr!important}</style>
+<script>(()=>{const r=window.requestAnimationFrame.bind(window);window.requestAnimationFrame=(f)=>performance.now()<2000?r(f):0;setTimeout(()=>{const s=document.createElement('style');s.textContent='*,*::before,*::after{animation-play-state:paused!important}';document.head.append(s)},2000)})()</script>`
+
+/**
+ * La página de una obra, con todo adentro. Corre en un marco aislado (origen nulo) y desde ahí el navegador no manda la
+ * cookie de la sesión: lo que pidiera aparte (el dibujante de /visual/, las escenas de una presentación) rebotaría en la
+ * página de la clave y la obra quedaría en blanco.
+ */
+export function paginaDeObra(archivo: string, web: string, o: { mini?: boolean } = {}): string {
+  const deVisual = (n: string) => fs.readFileSync(path.join(web, 'visual', n), 'utf8')
+  let html = fs.readFileSync(archivo, 'utf8')
+    .replace(/<link rel="stylesheet" href="\/visual\/([\w-]+\.css)">/g, (t, n: string) => { try { return `<style>${deVisual(n)}</style>` } catch { return t } })
+    .replace(/<script src="\/visual\/([\w-]+\.js)"><\/script>/g, (t, n: string) => { try { return `<script>${deVisual(n).replace(/<\/script/gi, '<\\/script')}</script>` } catch { return t } })
+  if (path.basename(archivo) === 'presentacion.html') {
+    html = html.replace(/"(escena-\d+\.(jpe?g|png|webp|mp3))"/g, (t, n: string, ext: string) => {
+      try { return `"data:${ext === 'mp3' ? 'audio/mpeg' : `image/${ext.replace('jpg', 'jpeg')}`};base64,${fs.readFileSync(path.join(path.dirname(archivo), n)).toString('base64')}"` } catch { return t }
+    })
+  }
+  if (o.mini) html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (t) => t + QUIETA) : html.replace(/<html[^>]*>/i, (t) => `${t}<head>${QUIETA}</head>`)
+  return html
+}
+
 /** Iterar: una versión nueva con el cambio pedido (juegos e imágenes); el resto se rehace con el pedido sumado. */
 export async function iterarArtefacto(db: Db, id: number, cambio: string): Promise<Artefacto> {
   const a = leerArtefacto(db, id)

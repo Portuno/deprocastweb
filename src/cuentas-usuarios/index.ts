@@ -114,7 +114,7 @@ export function crearPuerta(o: OpcionesPuerta) {
   const porEmail = crearLimitador(8, 15 * 60_000)
   const html = (res: http.ServerResponse, codigo: number, cuerpo: string, extra: Record<string, string | string[]> = {}) =>
     void res.writeHead(codigo, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...extra }).end(cuerpo)
-  const ir = (res: http.ServerResponse, a: string, extra: Record<string, string | string[]> = {}) => void res.writeHead(303, { location: a, ...extra }).end()
+  const ir = (res: http.ServerResponse, a: string, extra: Record<string, string | string[]> = {}) => void res.writeHead(303, { location: a, 'cache-control': 'no-store', ...extra }).end()
   const origen = (req: http.IncomingMessage) => `${detrasDeProxy() ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`
 
   /** Prende su Deprocast; mientras arranca, una navegación ve «preparando» (y se recarga) en vez de quedar colgada. */

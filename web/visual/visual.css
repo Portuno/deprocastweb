@@ -12,6 +12,8 @@ html, body { margin: 0; background: var(--fondo); color: var(--texto); font: 14p
 .v-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 32%); gap: 10px; flex: 1; min-height: 0; }
 .v-escenario { position: relative; background: var(--panel); border: 1px solid var(--linea); border-radius: 8px; overflow: hidden; min-height: 260px; touch-action: none; }
 .v-escenario svg, .v-escenario canvas { display: block; width: 100%; height: 100%; }
+/* Fuera del flujo: el lienzo mide alto × densidad de pantalla, y si contara para el alto del escenario crecería sin fin. */
+.v-escenario canvas { position: absolute; inset: 0; }
 .v-panel { background: var(--panel); border: 1px solid var(--linea); border-radius: 8px; padding: 10px 12px; overflow: auto; max-height: 70vh; }
 .v-panel h2 { margin: 0 0 4px; font-size: 15px; color: var(--acento); }
 .v-panel p { margin: 4px 0; }

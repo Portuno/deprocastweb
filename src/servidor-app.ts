@@ -31,7 +31,7 @@ import { clasificar, registrarCaptura } from './captura.ts'
 import { crearAprendizaje, editarAprendizaje, leerAprendizaje, listarAprendizajes, practicasDe, prepararRepaso, recursosDe, registrarPractica } from './aprender.ts'
 import { guardarFoto } from './chat/adjuntos.ts'
 import { aplicarBaseEntrante, recibirArchivo, recibirBase } from './mudanza.ts'
-import { artefactoAlCorpus, ASPECTOS, borrarArtefacto, carpeta as carpetaTaller, dirTaller, ESTILOS, hayFfmpeg, leerArtefacto, libreria, listarArtefactos, sugerenciasTaller, valorarArtefacto, VOCES } from './taller.ts'
+import { artefactoAlCorpus, ASPECTOS, borrarArtefacto, carpeta as carpetaTaller, dirTaller, ESTILOS, hayFfmpeg, leerArtefacto, libreria, listarArtefactos, paginaDeObra, sugerenciasTaller, valorarArtefacto, VOCES } from './taller.ts'
 import { estadoCola, retomarTaller } from './taller-cola.ts'
 import { conMatriz, desvincularDeProyecto, grafoPersonas, guardarRelacion, nuevaPersona, personas, vincularAProyecto } from './personas.ts'
 import { bandeja } from './sombra.ts'
@@ -2822,7 +2822,8 @@ const servidor = http.createServer(async (req, res) => {
   if (url.pathname === '/version') return void res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ web: VERSION_WEB, commit: process.env.MASTRO_COMMIT ?? null, arranco: ARRANCO, caliente, activo: fondoActivo, vias: { gemini: !!process.env.GEMINI_API_KEY?.trim(), fragua: !!process.env.GITHUB_FRAGUA_TOKEN?.trim(), supadata: !!process.env.SUPADATA_API_KEY?.trim() }, bloqueos: bloqueos.slice(url.searchParams.has('todos') ? 0 : -8), trabas: trabasVistas.slice(url.searchParams.has('todos') ? 0 : -8), turnos: turnosVistos(db), velocidad: velocidadVista(db) }))
   if (!autorizado(req) && !['/manifest.webmanifest', '/icono.svg'].includes(url.pathname)) {
     if (url.pathname.startsWith('/api/')) return void res.writeHead(401, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: 'Falta la clave' }))
-    return void res.writeHead(303, { location: '/entrar' }).end()
+    // no-store: Cloudflare guarda 4 horas lo que termina en .js o .css, y le daría este rebote también al que tiene sesión.
+    return void res.writeHead(303, { location: '/entrar', 'cache-control': 'no-store' }).end()
   }
   // Vincular un teléfono sin cargar todo el panel (plan v33): una página mínima con el código de 6 dígitos, ya con la
   // clave puesta. Cada visita da un código nuevo (el anterior deja de valer).
@@ -2858,8 +2859,16 @@ const servidor = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/taller/')) {
     const archivo = path.join(dirTaller(), path.normalize(decodeURIComponent(url.pathname.slice('/taller/'.length))))
     if (!archivo.startsWith(dirTaller()) || !fs.existsSync(archivo) || fs.statSync(archivo).isDirectory()) return void res.writeHead(404).end('No encontrado')
-    res.writeHead(200, { 'content-type': TIPOS_MIME[path.extname(archivo).toLowerCase()] ?? 'application/octet-stream', 'cache-control': 'no-store', 'content-security-policy': 'sandbox allow-scripts allow-pointer-lock', 'x-content-type-options': 'nosniff' })
-    return void fs.createReadStream(archivo).pipe(res)
+    const ext = path.extname(archivo).toLowerCase()
+    const tipo = TIPOS_MIME[ext] ?? 'application/octet-stream'
+    // no-transform: que Cloudflare no le meta su script de medición (en el marco aislado solo da error).
+    const cabeceras = { 'cache-control': 'private, no-cache, no-transform', 'content-security-policy': 'sandbox allow-scripts allow-pointer-lock', 'x-content-type-options': 'nosniff' }
+    if (ext === '.html') {
+      for (const [k, v] of Object.entries(cabeceras)) res.setHeader(k, v)
+      return void servirEstatico(req, res, archivo, tipo, { contenido: paginaDeObra(archivo, WEB, { mini: url.searchParams.has('mini') }), cache: cabeceras['cache-control'] })
+    }
+    // Con Range: un video o un audio se puede adelantar.
+    return void servirArchivo(req, res, archivo, { ...cabeceras, 'content-type': tipo })
   }
   // Lo del Archivo que es texto (un informe, un aporte, una guía), para bajarlo como .md.
   const comoMd = req.method === 'GET' ? /^\/api\/archivo\/(\d+)\/md$/.exec(url.pathname) : null

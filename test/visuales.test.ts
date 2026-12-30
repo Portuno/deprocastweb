@@ -9,7 +9,7 @@ process.env.MASTRO_TALLER = fs.mkdtempSync(path.join(os.tmpdir(), 'taller-'))
 
 const { abrir } = await import('../src/db.ts')
 const vis = await import('../src/visuales.ts')
-const { crearVisual, leerArtefacto, reservarVisual, carpeta } = await import('../src/taller.ts')
+const { crearVisual, leerArtefacto, reservarVisual, carpeta, paginaDeObra } = await import('../src/taller.ts')
 
 /** Un PDB de juguete con el formato de columnas real: una hélice corta y una lámina. */
 function pdbDeJuguete(n = 10): string {
@@ -130,4 +130,24 @@ test('La cáscara: los datos inline sin poder cerrar el script, y el dibujante d
   assert.match(fs.readFileSync(path.join(carpeta(a.id), 'index.html'), 'utf8'), /window\.VISUAL = \{"titulo"/)
   assert.equal(JSON.parse(fs.readFileSync(path.join(carpeta(a.id), 'datos.json'), 'utf8')).nodos.length, 2)
   assert.equal(leerArtefacto(db, a.id)!.progreso, null)
+})
+
+test('La página de una obra lleva todo adentro: el marco aislado no manda la cookie, así que no puede pedir nada aparte', () => {
+  const web = path.resolve(import.meta.dirname, '..', 'web')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'obra-'))
+  for (const p of ['diagrama', 'funcion', 'movimiento', 'molecula'] as const) {
+    const f = path.join(dir, `${p}.html`)
+    fs.writeFileSync(f, vis.shellVisual(p, {}, p))
+    const html = paginaDeObra(f, web)
+    assert.doesNotMatch(html, /(src|href)="\/visual\//, `${p}: no queda ningún pedido a /visual/`)
+    assert.ok(html.includes('const V = {') && html.includes('.v-escenario'), `${p}: el dibujante y el estilo van adentro`)
+    assert.equal(html.match(/<script/g)!.length, html.match(/<\/script>/g)!.length, `${p}: ningún script se corta`)
+    assert.doesNotMatch(html, /animation-play-state/)
+    assert.match(paginaDeObra(f, web, { mini: true }), /<head><style>\.v-panel/)
+  }
+  fs.writeFileSync(path.join(dir, 'escena-1.jpg'), 'foto')
+  fs.writeFileSync(path.join(dir, 'presentacion.html'), '<html><script>const e=[{"img":"escena-1.jpg","audio":"escena-1.mp3"}]</script></html>')
+  const pres = paginaDeObra(path.join(dir, 'presentacion.html'), web)
+  assert.match(pres, /"img":"data:image\/jpeg;base64,Zm90bw=="/)
+  assert.match(pres, /"audio":"escena-1\.mp3"/, 'lo que falta en el disco queda como estaba')
 })

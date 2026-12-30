@@ -31,7 +31,7 @@ const V = {
     return { escenario, panel, controles }
   },
   explicar(panel, titulo, texto, ...extra) {
-    panel.replaceChildren(V.el('h2', {}, titulo || ''), texto ? V.el('p', {}, texto) : null, ...extra)
+    panel.replaceChildren(...[V.el('h2', {}, titulo || ''), texto ? V.el('p', {}, texto) : null, ...extra].filter((h) => h != null && h !== false)) // un null acá se escribiría «null»
   },
   boton(texto, alTocar, o = {}) {
     return V.el('button', { type: 'button', class: o.on ? 'on' : null, title: o.title || null, onclick: alTocar }, texto)

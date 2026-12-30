@@ -78,11 +78,11 @@ async function comprimidoDe(req: http.IncomingMessage, a: Archivo): Promise<{ cu
  * Un archivo de la pantalla. inmutable: el pedido trae «?v=» con su hash (cambia el contenido → cambia la URL).
  * contenido: para el index.html ya reescrito (se sirve igual, con ETag de su propio texto).
  */
-export async function servirEstatico(req: http.IncomingMessage, res: http.ServerResponse, archivo: string, tipo: string, o: { inmutable?: boolean; contenido?: string } = {}): Promise<void> {
+export async function servirEstatico(req: http.IncomingMessage, res: http.ServerResponse, archivo: string, tipo: string, o: { inmutable?: boolean; contenido?: string; cache?: string } = {}): Promise<void> {
   const a = o.contenido == null ? leer(archivo) : null
   const crudo = a ? a.crudo : Buffer.from(o.contenido!, 'utf8')
   const etag = `"${a ? a.hash : crypto.createHash('sha1').update(crudo).digest('hex').slice(0, 12)}"`
-  const comunes = { etag, vary: 'accept-encoding', 'cache-control': o.inmutable ? 'public, max-age=31536000, immutable' : 'no-cache' }
+  const comunes = { etag, vary: 'accept-encoding', 'cache-control': o.cache ?? (o.inmutable ? 'public, max-age=31536000, immutable' : 'no-cache') }
   if (req.headers['if-none-match'] === etag) return void res.writeHead(304, comunes).end()
   const { cuerpo, codificacion } = a && COMPRIMIBLE.test(archivo)
     ? await comprimidoDe(req, a).catch(() => ({ cuerpo: crudo, codificacion: null }))

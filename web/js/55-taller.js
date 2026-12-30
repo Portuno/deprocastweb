@@ -146,7 +146,22 @@ function miniatura(a) {
   if (a.estado === 'fallo') return `<div class="tl-mini tl-mini-icono">✕</div>`
   const img = imagenDe(a)
   if (img) return `<div class="tl-mini"><img src="${urlTaller(a, img)}" alt="" loading="lazy">${a.archivos.filter((n) => /\.(png|jpe?g)$/.test(n)).length > 1 && a.tipo === 'imagen' ? `<em>${a.archivos.length}</em>` : ''}</div>`
-  return `<div class="tl-mini tl-mini-icono">${TIPO_TALLER[a.tipo]?.glifo ?? '·'}</div>`
+  const glifo = TIPO_TALLER[a.tipo]?.glifo ?? '·'
+  if (a.estado === 'listo' && a.archivos.includes('video.mp4')) return `<div class="tl-mini"><video src="${urlTaller(a, 'video.mp4')}#t=1" muted preload="metadata"></video></div>`
+  if (a.estado === 'listo' && ['visual', 'juego'].includes(a.tipo) && a.archivos.includes('index.html')) return `<div class="tl-mini tl-mini-icono" inert data-mini="${urlTaller(a, 'index.html')}?mini=1">${glifo}</div>`
+  return `<div class="tl-mini tl-mini-icono">${glifo}</div>`
+}
+
+/** Las tarjetas de visuales y juegos muestran la obra misma, quieta y en chico: se arma al acercarse a la vista y se saca al alejarse. */
+let ojoMinis = null
+function mirarMinis(cont) {
+  ojoMinis?.disconnect()
+  ojoMinis = new IntersectionObserver((xs) => xs.forEach(({ target: m, isIntersecting: seVe }) => {
+    const f = $('iframe', m)
+    if (seVe && !f) m.insertAdjacentHTML('beforeend', `<iframe sandbox="allow-scripts" src="${m.dataset.mini}" tabindex="-1" aria-hidden="true"></iframe>`)
+    else if (!seVe) f?.remove()
+  }), { rootMargin: '200px' })
+  $$('[data-mini]', cont).forEach((m) => ojoMinis.observe(m))
 }
 
 async function traerTaller(forzar = false) {
@@ -174,6 +189,7 @@ async function traerTaller(forzar = false) {
       <span class="tl-obra-txt"><span class="tipo-chip">${TIPO_TALLER[a.tipo]?.glifo ?? ''} ${esc(TIPO_TALLER[a.tipo]?.nombre ?? a.tipo)}</span><b>${esc(a.titulo)}</b>
       <small>${o.versiones.length > 1 ? `v${a.version} · ${o.versiones.length} versiones · ` : ''}${new Date(a.creadoEn).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })}${a.estado === 'haciendo' ? ' · en el horno' : a.estado === 'fallo' ? ' · no salió' : ''}</small></span></button>`
   }).join('')}</div>` : `<div class="vacio"><div class="gran">✎</div><h2>${tl.filtro || tl.q ? 'Nada con ese filtro' : 'La Librería está vacía'}</h2><p>Elegí arriba qué crear. Todo lo que hagas queda acá, con sus versiones.</p></div>`
+  mirarMinis(cont)
   $$('[data-obra]', cont).forEach((b) => (b.onclick = () => {
     const o = d.obras.find((x) => x.raiz === Number(b.dataset.obra))
     if (o?.ultima.tipo === 'estudio') { es.id = o.raiz; return irA('estudio') }
